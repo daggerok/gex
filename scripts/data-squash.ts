@@ -26,7 +26,8 @@
  * This REWRITES the history of the branch. Every clone has to follow it, see README "After a squash of main".
  *
  * USAGE
- *   bun scripts/data-squash.ts                 # squash when the rule says so
+ *   bun scripts/data-squash.ts                 # squash when the rule says so (works from any folder: the repo is found
+ *                                              # from the script's own location)
  *   DRY_RUN=1 bun scripts/data-squash.ts       # print the decision, push nothing
  *
  * TUNABLES (env; in CI they come from the repository variables of the same names)
@@ -38,6 +39,7 @@
  * =============================================================================
  */
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 
 /** Subjects of the commits this script may fold together (the data workflows and the local runner write only these). */
 export const DATA_SUBJECT_PREFIX = "chore(data):";
@@ -162,7 +164,7 @@ if (require.main === module) {
     try {
         const env = process.env;
         const result = squashTip({
-            cwd: process.cwd(),
+            cwd: join(__dirname, ".."), // the repo this script belongs to, whatever folder it is started from
             after: parseSquashAfter(env.SQUASH_AFTER),
             final: isOn(env.FINAL),
             branch: (env.SQUASH_BRANCH || env.GITHUB_REF_NAME || "main").trim(),
