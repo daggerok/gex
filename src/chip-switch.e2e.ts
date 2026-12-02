@@ -46,25 +46,33 @@ async function main(): Promise<void> {
             const chip = chipOf(sw);
             assert.equal(await sw.getAttribute('aria-checked'), 'false', 'Net GEX view by default');
             assert.equal(await chip.getAttribute('aria-pressed'), 'true', 'Net GEX metric on by default');
+            // a phone wide chart has no legend (chart-layout.ts): the caption above the left axis names the view instead
+            const wide = vw >= 520;
+            const axisCaption = () => page.locator('[data-axis-caption="net"]').innerText();
+            if (!wide) {
+                assert.equal(await page.locator('.recharts-legend-wrapper').count(), 0, 'no legend on a phone');
+                assert.equal(await axisCaption(), 'Net GEX', 'axis caption in the net view');
+            }
             const legend = () => page.locator('.recharts-legend-wrapper').first().innerText();
-            const netLegend = await legend();
-            assert.match(netLegend, /Net GEX \(\+\)/, 'legend in the net view');
+            const netLegend = wide ? await legend() : '';
+            if (wide) assert.match(netLegend, /Net GEX \(\+\)/, 'legend in the net view');
             const before = await width(chip);
             await sw.click();
             await page.waitForTimeout(400);
             assert.equal(await sw.getAttribute('aria-checked'), 'true', 'the switch is on');
             assert.equal(await chip.getAttribute('aria-pressed'), 'true', 'the switch does not turn the metric off');
             assert.equal(await width(chip), before, `the chip keeps its width at ${vw}px`);
-            const text = await legend();
-            assert.match(text, /Abs GEX \(\+\)/, 'legend Abs GEX (+)');
+            const text = wide ? await legend() : '';
+            if (wide) assert.match(text, /Abs GEX \(\+\)/, 'legend Abs GEX (+)');
             assert.match(await chip.innerText(), /Abs GEX/, 'the chip reads Abs GEX');
-            assert.ok(!/Net GEX/.test(text), `no "Net GEX" in the split legend: ${text}`);
+            if (!wide) assert.equal(await axisCaption(), 'Abs GEX', 'axis caption in the split view');
+            if (wide) assert.ok(!/Net GEX/.test(text), `no "Net GEX" in the split legend: ${text}`);
             // the same positions in both views (Absolute Gamma, (+), (−)), only the words change
-            assert.equal(text, netLegend.replace(/Net GEX/g, 'Abs GEX'), `the split legend keeps the net order:\n${netLegend}\nvs\n${text}`);
+            if (wide) assert.equal(text, netLegend.replace(/Net GEX/g, 'Abs GEX'), `the split legend keeps the net order:\n${netLegend}\nvs\n${text}`);
             // negative bars left, positive right: (−), Absolute Gamma, (+) in both views (owner 2026-10-25)
             const at = (t: string, s: string) => t.indexOf(s);
-            assert.ok(at(netLegend, 'Net GEX (−)') >= 0 && at(netLegend, 'Net GEX (−)') < at(netLegend, 'Absolute Gamma') && at(netLegend, 'Absolute Gamma') < at(netLegend, 'Net GEX (+)'), `net legend order: ${netLegend}`);
-            assert.ok(at(text, 'Abs GEX (−)') >= 0 && at(text, 'Abs GEX (−)') < at(text, 'Absolute Gamma') && at(text, 'Absolute Gamma') < at(text, 'Abs GEX (+)'), `split legend order: ${text}`);
+            if (wide) assert.ok(at(netLegend, 'Net GEX (−)') >= 0 && at(netLegend, 'Net GEX (−)') < at(netLegend, 'Absolute Gamma') && at(netLegend, 'Absolute Gamma') < at(netLegend, 'Net GEX (+)'), `net legend order: ${netLegend}`);
+            if (wide) assert.ok(at(text, 'Abs GEX (−)') >= 0 && at(text, 'Abs GEX (−)') < at(text, 'Absolute Gamma') && at(text, 'Absolute Gamma') < at(text, 'Abs GEX (+)'), `split legend order: ${text}`);
             await page.reload();
             await loadSpy(page);
             await page.getByRole('button', { name: 'GEX' }).first().click();
