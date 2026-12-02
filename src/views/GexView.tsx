@@ -19,6 +19,7 @@ import { AG_AREA_CLASS, agActiveDotRenderer, agDotRenderer, agHolesStyle, agRing
 import { DEFAULT_GEX_METRICS, GEX_METRICS, netGexView, resetMetricColors, useMetricColors, type GexMetric } from '../metric-prefs';
 import { isApplePlatform, levelColorOf, nearestStrike, defaultLevelName, proposeLevelColor } from '../custom-levels';
 import { loadChartZooms, saveChartZooms, withZoom, zoomFor } from '../chart-zoom-store';
+import { chartLayout, fmtAxisShort, spotWindow, type ChartLayout } from '../chart-layout';
 import { customLevelsLocked, useCustomLevels } from '../use-custom-levels';
 import { groupLevelLabels, groupNearLevelLabels, labelLayout, LEVEL_LABEL_SEPARATOR, type LevelLabelGroup, type LevelLabelItem } from '../level-labels';
 import { computeOiVolumeTotals, computePCRatio, gexBarHalves, pcRatioByStrike, pointAtPrice, sumAbsGamma, trimZeroBoundaries } from '../gex';
@@ -131,23 +132,23 @@ export interface GexViewProps {
  * reads correctly (last character at the axis tick, trailing down-left),
  * not assumed from the transform math alone.
  */
-function renderRotatedLevelLabel(group: LevelLabelGroup) {
+function renderRotatedLevelLabel(group: LevelLabelGroup, layout: Pick<ChartLayout, 'levelFont' | 'levelGap'>) {
     return (props: { viewBox?: { x?: number; y?: number; height?: number } }) => {
         const vx = props.viewBox?.x;
         const vy = props.viewBox?.y;
         const vh = props.viewBox?.height;
         if (vx == null || vy == null || vh == null) return <React.Fragment />;
-        const BOTTOM_GAP = 28; // clears recharts' own numeric X-axis tick labels below the axis line
+        const BOTTOM_GAP = layout.levelGap; // clears recharts' own numeric X-axis tick labels below the axis line
         const x = vx + 4;
         const y = vy + vh + BOTTOM_GAP;
         // Levels on the same price share one label (see level-labels.ts): one line
         // "A + B" when it is short enough, otherwise one level per line, each in
         // its own color. The extra lines are offset in the ROTATED frame, so they
         // stack perpendicular to the text direction and never overlap.
-        const LINE_HEIGHT = 12;
+        const LINE_HEIGHT = layout.levelFont + 2;
         if (labelLayout(group) === 'inline') {
             return (
-                <text x={x} y={y} transform={`rotate(-45 ${x} ${y})`} fontSize={10} textAnchor="end">
+                <text x={x} y={y} transform={`rotate(-45 ${x} ${y})`} fontSize={layout.levelFont} textAnchor="end">
                     {group.items.map((item, i) => (
                         <React.Fragment key={item.key}>
                             {i > 0 && <tspan fill="#94a3b8">{LEVEL_LABEL_SEPARATOR}</tspan>}
@@ -160,7 +161,7 @@ function renderRotatedLevelLabel(group: LevelLabelGroup) {
         return (
             <g transform={`rotate(-45 ${x} ${y})`}>
                 {group.items.map((item, i) => (
-                    <text key={item.key} x={x} y={y + i * LINE_HEIGHT} fill={item.color} fontSize={10} textAnchor="end">
+                    <text key={item.key} x={x} y={y + i * LINE_HEIGHT} fill={item.color} fontSize={layout.levelFont} textAnchor="end">
                         {item.text}
                     </text>
                 ))}
@@ -177,14 +178,14 @@ const HEADING_CLASS = 'text-base font-semibold text-slate-800 dark:text-slate-10
 
 /** Y axis tick renderer that colors every label with `colorOf(value)` (recharts' default tick
  *  is one color per axis). `format` is applied here because a custom tick bypasses tickFormatter. */
-const coloredTick = (colorOf: (v: number) => string, format: (v: number) => string, placement?: { dx: number; anchor: 'start' | 'end' }) => (props: { x?: number | string; y?: number | string; payload?: { value?: unknown }; textAnchor?: string }) => {
+const coloredTick = (colorOf: (v: number) => string, format: (v: number) => string, placement?: { dx: number; anchor: 'start' | 'end' }, fontSize: number = 12) => (props: { x?: number | string; y?: number | string; payload?: { value?: unknown }; textAnchor?: string }) => {
     // recharts types x and y as number | string: coerce, so the dx offset is never a string concatenation
     const v = props.payload?.value;
     const x = Number(props.x);
     const y = Number(props.y);
     if (typeof v !== 'number' || props.x == null || props.y == null || !Number.isFinite(x) || !Number.isFinite(y)) return <React.Fragment />;
     return (
-        <text x={x + (placement?.dx ?? 0)} y={y} dy="0.355em" textAnchor={placement?.anchor ?? (props.textAnchor as 'start' | 'middle' | 'end' | 'inherit' | undefined) ?? 'end'} fill={colorOf(v)} fontSize={12}>
+        <text x={x + (placement?.dx ?? 0)} y={y} dy="0.355em" textAnchor={placement?.anchor ?? (props.textAnchor as 'start' | 'middle' | 'end' | 'inherit' | undefined) ?? 'end'} fill={colorOf(v)} fontSize={fontSize}>
             {format(v)}
         </text>
     );
@@ -218,8 +219,8 @@ const ZoomIcon: React.FC<{ kind: ZoomIconKind }> = ({ kind }) => (
 /** The counts axis and the put/call ratio axis share ONE column on the right: the counts axis
  *  owns this width and left-aligns its ticks, the ratio axis is 1px wide (recharts skips a zero-width axis) and draws its ticks
  *  right-aligned inside the same column (see `coloredTick`'s `placement`), so switching between OI, Volume
- *  and P/C metrics never changes the plot width. The column is only reserved while one of them is on. */
-const SECONDARY_AXIS_WIDTH = 100;
+ *  and P/C metrics never changes the plot width. The column is only reserved while one of them is on. Its width is
+ *  `secondaryWidth` of chart-layout.ts. */
 
 /**
  * Box of the chart's hover tooltip: fades in and out. It stays mounted and starts at opacity 0, the
@@ -245,15 +246,14 @@ const TooltipFade: React.FC<{ shown: boolean; children: React.ReactNode }> = ({ 
 /** How long the cursor must rest on the chart before the hover tooltip appears. */
 const TOOLTIP_DELAY_MS = 500;
 
-/** Chart margins and axis widths. The Net GEX and AG captions are positioned from them: the left axis
- *  column starts at CHART_MARGIN.left and is Y_AXIS_WIDTH wide, the AG axis is the first one on the right,
- *  after the shared secondary column (SECONDARY_AXIS_WIDTH + the 1px ratio axis). */
-const CHART_MARGIN = { top: 24, right: 16, bottom: 110, left: 8 };
+/** Chart margins and axis widths live in chart-layout.ts (`chartLayout`: a wide set and a narrow one for a phone).
+ *  The Net GEX and AG captions are positioned from them: the left axis column starts at `margin.left` and is
+ *  `yAxisWidth` wide, the AG axis is the first one on the right, after the shared secondary column
+ *  (`secondaryWidth` + the 1px ratio axis). */
 /** The X axis band under the plot keeps recharts' default 30px. The "Strikes" caption sits INSIDE the plot, right
  *  above the axis line, and the Net GEX domain is extended downwards by that strip (see `yDomain`), so the
  *  lowest negative bar stops above the caption. */
 const X_AXIS_HEIGHT = 30;
-const Y_AXIS_WIDTH = 64;
 const RATIO_AXIS_WIDTH = 1;
 
 /** Scroll distance (pixels) that makes one wheel zoom step. */
@@ -410,7 +410,10 @@ export const GexView: React.FC<GexViewProps> = ({
     const countMetrics = GEX_METRICS.filter((m) => (m === 'callOi' || m === 'putOi' || m === 'callVolume' || m === 'putVolume') && metrics.includes(m)) as CountMetric[];
     const ratioMetrics = GEX_METRICS.filter((m) => (m === 'pcRatioOi' || m === 'pcRatioVolume') && metrics.includes(m)) as RatioMetric[];
     // The shared counts/ratio column on the right is only reserved while a count or ratio metric is on, otherwise the plot uses that width (1px keeps the axis mounted, recharts skips a zero-width axis)
-    const secondaryWidth = countMetrics.length + ratioMetrics.length > 0 ? SECONDARY_AXIS_WIDTH : RATIO_AXIS_WIDTH;
+    // Width of the chart box picks the sizes (chart-layout.ts): a phone gets narrow value columns, short numbers, no legend
+    const [chartBoxW, setChartBoxW] = useState(0);
+    const layout = chartLayout(chartBoxW);
+    const secondaryWidth = countMetrics.length + ratioMetrics.length > 0 ? layout.secondaryWidth : RATIO_AXIS_WIDTH;
     const hasNetGex = metrics.includes('netGex');
     const hasAbsoluteGamma = metrics.includes('absoluteGamma');
     const isPutMetric = (m: GexMetric) => m === 'putOi' || m === 'putVolume';
@@ -471,7 +474,7 @@ export const GexView: React.FC<GexViewProps> = ({
                 : fmtInt(v)
     );
     // Chart captions. Net GEX and Absolute Gamma are written right above the value labels of their own axes
-    // (left and first right axis, see CHART_MARGIN below), Net GEX green when the total Net GEX is positive
+    // (left and first right axis, see chart-layout.ts), Net GEX green when the total Net GEX is positive
     // and red otherwise, AG in its blue. The other selected metrics are listed at the top right of the header,
     // each in its own series color, and the strike axis caption is at the bottom.
     const otherMetrics = metrics.filter((m) => m !== 'netGex' && m !== 'absoluteGamma');
@@ -531,6 +534,17 @@ export const GexView: React.FC<GexViewProps> = ({
         setDragEnd(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [zoomResetKey]);
+    // A narrow chart with no saved zoom opens on the strikes around the spot (spotWindow): the whole chain in 250 px
+    // is one spike. Once per ticker and expiration choice and never saved, so the reset button still shows everything
+    const autoWindowKeyRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (!chart || !layout.compact || autoWindowKeyRef.current === zoomResetKey) return;
+        autoWindowKeyRef.current = zoomResetKey;
+        if (zoomFor(loadChartZooms(), symbol)) return;
+        const win = spotWindow(chart.rows.map((r) => r.strike), effSpot, layout.defaultStrikes);
+        if (win) setXZoom(win);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [zoomResetKey, chart, layout.compact]);
 
     // Persist is called EXPLICITLY from each user-driven mutation below
     // (zoomX/panX/the reset button/onChartMouseUp), NOT from a generic
@@ -678,8 +692,8 @@ export const GexView: React.FC<GexViewProps> = ({
                 box.querySelectorAll('.recharts-wrapper text').forEach((t) => {
                     const r = t.getBoundingClientRect();
                     if (r.width === 0) return;
-                    if (r.left >= g.right - 1 && r.left < g.right + Y_AXIS_WIDTH) agLo = Math.min(agLo, r.left);
-                    if (r.right <= g.left + 1 && r.right > g.left - Y_AXIS_WIDTH) netHi = Math.max(netHi, r.right);
+                    if (r.left >= g.right - 1 && r.left < g.right + layout.yAxisWidth) agLo = Math.min(agLo, r.left);
+                    if (r.right <= g.left + 1 && r.right > g.left - layout.yAxisWidth) netHi = Math.max(netHi, r.right);
                 });
                 if (agLo < Infinity) ag = agLo - boxLeft;
                 if (netHi > -Infinity) net = netHi - boxLeft;
@@ -693,7 +707,7 @@ export const GexView: React.FC<GexViewProps> = ({
         const mo = new MutationObserver(measure);
         mo.observe(box, { subtree: true, childList: true, characterData: true, attributes: true });
         return () => mo.disconnect();
-    }, [chartBox]);
+    }, [chartBox, layout]);
     const wheelAccRef = useRef(0);
     const wheelHandlerRef = useRef<(e: WheelEvent) => void>(() => {});
     wheelHandlerRef.current = (e: WheelEvent) => {
@@ -719,9 +733,10 @@ export const GexView: React.FC<GexViewProps> = ({
     useEffect(() => {
         const el = chartBoxRef.current;
         if (!el || typeof ResizeObserver === 'undefined') return;
-        const ro = new ResizeObserver(() => setChartBoxH(Math.round(el.getBoundingClientRect().height)));
+        const measureBox = () => { const r = el.getBoundingClientRect(); setChartBoxH(Math.round(r.height)); setChartBoxW(Math.round(r.width)); };
+        const ro = new ResizeObserver(measureBox);
         ro.observe(el);
-        setChartBoxH(Math.round(el.getBoundingClientRect().height));
+        measureBox();
         return () => ro.disconnect();
     }, [chartBox]);
     useEffect(() => {
@@ -1005,14 +1020,14 @@ export const GexView: React.FC<GexViewProps> = ({
     // the caption strip (plus a small gap) is empty plot. Only when the domain goes negative, a positive-only
     // selection keeps its zero baseline
     const yDomain = useMemo((): [number, number] => {
-        const plotH = chartBoxH - CHART_MARGIN.top - CHART_MARGIN.bottom - X_AXIS_HEIGHT;
-        if (yBase[0] >= 0 || plotH <= 4 * STRIKES_CAPTION_H) return yBase;
+        const plotH = chartBoxH - layout.margin.top - layout.margin.bottom - X_AXIS_HEIGHT;
+        if (!layout.strikesCaption || yBase[0] >= 0 || plotH <= 4 * STRIKES_CAPTION_H) return yBase;
         const f = (STRIKES_CAPTION_H + 6) / plotH;
         return [yBase[1] - (yBase[1] - yBase[0]) / (1 - f), yBase[1]];
-    }, [yBase, chartBoxH]);
+    }, [yBase, chartBoxH, layout]);
     // Signed formatting once the domain can actually go negative - true
     // whenever netGex is selected, or any put metric (now also negative) is.
-    const yTickFormatter = (v: number) => (yBase[0] < 0 ? fmtSignedCompact(v) : fmtCompact(v));
+    const yTickFormatter = (v: number) => (layout.compact ? fmtAxisShort(v, yBase[0] < 0) : yBase[0] < 0 ? fmtSignedCompact(v) : fmtCompact(v));
     const xDomain = xZoom ?? chart?.domain ?? ([0, 1] as [number, number]);
     // Zoomed: recharts gets only the strikes in view plus two neighbours on each side (by index, so the lines and areas
     // still run to the edge where strikes are far apart) instead of every strike clipped by allowDataOverflow. The Y domains
@@ -1042,18 +1057,18 @@ export const GexView: React.FC<GexViewProps> = ({
         return () => ro.disconnect();
         // Not after every render: reading getBoundingClientRect forces a layout, and a render happens on every mouse move.
         // The plot only changes width with the box (observer above) or when the Y axis labels change (domain, ticks)
-    }, [chart, yBase[0], yBase[1], chartBoxH]);
+    }, [chart, yBase[0], yBase[1], chartBoxH, layout]);
     // Two level labels closer than this many px print over each other (rotated 45 degrees, 12 px between text lines)
     const LABEL_MIN_GAP_PX = 18;
     const labelGap = plotPx > 0 ? (LABEL_MIN_GAP_PX * (xDomain[1] - xDomain[0])) / plotPx : 0;
     // X axis labels: real strikes of the chain only (SPX 7810, 7815, never the 7805.4 of a nice-number axis), as many as fit
     // at about 70 px each (a "7,645" label is ~40 px wide), at most 20
-    const STRIKE_LABEL_PX = 70;
+    const STRIKE_LABEL_PX = layout.strikeLabelPx;
     const xTicks = useMemo(() => {
         if (!chart) return [];
         const maxTicks = plotPx > 0 ? Math.max(2, Math.min(20, Math.floor(plotPx / STRIKE_LABEL_PX))) : 20;
         return strikeTicks(chart.rows.map((r) => r.strike), xDomain, maxTicks);
-    }, [chart, xDomain[0], xDomain[1], plotPx]);
+    }, [chart, xDomain[0], xDomain[1], plotPx, STRIKE_LABEL_PX]);
 
     // ---- AG's own secondary Y axis (deliberate exception to the "one
     // shared Y axis" rule above) ---------------------------------------------
@@ -1074,7 +1089,7 @@ export const GexView: React.FC<GexViewProps> = ({
         return [0, max * 1.05];
     }, [chart]);
     const agDomain = agBase;
-    const agTickFormatter = (v: number) => fmtCompact(v);
+    const agTickFormatter = (v: number) => (layout.compact ? fmtAxisShort(v) : fmtCompact(v));
 
     // ---- OI / Volume counts axis (shared by the four metrics) ---------------
     // Same signed call/put convention as before (calls above zero, puts
@@ -1097,7 +1112,7 @@ export const GexView: React.FC<GexViewProps> = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chart, countMetrics.join(',')]);
     const cntDomain = cntBase;
-    const cntTickFormatter = (v: number) => (cntBase[0] < 0 ? fmtSignedCompact(v) : fmtCompact(v));
+    const cntTickFormatter = (v: number) => (layout.compact ? fmtAxisShort(v, cntBase[0] < 0) : cntBase[0] < 0 ? fmtSignedCompact(v) : fmtCompact(v));
 
     // ---- Put/call ratio axis: [0, max plotted ratio] (plotted values are capped at RATIO_PLOT_CAP) ----
     const ratioBase = useMemo((): [number, number] => {
@@ -1268,7 +1283,7 @@ export const GexView: React.FC<GexViewProps> = ({
                     {/* One Metrics table instead of the old OI Volume / GEX Analysis /
                         P/C Ratio cards: every total in one place, each row with the
                         color of the matching chart series (custom colors included). */}
-                    <Card title={tr('gex.sidebar.metrics')} className="order-1 col-span-2 lg:order-none lg:col-auto">
+                    <Card title={tr('gex.sidebar.metrics')} className="order-2 col-span-2 lg:order-none lg:col-auto">
                         {/* Total Net GEX first, then Regime, then one total per metric in the
                             order of the metric toggles above the chart (GEX_METRICS): AG, Call
                             OI, Put OI, Call Volume, Put Volume, P/C OI, P/C Volume. */}
@@ -1352,12 +1367,13 @@ export const GexView: React.FC<GexViewProps> = ({
 
                 {/* ---- Main chart ---- */}
                 <div className="contents lg:flex lg:min-h-0 lg:min-w-0 lg:flex-1 lg:flex-col lg:gap-4">
-                <section ref={fs.ref as React.RefObject<HTMLElement>} className={'order-2 col-span-2 flex min-w-0 flex-1 flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 p-3 lg:order-none lg:col-auto lg:min-h-0' + (fs.full ? ' !fixed inset-0 z-[60] !rounded-none !bg-white dark:!bg-slate-900' : '')}>
+                <section ref={fs.ref as React.RefObject<HTMLElement>} className={'order-1 col-span-2 flex min-w-0 flex-1 flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 p-2 sm:p-3 lg:order-none lg:col-auto lg:min-h-0' + (fs.full ? ' !fixed inset-0 z-[60] !rounded-none !bg-white dark:!bg-slate-900' : '')}>
                     {/* Header: the HORIZONTAL zoom row centered above the chart as `<- - x + ->`, the
                         metrics other than Net GEX and AG at the top right (those two are written above
                         their own axes inside the chart). The strike axis caption is at the bottom. */}
                     <div className="mb-2 grid grid-cols-[1fr_auto_1fr] items-start gap-2">
-                        <div><FullscreenButton full={fs.full} onToggle={fs.toggle} /></div>
+                        <div className="hidden sm:block"><FullscreenButton full={fs.full} onToggle={fs.toggle} /></div>
+                        <div className="sm:hidden"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="left" buttonClass={ZOOM_BTN} /></div>
                         <div className="flex items-center gap-1 text-xs text-slate-400">
                             <Tip text={tr('gex.zoom.panLeft')}>
                                 <button
@@ -1417,7 +1433,7 @@ export const GexView: React.FC<GexViewProps> = ({
                         values, etc.) stays normally selectable. */}
                     <div
                         ref={chartBoxCallbackRef}
-                        className={'relative h-[360px] lg:h-auto lg:min-h-[240px] lg:flex-1 select-none touch-pan-y' + (fs.full ? ' !h-auto flex-1' : '') + (panning ? ' cursor-grabbing' : xZoom ? ' cursor-grab' : '')}
+                        className={'relative h-[420px] sm:h-[360px] lg:h-auto lg:min-h-[240px] lg:flex-1 select-none touch-pan-y' + (fs.full ? ' !h-auto flex-1' : '') + (panning ? ' cursor-grabbing' : xZoom ? ' cursor-grab' : '')}
                         onPointerDownCapture={(e) => { pointerTypeRef.current = e.pointerType; }}
                         onMouseDownCapture={onChartPointerDownCapture}
                         onContextMenu={(e) => { if (openLevelEditor(e)) e.preventDefault(); }}
@@ -1437,16 +1453,16 @@ export const GexView: React.FC<GexViewProps> = ({
                         </FadePresence>
                         {/* Chart controls guide: a "?" button in each bottom corner, over the empty strip under the plot
                             (only the level labels use that space), one paragraph per instruction */}
-                        <div className="absolute bottom-0 left-0 z-20"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="left" buttonClass={ZOOM_BTN} /></div>
-                        <div className="absolute bottom-0 right-0 z-20"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="right" buttonClass={ZOOM_BTN} /></div>
+                        <div className="absolute bottom-0 left-0 z-20 hidden sm:block"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="left" buttonClass={ZOOM_BTN} /></div>
+                        <div className="absolute bottom-0 right-0 z-20 hidden sm:block"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="right" buttonClass={ZOOM_BTN} /></div>
                         {/* "Strikes": centered inside the plot, in the strip right above the X axis line, over the
                             strike numbers. */}
-                        {chart && (
+                        {chart && layout.strikesCaption && (
                             <span
                                 className="pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap text-sm font-medium text-slate-800 dark:text-white"
                                 style={{
-                                    left: `calc(50% + ${(CHART_MARGIN.left + Y_AXIS_WIDTH - (CHART_MARGIN.right + secondaryWidth + RATIO_AXIS_WIDTH + Y_AXIS_WIDTH)) / 2}px)`,
-                                    bottom: CHART_MARGIN.bottom + X_AXIS_HEIGHT + 2,
+                                    left: `calc(50% + ${(layout.margin.left + layout.yAxisWidth - (layout.margin.right + secondaryWidth + RATIO_AXIS_WIDTH + layout.yAxisWidth)) / 2}px)`,
+                                    bottom: layout.margin.bottom + X_AXIS_HEIGHT + 2,
                                     height: STRIKES_CAPTION_H,
                                     lineHeight: `${STRIKES_CAPTION_H}px`,
                                 }}
@@ -1457,17 +1473,19 @@ export const GexView: React.FC<GexViewProps> = ({
                         {/* Axis captions: Net GEX ends at the right edge of its labels, AG starts at the left edge of its labels */}
                         {chart && metrics.includes('netGex') && (
                             <span
-                                className={'pointer-events-none absolute top-0 z-10 whitespace-nowrap text-sm font-semibold ' + (captionX.net === null ? '-translate-x-1/2' : '-translate-x-full')}
-                                style={{ left: captionX.net ?? CHART_MARGIN.left + Y_AXIS_WIDTH / 2, color: net > 0 ? metricColors.netGexPos : metricColors.netGexNeg }}
+                                className={'pointer-events-none absolute top-0 z-10 whitespace-nowrap font-semibold ' + (layout.compact ? 'text-xs ' : 'text-sm ') + (layout.compact ? '' : captionX.net === null ? '-translate-x-1/2' : '-translate-x-full')}
+                                style={{ left: layout.compact ? layout.margin.left : captionX.net ?? layout.margin.left + layout.yAxisWidth / 2, color: net > 0 ? metricColors.netGexPos : metricColors.netGexNeg }}
                             >
                                 {metricLabel('netGex')}
                             </span>
                         )}
                         {chart && metrics.includes('absoluteGamma') && (
                             <span
-                                className={'pointer-events-none absolute top-0 z-10 whitespace-nowrap text-sm font-semibold ' + (captionX.ag === null ? 'translate-x-1/2' : '')}
-                                style={captionX.ag === null
-                                    ? { right: CHART_MARGIN.right + secondaryWidth + RATIO_AXIS_WIDTH + Y_AXIS_WIDTH / 2, color: metricColors.absoluteGamma }
+                                className={'pointer-events-none absolute top-0 z-10 whitespace-nowrap font-semibold ' + (layout.compact ? 'text-xs ' : 'text-sm ') + (layout.compact || captionX.ag !== null ? '' : 'translate-x-1/2')}
+                                style={layout.compact
+                                    ? { right: layout.margin.right + secondaryWidth + RATIO_AXIS_WIDTH, color: metricColors.absoluteGamma }
+                                    : captionX.ag === null
+                                    ? { right: layout.margin.right + secondaryWidth + RATIO_AXIS_WIDTH + layout.yAxisWidth / 2, color: metricColors.absoluteGamma }
                                     : { left: captionX.ag, color: metricColors.absoluteGamma }}
                             >
                                 {metricLabel('absoluteGamma')}
@@ -1501,7 +1519,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                     // + a little slack; verified live (Playwright) that 110px
                                     // keeps every label fully on-screen, not clipped by the
                                     // chart's own bottom edge.
-                                    margin={CHART_MARGIN}
+                                    margin={layout.margin}
                                     // No recharts accessibility layer: it makes the svg focusable (tabindex 0), so a click
                                     // on the chart drew the browser's bright focus ring, and it moves the tooltip with the
                                     // arrow keys, which the chart's own keyboard shortcuts already use.
@@ -1531,7 +1549,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                         domain={xDomain}
                                         allowDataOverflow
                                         ticks={xTicks}
-                                        tick={{ fill: '#94a3b8', fontSize: 12 }}
+                                        tick={{ fill: '#94a3b8', fontSize: layout.tickFont }}
                                         stroke="#94a3b8"
                                         tickFormatter={(v: number) => fmt(v, v % 1 === 0 ? 0 : Number.isInteger(v * 10) ? 1 : 2)}
                                     />
@@ -1551,12 +1569,12 @@ export const GexView: React.FC<GexViewProps> = ({
                                     <YAxis
                                         domain={yDomain}
                                         allowDataOverflow
-                                        tickCount={8}
+                                        tickCount={layout.yTickCount}
                                         axisLine={false}
                                         tickLine={false}
-                                        tick={hasNetGex ? coloredTick((v) => netGexAxisColor(v, metricColors), yTickFormatter) : false}
+                                        tick={hasNetGex ? coloredTick((v) => netGexAxisColor(v, metricColors), yTickFormatter, undefined, layout.tickFont) : false}
                                         stroke="#94a3b8"
-                                        width={Y_AXIS_WIDTH}
+                                        width={layout.yAxisWidth}
                                         tickFormatter={yTickFormatter}
                                     />
                                     {/* AG's own secondary axis (see agBase/agDomain above) - only
@@ -1571,9 +1589,9 @@ export const GexView: React.FC<GexViewProps> = ({
                                         tickCount={6}
                                         axisLine={false}
                                         tickLine={false}
-                                        tick={hasAbsoluteGamma ? { fill: metricColors.absoluteGamma, fontSize: 12 } : false}
+                                        tick={hasAbsoluteGamma ? { fill: metricColors.absoluteGamma, fontSize: layout.tickFont } : false}
                                         stroke={metricColors.absoluteGamma}
-                                        width={Y_AXIS_WIDTH}
+                                        width={layout.yAxisWidth}
                                         tickFormatter={agTickFormatter}
                                     />
                                     {/* Counts axis (OI / Volume areas) and ratio axis (P/C lines):
@@ -1587,7 +1605,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                         tickCount={6}
                                         axisLine={false}
                                         tickLine={false}
-                                        tick={countMetrics.length > 0 ? coloredTick((v) => countAxisColor(v, countMetrics, metricColors), cntTickFormatter) : false}
+                                        tick={countMetrics.length > 0 ? coloredTick((v) => countAxisColor(v, countMetrics, metricColors), cntTickFormatter, undefined, layout.tickFont) : false}
                                         stroke="#94a3b8"
                                         width={secondaryWidth}
                                         tickFormatter={cntTickFormatter}
@@ -1600,7 +1618,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                         tickCount={6}
                                         axisLine={false}
                                         tickLine={false}
-                                        tick={ratioMetrics.length > 0 ? coloredTick(() => ratioAxisColor(ratioMetrics, metricColors), (v) => fmt(v), { dx: -10, anchor: 'end' }) : false}
+                                        tick={ratioMetrics.length > 0 ? coloredTick(() => ratioAxisColor(ratioMetrics, metricColors), (v) => fmt(v), { dx: -10, anchor: 'end' }, layout.tickFont) : false}
                                         stroke="#94a3b8"
                                         width={RATIO_AXIS_WIDTH}
                                         tickFormatter={(v: number) => fmt(v)}
@@ -1661,7 +1679,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                         simpler than trying to out-position it from the bottom. */}
                                     {/* recharts sorts the legend by its text; legendSortKey fixes the order (−), Absolute Gamma, (+)
                                         in both views, so the Abs GEX switch only changes words */}
-                                    <Legend verticalAlign="top" wrapperStyle={{ fontSize: 11, color: '#94a3b8' }} itemSorter={(item) => legendSortKey(item.dataKey, item.value)} />
+                                    {layout.legend && <Legend verticalAlign="top" wrapperStyle={{ fontSize: 11, color: '#94a3b8' }} itemSorter={(item) => legendSortKey(item.dataKey, item.value)} />}
                                     {/* Plain horizontal zero-line label - unlike the Key Levels'
                                         diagonal below-axis labels (renderRotatedLevelLabel), this
                                         one line has nowhere else to collide: it sits on its own
@@ -1675,7 +1693,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                         <ReferenceLine
                                             y={0}
                                             stroke="#94a3b8"
-                                            label={{ value: tr('gex.chart.zeroLine'), position: 'insideTopRight', fill: '#94a3b8', fontSize: 10 }}
+                                            label={layout.compact ? undefined : { value: tr('gex.chart.zeroLine'), position: 'insideTopRight', fill: '#94a3b8', fontSize: 10 }}
                                         />
                                     )}
                                     {hasNetGex && (
@@ -1801,7 +1819,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                                 return (
                                                     <React.Fragment key={item.key}>
                                                         <ReferenceArea x1={zone.low - half} x2={zone.high + half} fill={item.color} fillOpacity={0.18} stroke={item.color} strokeOpacity={0.5} strokeDasharray="2 4" ifOverflow="hidden" />
-                                                        <ReferenceLine x={item.value} stroke="transparent" label={group ? renderRotatedLevelLabel(group) : undefined} />
+                                                        <ReferenceLine x={item.value} stroke="transparent" label={group ? renderRotatedLevelLabel(group, layout) : undefined} />
                                                     </React.Fragment>
                                                 );
                                             }
@@ -1812,7 +1830,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                                     stroke={item.color}
                                                     // Sigma levels are dotted (owner), the others dashed
                                                     strokeDasharray={item.key.startsWith('sigma:') ? '1 3' : '2 4'}
-                                                    label={group ? renderRotatedLevelLabel(group) : undefined}
+                                                    label={group ? renderRotatedLevelLabel(group, layout) : undefined}
                                                 />
                                             );
                                         });
