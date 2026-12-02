@@ -1372,8 +1372,10 @@ export const GexView: React.FC<GexViewProps> = ({
                         metrics other than Net GEX and AG at the top right (those two are written above
                         their own axes inside the chart). The strike axis caption is at the bottom. */}
                     <div className="mb-2 grid grid-cols-[1fr_auto_1fr] items-start gap-2">
-                        <div className="hidden sm:block"><FullscreenButton full={fs.full} onToggle={fs.toggle} /></div>
-                        <div className="sm:hidden"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="left" buttonClass={ZOOM_BTN} /></div>
+                        {/* a phone has one help button here and one full screen button on the right; the wide chart keeps both corners */}
+                        <div>{layout.compact
+                            ? <HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="left" buttonClass={ZOOM_BTN} />
+                            : <FullscreenButton full={fs.full} onToggle={fs.toggle} />}</div>
                         <div className="flex items-center gap-1 text-xs text-slate-400">
                             <Tip text={tr('gex.zoom.panLeft')}>
                                 <button
@@ -1453,8 +1455,8 @@ export const GexView: React.FC<GexViewProps> = ({
                         </FadePresence>
                         {/* Chart controls guide: a "?" button in each bottom corner, over the empty strip under the plot
                             (only the level labels use that space), one paragraph per instruction */}
-                        <div className="absolute bottom-0 left-0 z-20 hidden sm:block"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="left" buttonClass={ZOOM_BTN} /></div>
-                        <div className="absolute bottom-0 right-0 z-20 hidden sm:block"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="right" buttonClass={ZOOM_BTN} /></div>
+                        {!layout.compact && <div className="absolute bottom-0 left-0 z-20"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="left" buttonClass={ZOOM_BTN} /></div>}
+                        {!layout.compact && <div className="absolute bottom-0 right-0 z-20"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="right" buttonClass={ZOOM_BTN} /></div>}
                         {/* "Strikes": centered inside the plot, in the strip right above the X axis line, over the
                             strike numbers. */}
                         {chart && layout.strikesCaption && (
@@ -1473,6 +1475,7 @@ export const GexView: React.FC<GexViewProps> = ({
                         {/* Axis captions: Net GEX ends at the right edge of its labels, AG starts at the left edge of its labels */}
                         {chart && metrics.includes('netGex') && (
                             <span
+                                data-axis-caption="net"
                                 className={'pointer-events-none absolute top-0 z-10 whitespace-nowrap font-semibold ' + (layout.compact ? 'text-xs ' : 'text-sm ') + (layout.compact ? '' : captionX.net === null ? '-translate-x-1/2' : '-translate-x-full')}
                                 style={{ left: layout.compact ? layout.margin.left : captionX.net ?? layout.margin.left + layout.yAxisWidth / 2, color: net > 0 ? metricColors.netGexPos : metricColors.netGexNeg }}
                             >
