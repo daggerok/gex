@@ -1,8 +1,10 @@
 /**
- * Sizes of the GEX chart for the width of its box. A phone has about 335 px for the whole chart: with the desktop
- * sizes (two 64 px value columns, a 110 px strip for the level labels) the plot itself was left about 180 x 180 px.
- * The narrow layout gives the width back to the plot: short axis labels in narrow columns, smaller fonts, no legend
- * (the Net GEX and AG captions above the axes already name the series) and no "Strikes" caption inside the plot.
+ * Sizes of the GEX chart for the width of its box and the size of the screen. A phone (portrait or landscape) gets the
+ * narrow layout: with the desktop sizes (two 64 px value columns, a 110 px strip under the axis for the level labels,
+ * a legend, a caption row) the plot was left less than half of the card (owner 2026-12-02: "we need less empty space on
+ * phone! we must use as much space as possible", "no matter if its album or book view"). The narrow layout gives that
+ * space back to the plot: short axis labels in narrow columns, smaller fonts, the level labels inside the plot along
+ * their lines, the Net GEX and AG captions in the button row, no legend and no "Strikes" caption.
  */
 export interface ChartLayout {
     /** Narrow (phone) layout. */
@@ -12,15 +14,21 @@ export interface ChartLayout {
     yAxisWidth: number;
     /** Width of the shared counts / ratio column while one of those metrics is on. */
     secondaryWidth: number;
+    /** Height of the strike axis band under the plot. */
+    xAxisHeight: number;
     /** Font size of the axis numbers. */
     tickFont: number;
     /** Candidate number of Net GEX axis labels. */
     yTickCount: number;
     /** Screen width one strike label needs, the number of X labels comes from it. */
     strikeLabelPx: number;
-    /** Font size of the rotated level labels under the X axis, and their distance from the axis line. */
+    /** Font size of the level labels, and the distance of the rotated labels from the axis line. */
     levelFont: number;
     levelGap: number;
+    /** 'below': rotated 45 degrees under the strike axis; 'inside': vertical along the level line at the top of the plot. */
+    levelLabels: 'below' | 'inside';
+    /** Two level labels closer than this many px share one text. */
+    levelLabelMinGapPx: number;
     /** The series legend above the plot. */
     legend: boolean;
     /** The "Strikes" caption inside the plot. */
@@ -32,16 +40,27 @@ export interface ChartLayout {
 /** Chart boxes narrower than this use the narrow layout (a phone in portrait, also in full screen). */
 export const COMPACT_CHART_MAX_PX = 520;
 
+/** A screen whose short side is below this is a phone: the narrow layout also in landscape, where the box is wide. */
+export const PHONE_SHORT_SIDE_MAX_PX = 520;
+
+/** True for a phone screen in either orientation (the short side of the window). */
+export function isPhoneScreen(width: number, height: number): boolean {
+    return width > 0 && height > 0 && Math.min(width, height) < PHONE_SHORT_SIDE_MAX_PX;
+}
+
 const WIDE: ChartLayout = {
     compact: false,
     margin: { top: 24, right: 16, bottom: 110, left: 8 },
     yAxisWidth: 64,
     secondaryWidth: 100,
+    xAxisHeight: 30,
     tickFont: 12,
     yTickCount: 8,
     strikeLabelPx: 70,
     levelFont: 10,
     levelGap: 28,
+    levelLabels: 'below',
+    levelLabelMinGapPx: 18,
     legend: true,
     strikesCaption: true,
     defaultStrikes: 0,
@@ -49,22 +68,44 @@ const WIDE: ChartLayout = {
 
 const COMPACT: ChartLayout = {
     compact: true,
-    margin: { top: 22, right: 2, bottom: 66, left: 0 },
-    yAxisWidth: 38,
-    secondaryWidth: 38,
+    // top: half of the top axis label; bottom: nothing under the strike numbers, the level labels are inside the plot
+    margin: { top: 6, right: 0, bottom: 0, left: 0 },
+    yAxisWidth: 34,
+    secondaryWidth: 34,
+    xAxisHeight: 18,
     tickFont: 10,
     yTickCount: 6,
-    strikeLabelPx: 48,
+    strikeLabelPx: 44,
     levelFont: 9,
-    levelGap: 22,
+    levelGap: 0,
+    levelLabels: 'inside',
+    levelLabelMinGapPx: 11,
     legend: false,
     strikesCaption: false,
     defaultStrikes: 41,
 };
 
-/** `boxWidth` is the width of the chart box in px; 0 (not measured yet) is the wide layout. */
-export function chartLayout(boxWidth: number): ChartLayout {
-    return boxWidth > 0 && boxWidth < COMPACT_CHART_MAX_PX ? COMPACT : WIDE;
+/** About this many px per strike when a phone chart opens around the spot: bars stay readable, the window fills the width. */
+const PX_PER_DEFAULT_STRIKE = 9;
+
+/**
+ * `boxWidth` is the width of the chart box in px, 0 (not measured yet) is the wide layout. `phone` (isPhoneScreen) makes
+ * a wide box compact too: a phone in landscape. The strikes a compact chart opens on grow with the box width, 21 to 81.
+ */
+export function chartLayout(boxWidth: number, phone: boolean = false): ChartLayout {
+    if (boxWidth <= 0 || (boxWidth >= COMPACT_CHART_MAX_PX && !phone)) return WIDE;
+    const strikes = Math.max(21, Math.min(81, Math.round(boxWidth / PX_PER_DEFAULT_STRIKE)));
+    return { ...COMPACT, defaultStrikes: strikes % 2 === 0 ? strikes + 1 : strikes };
+}
+
+/**
+ * CSS height of the chart box on a phone: the small viewport height (`svh`, the window with Safari's bars shown, so the
+ * box does not jump while they hide on scroll) minus the sticky top bar (0 when it scrolls away), the button row and the
+ * card frame, so the card fills the screen once scrolled to. Never below `minPx`.
+ */
+export function phoneChartHeight(topBarH: number, chromeH: number, minPx: number = 200): string {
+    const minus = Math.max(0, Math.round(topBarH + chromeH));
+    return `max(${minPx}px, calc(100svh - ${minus}px))`;
 }
 
 /**
