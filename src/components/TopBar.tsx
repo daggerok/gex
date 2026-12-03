@@ -281,7 +281,8 @@ export const TopBar: React.FC<{
     const toggleDark = () => setThemeMode(dark ? 'light' : 'dark');
 
     return (
-        <div className={`sticky top-0 z-50 ${bg} backdrop-blur-md border-b ${bdr}`}>
+        // Sticky, except on a low screen (a phone in landscape, about 340 px tall): there it scrolls away and gives its 63 px to the content
+        <div data-top-bar className={`sticky top-0 z-50 [@media(max-height:519px)]:static ${bg} backdrop-blur-md border-b ${bdr}`}>
             <div className="px-4 lg:px-6">
                 <div className="flex items-center gap-2 sm:gap-3 py-3">
                     {/* 3. Ticker — fundamentals mono input */}

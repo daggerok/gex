@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
-import { chartLayout, COMPACT_CHART_MAX_PX, fmtAxisShort, spotWindow } from './chart-layout';
+import { chartLayout, COMPACT_CHART_MAX_PX, fmtAxisShort, isPhoneScreen, phoneChartHeight, spotWindow } from './chart-layout';
 
 describe('chartLayout', () => {
     test('a phone wide box is compact, a desktop one and an unmeasured one are not', () => {
@@ -13,8 +13,25 @@ describe('chartLayout', () => {
     test('the desktop sizes are the ones the chart always had', () => {
         const wide = chartLayout(1100);
         expect(wide.margin).toEqual({ top: 24, right: 16, bottom: 110, left: 8 });
-        expect([wide.yAxisWidth, wide.secondaryWidth, wide.tickFont, wide.yTickCount, wide.strikeLabelPx]).toEqual([64, 100, 12, 8, 70]);
-        expect([wide.legend, wide.strikesCaption, wide.defaultStrikes]).toEqual([true, true, 0]);
+        expect([wide.yAxisWidth, wide.secondaryWidth, wide.xAxisHeight, wide.tickFont, wide.yTickCount, wide.strikeLabelPx]).toEqual([64, 100, 30, 12, 8, 70]);
+        expect([wide.legend, wide.strikesCaption, wide.defaultStrikes, wide.levelLabels, wide.levelLabelMinGapPx]).toEqual([true, true, 0, 'below', 18]);
+    });
+    test('a phone in landscape is compact although its box is wide, a desktop box is not', () => {
+        expect(chartLayout(820, true).compact).toBe(true);
+        expect(chartLayout(820, false).compact).toBe(false);
+        expect(chartLayout(0, true).compact).toBe(false);
+    });
+    test('the compact layout keeps nothing under the strike axis, the level labels go inside the plot', () => {
+        const c = chartLayout(380);
+        expect(c.margin.bottom).toBe(0);
+        expect(c.levelLabels).toBe('inside');
+        expect(c.xAxisHeight).toBeLessThan(chartLayout(1100).xAxisHeight);
+    });
+    test('the strikes a phone opens on grow with the box, odd so the spot strike is centred, 21 to 81', () => {
+        expect(chartLayout(380).defaultStrikes).toBe(43);
+        expect(chartLayout(820, true).defaultStrikes).toBe(81);
+        expect(chartLayout(150).defaultStrikes).toBe(21);
+        expect(chartLayout(1100).defaultStrikes).toBe(0);
     });
     test('the compact plot keeps at least 70% of a 335 px box', () => {
         const c = chartLayout(335);
@@ -22,6 +39,24 @@ describe('chartLayout', () => {
         expect(plot / 335).toBeGreaterThan(0.7);
         expect(c.legend).toBe(false);
         expect(c.strikesCaption).toBe(false);
+    });
+});
+
+describe('isPhoneScreen', () => {
+    test('the short side decides, in both orientations', () => {
+        expect(isPhoneScreen(393, 852)).toBe(true);
+        expect(isPhoneScreen(852, 393)).toBe(true);
+        expect(isPhoneScreen(932, 430)).toBe(true);
+        expect(isPhoneScreen(1024, 768)).toBe(false);
+        expect(isPhoneScreen(1440, 900)).toBe(false);
+        expect(isPhoneScreen(0, 0)).toBe(false);
+    });
+});
+
+describe('phoneChartHeight', () => {
+    test('the small viewport minus the sticky bar and the card frame, never below the minimum', () => {
+        expect(phoneChartHeight(63, 40)).toBe('max(200px, calc(100svh - 103px))');
+        expect(phoneChartHeight(0, 39.6, 120)).toBe('max(120px, calc(100svh - 40px))');
     });
 });
 

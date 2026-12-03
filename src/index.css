@@ -641,3 +641,15 @@ body {
 .recharts-area-dots:has([data-ag-dot]) {
     mask: var(--gex-ag-hover, none);
 }
+
+/* Level labels inside the plot on a phone (GexView renderInsideLevelLabel): a halo in the card color keeps the vertical
+   text readable over the bars and the AG line. The card is white, dark: slate-800 at 60% over slate-900 */
+.gex-level-halo {
+    paint-order: stroke;
+    stroke: #ffffff;
+    stroke-width: 3px;
+    stroke-linejoin: round;
+}
+.dark .gex-level-halo {
+    stroke: #172033;
+}
