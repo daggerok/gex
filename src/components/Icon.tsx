@@ -67,6 +67,21 @@ export const Icon = {
             <path d="m15 5 4 4M2 2l20 20" />
         </svg>
     ),
+    /** Export, save, download: an arrow down into a tray (owner 2026-12-04: one icon in every app, the word in the tooltip;
+     *  workspace pattern docs/patterns/export-import-icons, the same drawings as accounts ui/icons.tsx). */
+    Export: (p: { className?: string }) => (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+             strokeLinecap="round" strokeLinejoin="round" className={p.className} aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5" /><path d="M12 15V3" />
+        </svg>
+    ),
+    /** Import, load, upload: the same tray, arrow up. */
+    Import: (p: { className?: string }) => (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+             strokeLinecap="round" strokeLinejoin="round" className={p.className} aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M17 8l-5-5-5 5" /><path d="M12 3v12" />
+        </svg>
+    ),
     X: (p: { className?: string }) => (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
              strokeLinecap="round" strokeLinejoin="round" className={p.className}>

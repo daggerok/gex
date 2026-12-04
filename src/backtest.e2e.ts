@@ -39,6 +39,11 @@ async function main(): Promise<void> {
     const levelsKey = 'gex.customLevels.v1.SPY';
     const dec = new TextDecoder();
     const zipNames = (bytes: Buffer) => parseZipDirectory(new Uint8Array(bytes)).map((e) => e.name);
+    const iconOnly = async (button: ReturnType<typeof page.locator>, label: string) => {
+        assert.equal((await button.innerText()).trim(), '', `${label}: no text in the button`);
+        assert.equal(await button.locator('svg').count(), 1, `${label}: the button holds an svg`);
+        assert.equal(await button.getAttribute('aria-label'), label);
+    };
 
     try {
         await noProxy(page); // no local proxy: the app uses the CACHE provider by itself
@@ -141,9 +146,19 @@ async function main(): Promise<void> {
         const held = (id: string) => page.locator(`label:has([data-backtest-row="${id}"])`).innerText().then((t) => /\d (KB|MB)/.test(t));
         assert.equal(await held('2026-09-29'), true, 'the opened site day is kept in the browser');
         assert.equal(await held('2026-09-30'), true, 'every site day that was opened is kept');
+        // Import and Download are icons (workspace pattern export-import-icons): no text, an svg, the words in the tooltip
+        // and the same words in aria-label; Download is disabled (not hidden) until a day is picked, the count is in its words
+        const downloadIcon = page.locator('[data-backtest-download]');
+        const importIcon = page.locator('[data-backtest-import]');
+        await iconOnly(importIcon, 'Import: add archived days from a zip file');
+        await iconOnly(downloadIcon, 'Download: select the days first');
+        assert.equal(await downloadIcon.isDisabled(), true, 'Download is disabled while nothing is picked');
         // download two as ONE zip that holds both snapshots
         await page.locator('[data-backtest-row="2026-09-29"]').check();
         await page.locator('[data-backtest-row="2026-09-30"]').check();
+        await iconOnly(downloadIcon, 'Download: 2 days as one zip');
+        await downloadIcon.hover();
+        assert.equal(await page.locator('[role=tooltip]').last().innerText(), 'Download: 2 days as one zip', 'the tooltip says the aria-label');
         const [bundle] = await Promise.all([page.waitForEvent('download'), page.locator('[data-backtest-download]').click()]);
         assert.equal(bundle.suggestedFilename(), 'gex-history-2026-09-29_2026-09-30.zip');
         const bundleNames = zipNames(readFileSync(await bundle.path()));
@@ -241,6 +256,7 @@ async function main(): Promise<void> {
         await page.locator('button[aria-label="Settings"]').click();
         const mobile = page.locator('[data-asof-mobile]');
         assert.equal(await mobile.isVisible(), true, 'the settings menu has the backtest block on a phone');
+        await iconOnly(mobile.locator('[data-asof-mobile-import]'), 'Import: add archived days from a zip file');
         await mobile.locator('select').selectOption('2026-09-30');
         await page.waitForTimeout(1500);
         assert.equal(await banner.count(), 1, 'a snapshot chosen on a phone opens the backtest');

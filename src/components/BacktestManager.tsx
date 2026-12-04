@@ -3,6 +3,8 @@ import * as React from 'react';
 import { useMemo, useRef, useState } from 'react';
 import type { HistoryEntry } from '../backtest/entries';
 import { useI18n } from '../i18n';
+import { Icon } from './Icon';
+import { ICON_SIZE, IconButton } from './IconButton';
 import { Modal } from './Modal';
 
 // ============================================================================
@@ -34,7 +36,6 @@ export const BacktestManager: React.FC<{
     const ids = entries.map((e) => e.id).filter((id) => picked.has(id));
     const heldIds = ids.filter((id) => held.some((h) => h.id === id));
     const all = entries.length > 0 && ids.length === entries.length;
-    const btn = 'rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 disabled:cursor-default disabled:opacity-40 dark:border-slate-600 dark:hover:bg-slate-800';
     const danger = 'rounded-md border border-red-300 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-default disabled:opacity-40 dark:border-red-500/50 dark:text-red-300 dark:hover:bg-red-500/10';
     return (
         <Modal title={t('bt.manager.title')} onClose={onClose} widthClass="max-w-2xl" closeLabel={t('bt.manager.close')}>
@@ -61,10 +62,18 @@ export const BacktestManager: React.FC<{
                 </div>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button type="button" className={btn} onClick={() => fileRef.current?.click()}>{t('bt.import')}</button>
-                <button type="button" className={btn} disabled={ids.length === 0} onClick={() => onDownload(ids)} data-backtest-download>
-                    {ids.length > 1 ? t('bt.manager.downloadMany', { n: ids.length }) : t('bt.manager.downloadOne')}
-                </button>
+                {/* Import and Download as icons, the words in the tooltip (workspace pattern export-import-icons) */}
+                <IconButton label={t('bt.import.title')} onClick={() => fileRef.current?.click()} data-backtest-import>
+                    <Icon.Import className={ICON_SIZE} />
+                </IconButton>
+                <IconButton
+                    label={ids.length === 0 ? t('bt.manager.downloadNone') : ids.length > 1 ? t('bt.manager.downloadMany', { n: ids.length }) : t('bt.manager.downloadOne')}
+                    disabled={ids.length === 0}
+                    onClick={() => onDownload(ids)}
+                    data-backtest-download
+                >
+                    <Icon.Export className={ICON_SIZE} />
+                </IconButton>
                 <button
                     type="button"
                     className={danger}
