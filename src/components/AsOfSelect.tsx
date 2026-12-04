@@ -1,6 +1,8 @@
 /// <reference lib="esnext" />
 import * as React from 'react';
 import { Tip } from './Tip';
+import { Icon } from './Icon';
+import { ICON_SIZE, IconButton } from './IconButton';
 import { useEffect, useRef, useState } from 'react';
 import type { HistoryEntry } from '../backtest/entries';
 import { useI18n } from '../i18n';
@@ -128,8 +130,11 @@ export const AsOfMenuSection: React.FC<{
                 <option value="">{t('bt.live')} ({liveText})</option>
                 {entries.map((e) => <option key={e.id} value={e.id}>{t('bt.asOfLatest', { date: e.label })}</option>)}
             </select>
-            <div className="grid grid-cols-3 gap-2">
-                <button type="button" className={btn} onClick={() => fileRef.current?.click()}>{t('bt.import')}</button>
+            {/* Import as an icon, the words in the tooltip (workspace pattern export-import-icons); the two text buttons share the rest */}
+            <div className="grid grid-cols-[auto_1fr_1fr] items-center gap-2">
+                <IconButton label={t('bt.import.title')} onClick={() => fileRef.current?.click()} data-asof-mobile-import>
+                    <Icon.Import className={ICON_SIZE} />
+                </IconButton>
                 <button type="button" className={btn} onClick={onCreateBackup}>{t('bt.createBackup')}</button>
                 <button type="button" className={btn} onClick={onManage}>{t('bt.manage')}</button>
             </div>
