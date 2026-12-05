@@ -1,6 +1,6 @@
 /// <reference lib="esnext" />
 import * as React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tip } from './Tip';
 import { useI18n, type Language } from '../i18n';
 import { AUTO_LIVE_ORDER, PROXY_POLL_MS, type ProxyDiscovery, SOURCE_OVERRIDES, type SourceLabel, sanitizeSourceOverride, useLocalNetworkDenied } from '../proxy-discovery';
@@ -8,6 +8,7 @@ import { normalizeColorTheme } from '../settings-store';
 import { accentOf } from '../theme';
 import type { DataProvider, Settings, ThemeMode, TickerSuggestion } from '../types';
 import { ChipSwitch } from './ChipSwitch';
+import { Guide } from './Guide';
 import { SettingsPanel } from './SettingsPanel';
 
 // ============================================================================
@@ -151,6 +152,9 @@ export const TopBar: React.FC<{
     proxy, proxyAllowed, localPage, live, source, onLeaveArchive, sourceStale, sourceNote = '', asOfSlot, asOfMenuSlot,
 }) => {
     const [openSettings, setOpenSettings] = useState(false);
+    // the Guide: a modal window over the page (components/Guide.tsx), closed through a stable callback
+    const [guideOpen, setGuideOpen] = useState(false);
+    const closeGuide = useCallback(() => setGuideOpen(false), []);
     const { t, lang, setLang } = useI18n();
     const hasKey = !!(settings.tokens[provider.id]) &&
         (!provider.supportsSecret || !!(settings.secrets[provider.id]));
@@ -631,6 +635,29 @@ export const TopBar: React.FC<{
                             </div>
                         )}
                     </div>
+
+                    {/* 10. Guide (workspace pattern in-app-guide): how the page works and the reference of every level, metric
+                        and column, in a modal window; next to ⚙️, shown on a phone too */}
+                    <Tip text={t('guide.button')} wrapperClassName="inline-flex flex-shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => { setOpenSettings(false); setGuideOpen(true); }}
+                            aria-label={t('guide.button')}
+                            aria-haspopup="dialog"
+                            aria-expanded={guideOpen}
+                            data-guide-button
+                            className={`flex-shrink-0 text-base leading-none px-2 py-1.5 rounded-lg transition-colors ${
+                                guideOpen
+                                    ? dark ? chipActiveDark : chipActiveLight
+                                    : dark
+                                        ? 'text-slate-300 hover:bg-slate-800'
+                                        : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                        >
+                            📖
+                        </button>
+                    </Tip>
+                    {guideOpen && <Guide onClose={closeGuide} focusBorder={focusBorder} />}
                 </div>
             </div>
         </div>

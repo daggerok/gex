@@ -5,6 +5,7 @@ import { accentOf } from '../theme';
 import type { Settings } from '../types';
 import { CHART_RANGES, type ChartRange } from '../views/chart-range';
 import { FullscreenButton } from './FullscreenButton';
+import { CHART_HELP_KEYS } from '../help-texts';
 import { HelpButton } from './HelpButton';
 
 // ============================================================================
@@ -29,7 +30,7 @@ export const ChartHeader: React.FC<{
         <div data-chart-header className="flex flex-wrap items-center gap-2 rounded-br-lg border-b border-r border-slate-300 bg-white/90 px-2 py-1 backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/85">
             <div className="flex items-baseline gap-2">
                 <span className="text-lg font-bold text-slate-900 dark:text-slate-50">{symbol}</span>
-                <HelpButton label={tr('chart.help.label')} paragraphs={[tr('chart.help.addLevel'), tr('chart.help.editLevel'), tr('chart.help.moveLevel'), tr('chart.help.removeLevel')]} align="left" />
+                <HelpButton label={tr('chart.help.label')} paragraphs={CHART_HELP_KEYS.map((k) => tr(k))} align="left" />
             </div>
             <div className={BOX} role="group" aria-label={tr('chart.range.label')}>
                 <span className="text-xs text-slate-400">{tr('chart.range.label')}</span>

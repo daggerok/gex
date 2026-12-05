@@ -3,6 +3,7 @@ import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { centerRowInScroll, scrollRowToMiddle } from '../center-row';
 import { BOARD_COLUMNS, boardPeakMarks, nearestStrikeTo, type BoardColumn, type StrikePeakMarks } from '../gex';
+import { DESK_HELP_KEYS } from '../help-texts';
 import { HelpButton } from './HelpButton';
 import { ScrollMarks } from './ScrollMarks';
 import { Tip } from './Tip';
@@ -41,6 +42,8 @@ export interface DeskColumnDef {
     key: DeskColumnKey;
     label: string;
     headerLabel?: string;
+    /** what the column holds: the header's tooltip after the name and the Guide's reference (components/Guide.tsx) */
+    description: string;
     className?: string;
     render: (q?: OptionQuote) => string;
     /** a class for one cell (the pale OI of a TradingView OI older than the chain's newest day) */
@@ -55,32 +58,32 @@ export function deskColumns(settings: DeskColumnSettings, t: (key: string) => st
     // a TradingView OI dated before the chain's newest OI day did not change since then: equal to the CME bulletin (checked
     // 2026-10-26 on 266 such ES calls), so it is shown as is, with its date in the tooltip (G10 resolved)
     const oi: DeskColumnDef = {
-        key: 'openInterest', label: t('settings.deskColumns.openInterest'), headerLabel: t('deskColumns.header.openInterest'), render: (q) => fmtInt(q?.openInterest),
+        key: 'openInterest', label: t('settings.deskColumns.openInterest'), headerLabel: t('deskColumns.header.openInterest'), description: t('deskColumns.tip.openInterest'), render: (q) => fmtInt(q?.openInterest),
         tip: (q) => (q?.oiStale && q.oiDate ? t('chain.oiUnchanged').replace('{{date}}', q.oiDate) : null),
     };
-    const vol: DeskColumnDef = { key: 'volume', label: t('settings.deskColumns.volume'), headerLabel: t('deskColumns.header.volume'), render: (q) => fmtInt(q?.volume) };
-    const iv: DeskColumnDef = { key: 'iv', label: t('settings.deskColumns.iv'), headerLabel: t('deskColumns.header.iv'), className: 'text-slate-500', render: (q) => fmtPct(q?.iv) };
-    const delta: DeskColumnDef = { key: 'delta', label: t('settings.deskColumns.delta'), headerLabel: t('deskColumns.header.delta'), className: ax.greek, render: (q) => fmtGreek(q?.delta) };
-    const gamma: DeskColumnDef = { key: 'gamma', label: t('settings.deskColumns.gamma'), headerLabel: t('deskColumns.header.gamma'), className: ax.greek, render: (q) => fmtGreek(q?.gamma) };
-    const theta: DeskColumnDef = { key: 'theta', label: t('settings.deskColumns.theta'), headerLabel: t('deskColumns.header.theta'), className: ax.greek, render: (q) => fmtGreek(q?.theta) };
-    const vega: DeskColumnDef = { key: 'vega', label: t('settings.deskColumns.vega'), headerLabel: t('deskColumns.header.vega'), className: ax.greek, render: (q) => fmtGreek(q?.vega) };
-    const rho: DeskColumnDef = { key: 'rho', label: t('settings.deskColumns.rho'), headerLabel: t('deskColumns.header.rho'), className: ax.greek, render: (q) => fmtGreek(q?.rho) };
-    const lambda: DeskColumnDef = { key: 'lambda', label: t('settings.deskColumns.lambda'), headerLabel: t('deskColumns.header.lambda'), className: 'text-fuchsia-500', render: (q) => fmtGreek(q?.lambda) };
-    const vanna: DeskColumnDef = { key: 'vanna', label: t('settings.deskColumns.vanna'), headerLabel: t('deskColumns.header.vanna'), className: 'text-amber-500', render: (q) => fmtGreek(q?.vanna) };
-    const vomma: DeskColumnDef = { key: 'vomma', label: t('settings.deskColumns.vomma'), headerLabel: t('deskColumns.header.vomma'), className: 'text-amber-500', render: (q) => fmtGreek(q?.vomma) };
-    const charm: DeskColumnDef = { key: 'charm', label: t('settings.deskColumns.charm'), headerLabel: t('deskColumns.header.charm'), className: 'text-amber-500', render: (q) => fmtGreek(q?.charm) };
-    const speed: DeskColumnDef = { key: 'speed', label: t('settings.deskColumns.speed'), headerLabel: t('deskColumns.header.speed'), className: 'text-cyan-500', render: (q) => fmtGreek(q?.speed) };
-    const zomma: DeskColumnDef = { key: 'zomma', label: t('settings.deskColumns.zomma'), headerLabel: t('deskColumns.header.zomma'), className: 'text-cyan-500', render: (q) => fmtGreek(q?.zomma) };
-    const color: DeskColumnDef = { key: 'color', label: t('settings.deskColumns.color'), headerLabel: t('deskColumns.header.color'), className: 'text-cyan-500', render: (q) => fmtGreek(q?.color) };
+    const vol: DeskColumnDef = { key: 'volume', label: t('settings.deskColumns.volume'), headerLabel: t('deskColumns.header.volume'), description: t('deskColumns.tip.volume'), render: (q) => fmtInt(q?.volume) };
+    const iv: DeskColumnDef = { key: 'iv', label: t('settings.deskColumns.iv'), headerLabel: t('deskColumns.header.iv'), description: t('deskColumns.tip.iv'), className: 'text-slate-500', render: (q) => fmtPct(q?.iv) };
+    const delta: DeskColumnDef = { key: 'delta', label: t('settings.deskColumns.delta'), headerLabel: t('deskColumns.header.delta'), description: t('deskColumns.tip.delta'), className: ax.greek, render: (q) => fmtGreek(q?.delta) };
+    const gamma: DeskColumnDef = { key: 'gamma', label: t('settings.deskColumns.gamma'), headerLabel: t('deskColumns.header.gamma'), description: t('deskColumns.tip.gamma'), className: ax.greek, render: (q) => fmtGreek(q?.gamma) };
+    const theta: DeskColumnDef = { key: 'theta', label: t('settings.deskColumns.theta'), headerLabel: t('deskColumns.header.theta'), description: t('deskColumns.tip.theta'), className: ax.greek, render: (q) => fmtGreek(q?.theta) };
+    const vega: DeskColumnDef = { key: 'vega', label: t('settings.deskColumns.vega'), headerLabel: t('deskColumns.header.vega'), description: t('deskColumns.tip.vega'), className: ax.greek, render: (q) => fmtGreek(q?.vega) };
+    const rho: DeskColumnDef = { key: 'rho', label: t('settings.deskColumns.rho'), headerLabel: t('deskColumns.header.rho'), description: t('deskColumns.tip.rho'), className: ax.greek, render: (q) => fmtGreek(q?.rho) };
+    const lambda: DeskColumnDef = { key: 'lambda', label: t('settings.deskColumns.lambda'), headerLabel: t('deskColumns.header.lambda'), description: t('deskColumns.tip.lambda'), className: 'text-fuchsia-500', render: (q) => fmtGreek(q?.lambda) };
+    const vanna: DeskColumnDef = { key: 'vanna', label: t('settings.deskColumns.vanna'), headerLabel: t('deskColumns.header.vanna'), description: t('deskColumns.tip.vanna'), className: 'text-amber-500', render: (q) => fmtGreek(q?.vanna) };
+    const vomma: DeskColumnDef = { key: 'vomma', label: t('settings.deskColumns.vomma'), headerLabel: t('deskColumns.header.vomma'), description: t('deskColumns.tip.vomma'), className: 'text-amber-500', render: (q) => fmtGreek(q?.vomma) };
+    const charm: DeskColumnDef = { key: 'charm', label: t('settings.deskColumns.charm'), headerLabel: t('deskColumns.header.charm'), description: t('deskColumns.tip.charm'), className: 'text-amber-500', render: (q) => fmtGreek(q?.charm) };
+    const speed: DeskColumnDef = { key: 'speed', label: t('settings.deskColumns.speed'), headerLabel: t('deskColumns.header.speed'), description: t('deskColumns.tip.speed'), className: 'text-cyan-500', render: (q) => fmtGreek(q?.speed) };
+    const zomma: DeskColumnDef = { key: 'zomma', label: t('settings.deskColumns.zomma'), headerLabel: t('deskColumns.header.zomma'), description: t('deskColumns.tip.zomma'), className: 'text-cyan-500', render: (q) => fmtGreek(q?.zomma) };
+    const color: DeskColumnDef = { key: 'color', label: t('settings.deskColumns.color'), headerLabel: t('deskColumns.header.color'), description: t('deskColumns.tip.color'), className: 'text-cyan-500', render: (q) => fmtGreek(q?.color) };
     const callPrice: DeskColumnDef[] = [
-        { key: 'bid', label: t('settings.deskColumns.bid'), headerLabel: t('deskColumns.header.bid'), render: (q) => fmt(q?.bid) },
-        { key: 'mid', label: t('settings.deskColumns.mid'), headerLabel: t('deskColumns.header.mid'), className: ax.mid, render: (q) => fmt(q?.mid) },
-        { key: 'ask', label: t('settings.deskColumns.ask'), headerLabel: t('deskColumns.header.ask'), render: (q) => fmt(q?.ask) },
+        { key: 'bid', label: t('settings.deskColumns.bid'), headerLabel: t('deskColumns.header.bid'), description: t('deskColumns.tip.bid'), render: (q) => fmt(q?.bid) },
+        { key: 'mid', label: t('settings.deskColumns.mid'), headerLabel: t('deskColumns.header.mid'), description: t('deskColumns.tip.mid'), className: ax.mid, render: (q) => fmt(q?.mid) },
+        { key: 'ask', label: t('settings.deskColumns.ask'), headerLabel: t('deskColumns.header.ask'), description: t('deskColumns.tip.ask'), render: (q) => fmt(q?.ask) },
     ];
     const putPrice: DeskColumnDef[] = [
-        { key: 'bid', label: t('settings.deskColumns.bid'), headerLabel: t('deskColumns.header.bid'), render: (q) => fmt(q?.bid) },
-        { key: 'mid', label: t('settings.deskColumns.mid'), headerLabel: t('deskColumns.header.mid'), className: 'font-medium text-rose-600 dark:text-rose-400', render: (q) => fmt(q?.mid) },
-        { key: 'ask', label: t('settings.deskColumns.ask'), headerLabel: t('deskColumns.header.ask'), render: (q) => fmt(q?.ask) },
+        { key: 'bid', label: t('settings.deskColumns.bid'), headerLabel: t('deskColumns.header.bid'), description: t('deskColumns.tip.bid'), render: (q) => fmt(q?.bid) },
+        { key: 'mid', label: t('settings.deskColumns.mid'), headerLabel: t('deskColumns.header.mid'), description: t('deskColumns.tip.mid'), className: 'font-medium text-rose-600 dark:text-rose-400', render: (q) => fmt(q?.mid) },
+        { key: 'ask', label: t('settings.deskColumns.ask'), headerLabel: t('deskColumns.header.ask'), description: t('deskColumns.tip.ask'), render: (q) => fmt(q?.ask) },
     ];
 
     const buildSide = (s: SideColumnSettings, isCall: boolean): DeskColumnDef[] => {
@@ -288,11 +291,11 @@ export const ExpirationSection = React.memo(function ExpirationSection({ section
                         }
                     >
                         {callColumns.map((c) => (
-                            <div key={`c${c.key}`} className="px-2 py-[3px] text-right font-medium"><Tip text={c.label} wrapperClassName="inline-flex">{c.headerLabel || c.label}</Tip></div>
+                            <div key={`c${c.key}`} className="px-2 py-[3px] text-right font-medium"><Tip text={`${c.label}: ${c.description}`} wrap wrapperClassName="inline-flex">{c.headerLabel || c.label}</Tip></div>
                         ))}
                         <div className="od-strike-cell px-1.5 py-1 text-center font-medium">{t('chain.strikeSymbol')}</div>
                         {putColumns.map((c) => (
-                            <div key={`p${c.key}`} className="px-2 py-[3px] text-right font-medium"><Tip text={c.label} wrapperClassName="inline-flex">{c.headerLabel || c.label}</Tip></div>
+                            <div key={`p${c.key}`} className="px-2 py-[3px] text-right font-medium"><Tip text={`${c.label}: ${c.description}`} wrap wrapperClassName="inline-flex">{c.headerLabel || c.label}</Tip></div>
                         ))}
                     </div>
                     {/* Strike rows: staggered fade-in on open; uniform fade-out on close. */}
@@ -636,7 +639,7 @@ export const ChainTable: React.FC<{
             <div className="mb-2 flex w-full items-center justify-between gap-3 shrink-0">
                 <span className="inline-flex items-center gap-1 text-xs text-slate-400">
                     {sections.length} {sections.length === 1 ? t('chain.expirations') : t('chain.expirationsPlural')}
-                    <HelpButton label={t('desk.help.label')} paragraphs={[t('desk.help.toolbar'), t('desk.help.marks')]} align="left" />
+                    <HelpButton label={t('desk.help.label')} paragraphs={DESK_HELP_KEYS.map((k) => t(k))} align="left" />
                 </span>
                 {summary && <div className="min-w-0 flex-1 text-center">{summary}</div>}
                 <button
