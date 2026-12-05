@@ -15,6 +15,7 @@ import { CustomLevelEditor, type LevelDraft } from '../components/CustomLevelEdi
 import { ToggleChip } from '../components/ToggleChip';
 import { ALL_LEVEL_KEYS, DEFAULT_SELECTED_LEVELS, gammaFlipUnavailableText, levelLabelItems, LEVEL_CHART_LABEL_KEY, LEVEL_LABEL_KEY, LEVEL_TOOLTIP_KEY, levelPrice, resetLevelPrefs, setLevelColor, sigmaLines, sigmaMode, toggleLevel, useLevelPrefs, zeroGexDisplay, type ToggleableLevelKey } from '../level-prefs';
 import { HelpButton } from '../components/HelpButton';
+import { GEX_HELP_KEYS } from '../help-texts';
 import { AG_AREA_CLASS, agActiveDotRenderer, agDotRenderer, agHolesStyle, agRingIds } from '../components/AgRings';
 import { DEFAULT_GEX_METRICS, GEX_METRICS, netGexView, resetMetricColors, useMetricColors, type GexMetric } from '../metric-prefs';
 import { isApplePlatform, levelColorOf, nearestStrike, defaultLevelName, proposeLevelColor } from '../custom-levels';
@@ -993,7 +994,7 @@ export const GexView: React.FC<GexViewProps> = ({
     const onChartMouseDown = (state: { activeLabel?: string | number }) => {
         if (typeof state?.activeLabel === 'number') { setDragStart(state.activeLabel); setDragEnd(state.activeLabel); }
     };
-    const chartGuides = [tr('gex.zoom.hint'), tr('gex.zoom.hintMove'), tr('gex.zoom.hintWheel'), tr('gex.zoom.hintKeys'), tr('gex.zoom.hintZoomKeys'), tr('gex.help.customLevel'), tr('gex.help.customLevelEdit')];
+    const chartGuides = GEX_HELP_KEYS.map((k) => tr(k));
     // Hover-intent for the chart tooltip: it shows only once the cursor has stopped for
     // TOOLTIP_DELAY_MS, fades out as soon as the cursor moves again or leaves the chart.
     const [tooltipArmed, setTooltipArmed] = useState(false);

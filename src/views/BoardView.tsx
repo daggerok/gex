@@ -4,7 +4,9 @@ import { useEffect, useRef } from 'react';
 import { centerRowInScroll, scrollRowToMiddle } from '../center-row';
 import { CupIcon } from '../components/CupIcon';
 import { HelpButton } from '../components/HelpButton';
+import { BOARD_HELP_KEYS } from '../help-texts';
 import { ScrollMarks } from '../components/ScrollMarks';
+import { Tip } from '../components/Tip';
 import { ToolbarRow } from '../components/ToolbarRow';
 import { BOARD_COLUMNS, type Board, type BoardColumn, type BoardRow, type NetGexView } from '../gex';
 import { BOARD_CUP } from '../gex-colors';
@@ -31,9 +33,11 @@ import { fmt, fmtCompact, fmtInt, fmtSignedCompact } from '../utils';
 // no frame over the rows in view (owner 2026-10-25); a click glides its row to the middle.
 // ============================================================================
 
-interface BoardColumnDef {
+export interface BoardColumnDef {
     key: string;
     label: string;
+    /** i18n key of what the column holds: the header's tooltip and the Guide's reference (components/Guide.tsx) */
+    tip: string;
     format: (r: BoardRow) => string;
     /** the column whose peak dot this is (computeBoard peaks), none for the ratios */
     peak?: BoardColumn;
@@ -43,21 +47,24 @@ const ratio = (v: number | null): string => (v === null ? '-' : v.toFixed(2));
 
 /** Every column the Board can show, in order; which are shown follows the Metrics chips (boardColumns). */
 const ALL_COLUMNS: Record<string, BoardColumnDef> = {
-    netGex: { key: 'netGex', label: 'board.col.netGex', format: (r) => fmtSignedCompact(r.netGex), peak: 'netGex' },
-    callGex: { key: 'callGex', label: 'board.col.callGex', format: (r) => fmtSignedCompact(r.callGex), peak: 'callGex' },
-    putGex: { key: 'putGex', label: 'board.col.putGex', format: (r) => fmtSignedCompact(r.putGex), peak: 'putGex' },
-    absGex: { key: 'absGex', label: 'board.col.absGex', format: (r) => fmtCompact(r.absGex), peak: 'absGex' },
-    notionalDelta: { key: 'notionalDelta', label: 'board.col.notionalDelta', format: (r) => fmtSignedCompact(r.notionalDelta), peak: 'notionalDelta' },
-    totalOi: { key: 'totalOi', label: 'board.col.totalOi', format: (r) => fmtInt(r.totalOi), peak: 'totalOi' },
-    callOi: { key: 'callOi', label: 'board.col.callOi', format: (r) => fmtInt(r.callOi), peak: 'callOi' },
-    putOi: { key: 'putOi', label: 'board.col.putOi', format: (r) => fmtInt(r.putOi), peak: 'putOi' },
-    pcOi: { key: 'pcOi', label: 'board.col.pcOi', format: (r) => ratio(r.pcRatioOi) },
-    totalVolume: { key: 'totalVolume', label: 'board.col.totalVolume', format: (r) => fmtInt(r.totalVolume), peak: 'totalVolume' },
-    callVolume: { key: 'callVolume', label: 'board.col.callVolume', format: (r) => fmtInt(r.callVolume), peak: 'callVolume' },
-    putVolume: { key: 'putVolume', label: 'board.col.putVolume', format: (r) => fmtInt(r.putVolume), peak: 'putVolume' },
-    pcVolume: { key: 'pcVolume', label: 'board.col.pcVolume', format: (r) => ratio(r.pcRatioVolume) },
-    absGexShare: { key: 'absGexShare', label: 'board.col.absGexShare', format: (r) => `${(r.absGexShare * 100).toFixed(2)}%`, peak: 'absGexShare' },
+    netGex: { key: 'netGex', label: 'board.col.netGex', tip: 'board.colTip.netGex', format: (r) => fmtSignedCompact(r.netGex), peak: 'netGex' },
+    callGex: { key: 'callGex', label: 'board.col.callGex', tip: 'board.colTip.callGex', format: (r) => fmtSignedCompact(r.callGex), peak: 'callGex' },
+    putGex: { key: 'putGex', label: 'board.col.putGex', tip: 'board.colTip.putGex', format: (r) => fmtSignedCompact(r.putGex), peak: 'putGex' },
+    absGex: { key: 'absGex', label: 'board.col.absGex', tip: 'board.colTip.absGex', format: (r) => fmtCompact(r.absGex), peak: 'absGex' },
+    notionalDelta: { key: 'notionalDelta', label: 'board.col.notionalDelta', tip: 'board.colTip.notionalDelta', format: (r) => fmtSignedCompact(r.notionalDelta), peak: 'notionalDelta' },
+    totalOi: { key: 'totalOi', label: 'board.col.totalOi', tip: 'board.colTip.totalOi', format: (r) => fmtInt(r.totalOi), peak: 'totalOi' },
+    callOi: { key: 'callOi', label: 'board.col.callOi', tip: 'board.colTip.callOi', format: (r) => fmtInt(r.callOi), peak: 'callOi' },
+    putOi: { key: 'putOi', label: 'board.col.putOi', tip: 'board.colTip.putOi', format: (r) => fmtInt(r.putOi), peak: 'putOi' },
+    pcOi: { key: 'pcOi', label: 'board.col.pcOi', tip: 'board.colTip.pcOi', format: (r) => ratio(r.pcRatioOi) },
+    totalVolume: { key: 'totalVolume', label: 'board.col.totalVolume', tip: 'board.colTip.totalVolume', format: (r) => fmtInt(r.totalVolume), peak: 'totalVolume' },
+    callVolume: { key: 'callVolume', label: 'board.col.callVolume', tip: 'board.colTip.callVolume', format: (r) => fmtInt(r.callVolume), peak: 'callVolume' },
+    putVolume: { key: 'putVolume', label: 'board.col.putVolume', tip: 'board.colTip.putVolume', format: (r) => fmtInt(r.putVolume), peak: 'putVolume' },
+    pcVolume: { key: 'pcVolume', label: 'board.col.pcVolume', tip: 'board.colTip.pcVolume', format: (r) => ratio(r.pcRatioVolume) },
+    absGexShare: { key: 'absGexShare', label: 'board.col.absGexShare', tip: 'board.colTip.absGexShare', format: (r) => `${(r.absGexShare * 100).toFixed(2)}%`, peak: 'absGexShare' },
 };
+
+/** Every Board column in table order, for the Guide's reference. */
+export const BOARD_ALL_COLUMNS: readonly BoardColumnDef[] = Object.values(ALL_COLUMNS);
 
 /** The i18n label key of each Board column with a peak (the Desk's scroll marks name the columns the same way). */
 export const BOARD_COLUMN_LABEL_KEY = Object.fromEntries(BOARD_COLUMNS.map((c) => [c, ALL_COLUMNS[c].label])) as Readonly<Record<string, string>>;
@@ -201,12 +208,12 @@ export const BoardView: React.FC<{
                                     <th scope="col" className="sticky left-0 z-10 px-2 py-[3px] text-center font-medium">
                                         <span className="inline-flex items-center gap-1">
                                             {tr('board.col.strike')}
-                                            <HelpButton label={tr('board.help.label')} paragraphs={[tr('board.help.rows'), tr('board.help.gex'), tr('board.help.delta'), tr('board.help.counts'), tr('board.help.toolbar'), tr('board.help.marks')]} align="left" />
+                                            <HelpButton label={tr('board.help.label')} paragraphs={BOARD_HELP_KEYS.map((k) => tr(k))} align="left" />
                                         </span>
                                     </th>
                                     <th scope="col" className="px-2 py-[3px] text-left font-medium">{tr('board.col.levels')}</th>
                                     {columns.map((c) => (
-                                        <th key={c.key} scope="col" className="px-2 py-[3px] text-right font-medium">{tr(c.label)}</th>
+                                        <th key={c.key} scope="col" className="px-2 py-[3px] text-right font-medium"><Tip text={tr(c.tip)} wrap wrapperClassName="inline-flex">{tr(c.label)}</Tip></th>
                                     ))}
                                 </tr>
                             </thead>

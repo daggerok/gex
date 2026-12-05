@@ -4,10 +4,18 @@ A single-page **options board** with English and Russian interface: enter a tick
 
 We use **Bun** for JavaScript and TypeScript, including the data fetcher. Always use `bun` instead of `npm`.
 
+## Как пользоваться
+
+1. Открой https://daggerok.github.io/gex/ (или `bun run all` локально, тогда данные живые) и введи тикер, Enter
+2. Выбери экспирации в панели рядом с вкладками, все вкладки берут один и тот же выбор
+3. Вкладки: Деск (цепочка опционов), Доска (строка на страйк), GEX (гамма-экспозиция по страйкам с уровнями) и График (свечи с теми же уровнями)
+4. 📖 в верхней панели открывает Гайд: как всё устроено и справочник всех уровней, метрик и колонок, с поиском
+
 ---
 
 ## Table of contents
 
+- [Как пользоваться](#как-пользоваться)
 - [What you get](#what-you-get)
 - [Quick start](#quick-start)
 - [Documentation](#documentation)
