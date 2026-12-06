@@ -834,8 +834,8 @@ import { futuresFile, loadDefaultTickers } from './providers/cache';
 import { loadExpiration, loadMeta } from './providers/loader';
 import { applyLiveChain, nyTime, subscribedProgress, useTvLive } from './futures-live';
 import { CACHE_REFRESH_MS, isNewerCacheFile } from './cache-refresh';
-import { clearAll, clearCacheData, clearSettingsStore, freshDefaultSettings, hasPersistedSettings, loadSettings, saveSettings } from './settings-store';
-import { accentOf, useThemeController } from './theme';
+import { clearAll, clearCacheData, clearSettingsStore, freshDefaultSettings, hasPersistedSettings, loadSettings, saveSettings, SETTINGS_KEY } from './settings-store';
+import { accentOf, modeFromStorageEvent, useThemeController } from './theme';
 import type { ChainMeta, OptionQuote, Settings, TickerSuggestion } from './types';
 import { useGexQuotesByExp } from './gex-chain';
 import { useGexLevels } from './use-gex-levels';
@@ -896,6 +896,15 @@ const App: React.FC = () => {
     }, []);
 
     useThemeController(settings.theme, settings.colorTheme);
+    // another tab saved the settings: follow its theme only, write nothing (an equal theme changes nothing, so two tabs never ping-pong)
+    useEffect(() => {
+        const on = (e: StorageEvent) => {
+            const next = modeFromStorageEvent(e, SETTINGS_KEY);
+            if (next) setSettings((prev) => (prev.theme === next ? prev : { ...prev, theme: next }));
+        };
+        window.addEventListener('storage', on);
+        return () => window.removeEventListener('storage', on);
+    }, []);
     // Used by the shared expiration-panel Load button (rendered in the same
     // row as TabSwitcher's tab pills, below), mirroring what DeskView used to
     // compute itself.

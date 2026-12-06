@@ -8,7 +8,6 @@ import type { DataProvider, Settings } from '../types';
 import { ColorThemeSwitch } from './ColorThemeSwitch';
 import { Icon } from './Icon';
 import { LanguageSwitch } from './LanguageSwitch';
-import { ThemeSwitch } from './ThemeSwitch';
 
 // ============================================================================
 // SETTINGS PANEL (popover opened by the gear button)
@@ -252,11 +251,6 @@ export const SettingsPanel: React.FC<{
                 {/* ---- Heading fast-access controls (must live at the end of the settings menu) ---- */}
                 <div className="mt-4 border-t border-slate-200 dark:border-slate-700 pt-3 space-y-3">
                     <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{t('topBar.settings')}</h3>
-                    <div>
-                        <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">{t('settings.theme')}</span>
-                        <ThemeSwitch value={settings.theme} onChange={(theme) => onChange({ theme })} colorTheme={settings.colorTheme} />
-                        <span className="mt-1 block text-[11px] text-slate-400">{t('settings.themeHint')}</span>
-                    </div>
                     <div>
                         <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">{t('settings.colorTheme')}</span>
                         <ColorThemeSwitch value={settings.colorTheme} onChange={(colorTheme) => onChange({ colorTheme })} />

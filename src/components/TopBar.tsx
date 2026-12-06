@@ -5,7 +5,7 @@ import { Tip } from './Tip';
 import { useI18n, type Language } from '../i18n';
 import { AUTO_LIVE_ORDER, PROXY_POLL_MS, type ProxyDiscovery, SOURCE_OVERRIDES, type SourceLabel, sanitizeSourceOverride, useLocalNetworkDenied } from '../proxy-discovery';
 import { normalizeColorTheme } from '../settings-store';
-import { accentOf } from '../theme';
+import { accentOf, nextThemeMode, themeIcon, themeTitleKey, useSystemDark } from '../theme';
 import type { DataProvider, Settings, ThemeMode, TickerSuggestion } from '../types';
 import { ChipSwitch } from './ChipSwitch';
 import { Guide } from './Guide';
@@ -38,7 +38,7 @@ import { SettingsPanel } from './SettingsPanel';
  *  Expirations form's own 38px tall border box, screenshot showed the
  *  mismatch plainly) - this `size` prop fixes the VISIBLE box itself
  *  instead of padding around it. */
-export type PillOption = string | { k: string; l: string };
+export type PillOption = string | { k: string; l: string; title?: string };
 export const Pill = ({
     value,
     options,
@@ -47,6 +47,7 @@ export const Pill = ({
     accentActive,
     disabled,
     size = 'sm',
+    radioLabel,
 }: {
     value: string;
     options: PillOption[];
@@ -56,8 +57,12 @@ export const Pill = ({
     accentActive: string;
     disabled?: boolean;
     size?: 'sm' | 'md';
+    /** A choice of one among several words (the theme): the group is a radiogroup with this name and each segment a radio */
+    radioLabel?: string;
 }) => (
     <div
+        role={radioLabel ? 'radiogroup' : undefined}
+        aria-label={radioLabel}
         // `rounded-lg p-0.5 border` stays LITERAL and unconditional (header-
         // parity.test.ts source-matches this exact substring against the
         // fundamentals reference design) - `size="md"`'s wider padding is
@@ -74,12 +79,17 @@ export const Pill = ({
         {options.map((opt) => {
             const k = typeof opt === 'string' ? opt : opt.k;
             const l = typeof opt === 'string' ? opt : opt.l;
+            const title = typeof opt === 'string' ? undefined : opt.title;
             return (
                 <button
                     key={k}
                     type="button"
                     disabled={disabled}
-                    aria-pressed={value === k}
+                    role={radioLabel ? 'radio' : undefined}
+                    aria-checked={radioLabel ? value === k : undefined}
+                    aria-pressed={radioLabel ? undefined : value === k}
+                    title={radioLabel ? undefined : title}
+                    aria-label={radioLabel ? title : undefined}
                     onClick={() => onChange(k)}
                     className={`px-2.5 py-1 rounded-md text-sm font-bold leading-none transition-all ${
                         value === k
@@ -282,7 +292,11 @@ export const TopBar: React.FC<{
     const overrideLabel = (o: string) => o === 'auto' ? t('settings.sourceOverride.auto') : o === 'static' ? t('settings.sourceOverride.static') : t('settings.sourceOverride.fixed', { provider: o.toUpperCase() });
 
     const setThemeMode = (mode: ThemeMode) => onChange({ theme: mode });
-    const toggleDark = () => setThemeMode(dark ? 'light' : 'dark');
+    // the button cycles light -> dark -> system (Auto); its icon is the theme in use, Auto carries an "A"
+    const systemDark = useSystemDark();
+    const themeNow = themeIcon(settings.theme, systemDark);
+    const themeText = t(themeTitleKey(settings.theme, systemDark));
+    const cycleTheme = () => setThemeMode(nextThemeMode(settings.theme));
 
     return (
         // Sticky, except on a low screen (a phone in landscape, about 340 px tall): there it scrolls away and gives its 63 px to the content
@@ -402,16 +416,20 @@ export const TopBar: React.FC<{
 
                     {/* 7. Theme — fundamentals sun/moon text button. Hidden below sm (owner 2026-10-26, with the Auto switch the
                         ticker field had no room left on a 390px phone); the theme stays at the top of the ⚙️ menu. */}
-                    <Tip text={t('theme.' + (dark ? 'light' : 'dark'))} wrapperClassName="hidden sm:inline-flex flex-shrink-0">
+                    <Tip text={themeText} wrapperClassName="hidden sm:inline-flex flex-shrink-0">
                     <button
                         type="button"
-                        onClick={toggleDark}
-                        aria-label={t('theme.' + (dark ? 'light' : 'dark'))}
+                        onClick={cycleTheme}
+                        aria-label={themeText}
+                        data-theme-button={settings.theme}
                         className={`flex-shrink-0 text-base leading-none px-2 py-1.5 rounded-lg transition-colors ${
                             dark ? `${sun} hover:bg-slate-800` : 'text-slate-500 hover:bg-slate-100'
                         }`}
                     >
-                        {dark ? '☀️' : '🌙'}
+                        <span aria-hidden="true" className="relative inline-flex">
+                            {themeNow.icon}
+                            {themeNow.auto && <span data-auto className="absolute -right-1.5 -top-1 text-[8px] font-bold leading-none">A</span>}
+                        </span>
                     </button>
                     </Tip>
 
@@ -486,16 +504,19 @@ export const TopBar: React.FC<{
                                 <div className="flex items-center justify-between gap-2">
                                     <span className={`text-xs ${t2}`}>{t('settings.theme')}</span>
                                     <Pill
-                                        value={dark ? 'dark' : 'light'}
+                                        value={settings.theme}
                                         options={[
-                                            { k: 'light', l: '☀️' },
-                                            { k: 'dark', l: '🌙' },
+                                            { k: 'light', l: '☀️', title: t('theme.light') },
+                                            { k: 'dark', l: '🌙', title: t('theme.dark') },
+                                            { k: 'system', l: t('theme.auto'), title: t('theme.system') },
                                         ]}
                                         onChange={(k) => setThemeMode(k as ThemeMode)}
                                         dark={dark}
                                         accentActive={pillActive}
+                                        radioLabel={t('settings.theme')}
                                     />
                                 </div>
+                                <div className={`text-[11px] leading-snug ${mt}`} data-theme-help>{t('settings.themeHelp')}</div>
                                 <div className="flex items-center justify-between gap-2">
                                     <span className={`text-xs ${t2}`}>{t('settings.colorTheme')}</span>
                                     <Pill

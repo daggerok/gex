@@ -26,8 +26,9 @@ describe('header parity + auto proxy controls (gex)', () => {
   });
 
   test('theme / i18n / settings match fundamentals control chrome', () => {
-    // emoji theme toggle (not SVG ThemeSwitch in header)
-    expect(main).toContain("dark ? '☀️' : '🌙'");
+    // emoji theme button cycling light -> dark -> auto, with the A badge (not SVG ThemeSwitch in header)
+    expect(main).toContain('data-theme-button={settings.theme}');
+    expect(main).toContain('data-auto');
     // flag pills
     expect(main).toContain("{ k: 'en', l: '🇺🇸' }");
     expect(main).toContain("{ k: 'ru', l: '🇷🇺' }");
