@@ -97,10 +97,11 @@ async function main(): Promise<void> {
             assert.equal(await page.locator('[data-settings-source]').textContent(), await page.locator('[data-source-label]').textContent(), 'source status line = top bar label');
 
             // theme: menu -> top bar
-            const topTheme = page.locator('button[aria-label="Light"], button[aria-label="Dark"]').first();
-            const wasDark = (await topTheme.getAttribute('aria-label')) === 'Light';
-            await page.locator('[data-data-source]').locator('xpath=..').getByRole('button', { name: wasDark ? '☀️' : '🌙' }).first().click();
-            await waitAttr(page, 'button[aria-label="Light"], button[aria-label="Dark"]', 'aria-label', wasDark ? 'Dark' : 'Light', 'the menu theme switches the top bar theme button');
+            const topTheme = page.locator('button[data-theme-button]').first();
+            const themeBefore = await topTheme.getAttribute('data-theme-button');
+            const target = themeBefore === 'dark' ? 'Light' : 'Dark';
+            await page.locator('[data-data-source]').locator('xpath=..').getByRole('radio', { name: target }).click();
+            await waitAttr(page, 'button[data-theme-button]', 'data-theme-button', target.toLowerCase(), 'the menu theme switches the top bar theme button');
 
             // language: menu -> top bar (the top bar pill and the Auto label follow)
             const menuRu = page.locator('[data-data-source]').locator('xpath=..').getByRole('button', { name: '🇷🇺' });

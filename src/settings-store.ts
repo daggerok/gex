@@ -1,6 +1,7 @@
 /// <reference lib="esnext" />
 import { isFuturesPricedSymbol } from './greeks';
 import { DEFAULT_LANGUAGE, LANGUAGES, type Language } from './i18n';
+import { normalizeThemeMode } from './theme-mode';
 import { DEFAULT_PROXY_BASE, isLoopbackHost, sanitizeSourceOverride } from './proxy-discovery';
 import type { ChainResult, ColorThemeId, Settings } from './types';
 import { dbg } from './utils';
@@ -513,6 +514,7 @@ export function loadSettings(): Settings {
             ...parsed,
             language: (parsed.language && LANGUAGES.includes(parsed.language) ? parsed.language : DEFAULT_LANGUAGE) as Language,
             colorTheme: normalizeColorTheme(parsed.colorTheme),
+            theme: normalizeThemeMode(parsed.theme),
             vixFuturesPricing: parsed.vixFuturesPricing === true,
             tokens: { ...DEFAULT_SETTINGS.tokens, ...(parsed.tokens || {}) },
             secrets: { ...DEFAULT_SETTINGS.secrets, ...(parsed.secrets || {}) },

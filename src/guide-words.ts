@@ -43,7 +43,7 @@ export const GUIDE_TOPICS: readonly GuideTopicDef[] = [
     topic('panels', 2),
     topic('data', 3),
     topic('asof', 2),
-    topic('settings', 2),
+    topic('settings', 3),
     topic('advice', 1),
 ];
 

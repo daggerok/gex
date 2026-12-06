@@ -7,6 +7,21 @@
     <title>GEX</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="icon" type="image/x-icon" href="./favicon.ico">
+    <meta name="color-scheme" content="light dark" />
+    <!-- Pre-paint theme (no flash): the same rules as normalizeThemeMode and isDarkTheme in src/theme-mode.ts, theme.test.ts keeps both in step.
+         The theme is the field "theme" of the settings record gex.settings.v5 (SETTINGS_KEY of settings-store.ts) -->
+    <script id="theme-boot">
+        (function () {
+            var m = 'system', sys = false;
+            try { var v = JSON.parse(localStorage.getItem('gex.settings.v5')).theme; if (v === 'light' || v === 'dark' || v === 'system') m = v; } catch (e) {}
+            try { sys = window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (e) {}
+            var dark = m === 'system' ? sys : m === 'dark';
+            var root = document.documentElement;
+            root.classList.toggle('dark', dark);
+            root.dataset.themeMode = m;
+            root.style.colorScheme = dark ? 'dark' : 'light';
+        })();
+    </script>
     <link href="./index.css" type="text/css" rel="stylesheet" />
 </head>
 <body>

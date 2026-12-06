@@ -1,8 +1,24 @@
 /// <reference lib="esnext" />
 import { useEffect, useState } from 'react';
 import { DEFAULT_COLOR_THEME } from './settings-store';
+import { DARK_QUERY, isDarkTheme, normalizeThemeMode } from './theme-mode';
 import type { ColorThemeId, ThemeMode } from './types';
 import { dbg } from './utils';
+
+export { DARK_QUERY, DEFAULT_THEME_MODE, THEME_MODES, isDarkTheme, isThemeMode, modeFromStorageEvent, nextThemeMode, normalizeThemeMode, themeIcon, themeTitle, themeTitleKey } from './theme-mode';
+
+/** The system setting, live: true while the OS is dark */
+export function useSystemDark(): boolean {
+    const [dark, setDark] = useState(() => { try { return window.matchMedia(DARK_QUERY).matches; } catch { return false; } });
+    useEffect(() => {
+        let mql: MediaQueryList;
+        try { mql = window.matchMedia(DARK_QUERY); } catch { return undefined; }
+        const on = (e: MediaQueryListEvent) => setDark(e.matches);
+        mql.addEventListener('change', on);
+        return () => mql.removeEventListener('change', on);
+    }, []);
+    return dark;
+}
 
 /** Follows the `.dark` class useThemeController toggles on <html>: true while the dark theme is on. */
 export function useDarkClass(): boolean {
@@ -30,19 +46,26 @@ export function useDarkClass(): boolean {
 export function useThemeController(theme: ThemeMode, colorTheme: ColorThemeId = DEFAULT_COLOR_THEME): void {
     useEffect(() => {
         const root = document.documentElement;
-        const mql = window.matchMedia('(prefers-color-scheme: dark)');
+        const mql = window.matchMedia(DARK_QUERY);
         const apply = () => {
-            const isDark = theme === 'dark' || (theme === 'system' && mql.matches);
+            const isDark = isDarkTheme(normalizeThemeMode(theme), mql.matches);
             root.classList.toggle('dark', isDark);
+            root.dataset.themeMode = theme;
+            root.style.colorScheme = isDark ? 'dark' : 'light';
             root.dataset.palette = colorTheme;
             dbg('theme applied', { theme, colorTheme, isDark });
         };
         apply();
-        if (theme === 'system') {
-            mql.addEventListener('change', apply);
-            return () => mql.removeEventListener('change', apply);
-        }
-        return undefined;
+        // paper is always light
+        const beforePrint = () => root.classList.remove('dark');
+        window.addEventListener('beforeprint', beforePrint);
+        window.addEventListener('afterprint', apply);
+        if (theme === 'system') mql.addEventListener('change', apply);
+        return () => {
+            window.removeEventListener('beforeprint', beforePrint);
+            window.removeEventListener('afterprint', apply);
+            mql.removeEventListener('change', apply);
+        };
     }, [theme, colorTheme]);
 }
 
