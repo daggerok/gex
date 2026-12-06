@@ -1000,42 +1000,61 @@ describe('Cboe 403 stops Cboe for the rest of the run (G12)', () => {
     resetCboeState();
   });
 
-  /** Every Cboe request answers `status`; returns the URLs asked. */
-  function mockCboe(status: number): string[] {
+  const okBody = JSON.stringify({ data: { options: [{ option: 'X261218C00100000', delta: 0.5 }] } });
+  /** `answer(cboeSymbol)` gives each Cboe request its status (200 = one option row); returns the Cboe symbols asked. */
+  function mockCboe(answer: (sym: string) => number): string[] {
     const seen: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
-      seen.push(String(input));
+      const sym = decodeURIComponent(/options\/(.+)\.json$/.exec(String(input))?.[1] ?? '');
+      seen.push(sym);
+      const status = answer(sym);
+      if (status === 200) return new Response(okBody);
       return new Response('<html>Forbidden</html>', { status, statusText: status === 403 ? 'Forbidden' : 'Not Found' });
     }) as unknown as typeof fetch;
     return seen;
   }
 
-  test('the first 403 is the only Cboe request: later tickers ask nothing and log nothing', async () => {
-    const seen = mockCboe(403);
-    expect((await fetchCboeGreeks('SPX')).size).toBe(0);
-    expect(seen.length).toBe(1);
-    expect(cboeBlockedReason()).toContain('403 Client Error: Forbidden');
+  test('a refused first ticker is the only Cboe request: later tickers ask nothing and log nothing', async () => {
+    const seen = mockCboe(() => 403);
     expect((await fetchCboeGreeks('SPY')).size).toBe(0);
+    expect(seen).toEqual(['SPY']);
+    expect(cboeBlockedReason()).toContain('403 Client Error: Forbidden');
     expect((await fetchCboeGreeks('QQQ')).size).toBe(0);
-    expect(seen.length).toBe(1);
+    expect((await fetchCboeGreeks('SPX')).size).toBe(0);
+    expect(seen).toEqual(['SPY']);
     expect(errors.length).toBe(1);
     expect(errors[0]).toContain('no more Cboe requests this run');
   });
 
-  test('a worker waiting for its throttle slot skips the request once another one got the 403', async () => {
-    const seen = mockCboe(403);
-    const maps = await Promise.all([fetchCboeGreeks('SPX'), fetchCboeGreeks('SPY')]);
+  test('a worker waiting for its throttle slot skips the request once another one set the block', async () => {
+    const seen = mockCboe(() => 403);
+    const maps = await Promise.all([fetchCboeGreeks('SPY'), fetchCboeGreeks('QQQ')]);
     expect(maps.map((m) => m.size)).toEqual([0, 0]);
-    expect(seen.length).toBe(1);
+    expect(seen).toEqual(['SPY']);
+  });
+
+  test('a 403 on one candidate is an unknown symbol, not a block: BRK-B falls through to BRK.B', async () => {
+    const seen = mockCboe((sym) => (sym === 'BRK.B' ? 200 : 403));
+    expect((await fetchCboeGreeks('BRK-B')).size).toBe(1);
+    expect(seen).toEqual(['BRK-B', 'BRK.B']);
+    expect(cboeBlockedReason()).toBeNull();
+  });
+
+  test('once Cboe answered, a ticker with only 403s does not block the next one', async () => {
+    const seen = mockCboe((sym) => (sym === 'SPY' || sym === 'QQQ' ? 200 : 403));
+    expect((await fetchCboeGreeks('SPY')).size).toBe(1);
+    expect((await fetchCboeGreeks('ZZZ')).size).toBe(0);
+    expect(cboeBlockedReason()).toBeNull();
+    expect((await fetchCboeGreeks('QQQ')).size).toBe(1);
+    expect(seen).toEqual(['SPY', 'ZZZ', 'QQQ']);
   });
 
   test('a 404 is not a block: the next ticker still asks Cboe', async () => {
-    const seen = mockCboe(404);
+    const seen = mockCboe(() => 404);
     await fetchCboeGreeks('ZZZ');
     expect(cboeBlockedReason()).toBeNull();
-    const before = seen.length;
     await fetchCboeGreeks('YYY');
-    expect(seen.length).toBeGreaterThan(before);
+    expect(seen).toEqual(['ZZZ', 'YYY']);
   });
 });
 
