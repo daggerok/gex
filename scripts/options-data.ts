@@ -14,6 +14,8 @@
  * Not part of the app bundle, never imported by src/ (tests import its helpers).
  *
  * CHANGELOG (newest first)
+ *   t22 - G12: the first Cboe 403 of a run (Cloudflare in front of Cboe since 2026-11-19) stops every later Cboe request
+ *        of that run: one error line instead of one per ticker; CBOE_GREEKS=false still skips Cboe entirely.
  *   t21 - The rotation includes the cached Cboe cash indices that are not in the run's list (owner, 2026-10-26): the separate
  *        api/Indices.txt step of update-data.yml is gone (SPX, NDX, DJX and RUT are default tickers and keep their expirations
  *        by rule), so XSP, no longer a default, is refreshed by ROTATE_STALE like any other cached file (MAX_EXPIRATIONS).
@@ -1141,15 +1143,38 @@ function cboeCooldown(ms: number): void {
     cboeCooldownUntil = Math.max(cboeCooldownUntil, Date.now() + ms);
 }
 
+// G12 (2026-11-19): Cloudflare in front of Cboe answers 403 to the fetcher, locally and in Actions. The first 403
+// of a run stops every later Cboe request of this run (greeks then come from the browser), instead of one 403 per ticker.
+let cboeBlocked: string | null = null;
+
+/** Why Cboe is skipped for the rest of this run (the first 403), or null while it is still asked. */
+export function cboeBlockedReason(): string | null {
+    return cboeBlocked;
+}
+
+/** Tests only: forget the 403 block, the throttle slot and any 429 cooldown. */
+export function resetCboeState(): void {
+    cboeBlocked = null;
+    cboeNextSlot = 0;
+    cboeCooldownUntil = 0;
+}
+
 export async function fetchCboeGreeks(symbol: string, matched?: string | null): Promise<Map<string, CboeRow>> {
-    if (!cfg.CBOE_GREEKS) return new Map();
+    if (!cfg.CBOE_GREEKS || cboeBlocked) return new Map();
     for (const cand of cboeSymbolCandidates(symbol, matched)) {
         const url = CBOE_OPTIONS_URL.replace("{symbol}", pyQuote(cand));
         for (let attempt = 0; ; attempt++) {
             try {
                 await cboeAcquire();
+                // another worker may have hit the 403 while this one waited for its slot
+                if (cboeBlocked) return new Map();
                 const r = await fetch(url, { headers: CBOE_HEADERS, signal: AbortSignal.timeout(cfg.CBOE_GREEKS_TIMEOUT * 1000) });
                 if (r.status === 404) break;
+                if (r.status === 403) {
+                    cboeBlocked = httpErrorText(r, url);
+                    logErr(`GREEKS ${symbol}: Cboe ${cboeBlocked}; no more Cboe requests this run, greeks come from the browser`);
+                    return new Map();
+                }
                 if (r.status === 429) {
                     const retryAfter = Number(r.headers.get("retry-after"));
                     const waitMs = Math.max(Number.isFinite(retryAfter) ? retryAfter * 1000 : 0, cfg.CBOE_BACKOFF * 1000 * 2 ** attempt);
