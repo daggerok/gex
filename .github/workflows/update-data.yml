@@ -73,35 +73,20 @@ jobs:
           ROTATE_STALE: "500"
         run: TICKERS=$(cat api/All.txt) bun scripts/options-data.ts
 
+      # The shared block scripts/data-commit.ts (etf-std, the same file in every data repo): only files whose values changed
+      # are committed, with the one message `chore(data): update data` ([skip ci] in the body); main moved during the run
+      # (a merge, an archive commit) -> rebase (the fresh data wins a conflict) and retry. No squash here (SQUASH_AFTER 0):
+      # only the intensive mode of update-partial-data.yml squashes.
       - name: Commit updated data
         id: commit
+        env:
+          SQUASH_AFTER: "0"
         run: |
           git config user.name  "Maksim Kostromin"
           git config user.email "daggerok@gmail.com"
-          # Stage the refreshed chains + api/options/index.json (which also holds the
-          # no-options skiplist under the `no_options` key since options-data v9).
-          git add api/ || true
-          # Check if there are changes to commit
-          if git diff --staged --quiet; then
-            echo "No data changes — nothing to commit."
-          else
-            git commit -m "chore(data): refresh option chains [skip ci]"
-            # main moved during the run (a merge, an archive commit): replay this commit on the new tip once, the fresh data
-            # wins a conflict (-X theirs = the commit being replayed). A second failure fails the run, so it is never lost silently.
-            if ! git push; then
-              echo "Push rejected, rebasing on origin/${GITHUB_REF_NAME} and retrying once"
-              git fetch --deepen=100 origin "${GITHUB_REF_NAME}" # the clone is shallow: the rebase needs the common ancestor
-              if ! git pull --rebase -X theirs origin "${GITHUB_REF_NAME}"; then
-                echo "::error::rebase on origin/${GITHUB_REF_NAME} failed, nothing was pushed; rerun the workflow"
-                exit 1
-              fi
-              if ! git push; then
-                echo "::error::push failed twice, nothing was pushed; rerun the workflow"
-                exit 1
-              fi
-            fi
-            echo "pushed=true" >> "$GITHUB_OUTPUT"
-          fi
+          set -o pipefail
+          bun ./scripts/data-commit.ts --skip-ci api | tee "$RUNNER_TEMP/data-commit.log"
+          if grep -q '^pushed ' "$RUNNER_TEMP/data-commit.log"; then echo "pushed=true" >> "$GITHUB_OUTPUT"; fi
 
       # Deploy the site only when this run pushed new data: no commit, no Pages run (saves the minute a deploy costs).
       # GITHUB_TOKEN pushes do not start other workflows, so the deploy is requested explicitly.

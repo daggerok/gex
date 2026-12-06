@@ -90,12 +90,15 @@ The full table with defaults is in [Automations: environment variables](automati
 | `PORT` | `bun run proxy`, `all`, `start`, the proxy | 8787 | port of the local proxy |
 | `HOST` | the proxy | `127.0.0.1` | interface the proxy listens on; `0.0.0.0` opens it to the LAN |
 
-### Data squash `scripts/data-squash.ts`
+### Data commit `scripts/data-commit.ts`
+
+The shared data commit of every data repo (etf-std block `data-commit.block.ts`, the same file everywhere, never edited here): `bun ./scripts/data-commit.ts [--skip-ci] [--final] [--no-push] [--volatile a,b] <paths>`. Files whose values did not change go back to HEAD (our own `generatedAt`-like stamps do not count), the commit is `chore(data): update data`, the squash below runs before the push, a refused push is rebased and retried. `DRY_RUN=1` prints the decisions and changes nothing
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SQUASH_AFTER` | 10 | data commits (`chore(data):`) one after another at the tip that start a squash; `0` = off; not a whole number = error |
-| `FINAL` | off | `true` = squash any run of 2 or more (the workflow passes its final flag, runs from 16:30) |
+| `FINAL` | off | `true` = squash any run of 2 or more (the workflow passes its final flag, runs from 16:30); same as `--final` |
+| `DRY_RUN` | off | `1` = print the decisions, commit and push nothing |
 | `SQUASH_BRANCH` | `GITHUB_REF_NAME`, else `main` | the branch |
 | `SQUASH_REMOTE` | `origin` | the remote |
 | `DRY_RUN` | 0 | `1` = print the decision, push nothing |
@@ -141,7 +144,7 @@ The session lives in `~/.config/gex/tradingview.env` (mode 600, outside the repo
 | `HISTORY_KEEP_BACKUP_DAYS` | repository variable | 14 | days of backup zips kept |
 | `INTENSIVE` | `update-partial-data.yml`, env of job `update` (a commented line) | off | the one switch of the [intensive mode](automations.md#intensive-mode): uncommented with `"true"` = on; commented, `"false"` or `""` = off |
 | `INTENSIVE_PAUSE` | repository variable | 180 | intensive mode: seconds between the end of a run and the start of the next one (0 to 1800) |
-| `SQUASH_AFTER` | repository variable (env of `scripts/data-squash.ts`) | 10 | intensive mode: data commits in a row at the tip of `main` that start a squash; `0` = never squash |
+| `SQUASH_AFTER` | repository variable (env of `scripts/data-commit.ts`) | 10 | intensive mode: data commits in a row at the tip of `main` that start a squash; `0` = never squash |
 | `api/Minimums.yml` | the repository | the owner's short list | intensive runs only: replaces the default ticker list (a YAML `tickers:` list, `.yaml` works too, `#` comments a line out), read by the fetcher through `DEFAULT_TICKERS_FILE=api/Minimums`; no ticker or no file = the 27 defaults |
 | fetch env of each workflow | the workflow files | see [Automations](automations.md#workflows-at-a-glance) | `MAX_EXPIRATIONS`, `KEEP_EXPIRATIONS`, `CONCURRENCY`, `REQUEST_SLEEP`, `MAX_FETCHES`, `ROTATE_STALE` |
 | `api/All.txt` | the repository | 356 tickers | the extra tickers of the weekly refresh |
