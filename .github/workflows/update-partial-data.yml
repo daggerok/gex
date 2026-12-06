@@ -32,7 +32,7 @@
 #        `gh workflow run`), until 16:00. The other starter slots (10:30 .. 15:30) only restart a chain that broke: the
 #        concurrency group keeps one run going and one waiting, so there is never a second chain. The classic runs go on
 #        as before. Each run of the chain also COMMITS the refreshed api/options, api/charts and api/cache.json
-#        (`chore(data): refresh option chains`), and scripts/data-squash.ts folds the data commits at the tip of main into
+#        (`chore(data): update data`), and scripts/data-commit.ts folds the data commits at the tip of main into
 #        ONE commit when there are SQUASH_AFTER of them one after another (repository variable, default 10, 0 = never)
 #        and on every final run (16:30 or later). The squash force-pushes main with --force-with-lease; only data commits
 #        at the tip are rewritten, a code commit never changes its hash. README "After a squash of main" tells how a clone
@@ -203,58 +203,30 @@ jobs:
         with:
           path: ./dist
 
-      # Commits only what must stay in git: the day's archive and api/cache.json (last run of the day), a backtest backup
-      # (the run that made it). The refreshed api/options and api/charts files are NOT staged. The site is already built, so
-      # the working tree may be thrown away when a push has to be replayed. INTENSIVE mode stages the refreshed data too
-      # (api/options, api/charts, api/cache.json), so every run leaves one data commit; the next step folds them.
+      # Commits only what must stay in git: the day's archive and api/cache.json (last run of the day). The refreshed
+      # api/options and api/charts files are NOT committed, the site is already built. INTENSIVE mode commits the refreshed
+      # data too (api/options, api/charts, api/cache.json), so every run leaves one data commit. The shared block
+      # scripts/data-commit.ts (etf-std, the same file in every data repo) commits only files whose values changed, with the
+      # one message `chore(data): update data` ([skip ci] in the body), pushes, and on a refused push rebases (fresh data
+      # wins) and retries. With the squash flag (switch on, or one manual intensive run) it also folds the data commits at
+      # the tip of main into one when there are SQUASH_AFTER of them (repository variable, default 10, 0 = never) or the run
+      # is final and there are 2 or more; --force-with-lease, so a commit that lands meanwhile is never lost (the squash
+      # waits for the next run). Without the flag SQUASH_AFTER is 0: no squash.
       - name: Commit the archive
         if: steps.window.outputs.run == 'true'
         env:
           FINAL: ${{ steps.window.outputs.final }}
           INTENSIVE: ${{ steps.window.outputs.intensive }}
+          SQUASH_AFTER: ${{ steps.window.outputs.squash == 'true' && (vars.SQUASH_AFTER || '10') || '0' }}
         run: |
           git config user.name  "Maksim Kostromin"
           git config user.email "daggerok@gmail.com"
-          git add api/history || true
-          if [ "$FINAL" = "true" ]; then git add api/cache.json || true; fi
-          message="chore(data): archive the trading day [skip ci]"
-          if [ "$INTENSIVE" = "true" ]; then
-            git add api/options api/charts api/cache.json || true
-            message="chore(data): refresh option chains [skip ci]"
-          fi
-          if git diff --staged --quiet; then
-            echo "Nothing to archive - nothing to commit."
-            exit 0
-          fi
-          git commit -m "$message"
-          git push && exit 0
-          # main moved meanwhile (a code merge or the full refresh): replay this one commit on the new tip. The unstaged data
-          # files are dropped by the reset, the deploy job already has the built site.
-          sha=$(git rev-parse HEAD)
-          for attempt in 1 2 3; do
-            git fetch --depth=2 origin "${GITHUB_REF_NAME}" \
-              && git reset -q --hard "origin/${GITHUB_REF_NAME}" \
-              && git cherry-pick -X theirs "$sha" \
-              && git push && exit 0
-            echo "Push attempt $attempt failed, retrying"
-            git cherry-pick --abort 2>/dev/null || true
-            sleep 5
-          done
-          echo "Push failed after 3 attempts" && exit 1
-
-      # INTENSIVE switch on (or one manual intensive run): fold the data commits at the tip of main into one when there are
-      # SQUASH_AFTER of them one after another, and on every final run. It rewrites only `chore(data):` commits at the tip
-      # and pushes with --force-with-lease, so a commit that lands meanwhile is never lost (the squash is skipped and the
-      # next run does it).
-      - name: Squash the data commits
-        if: steps.window.outputs.run == 'true' && steps.window.outputs.squash == 'true'
-        env:
-          SQUASH_AFTER: ${{ vars.SQUASH_AFTER || '10' }}
-          FINAL: ${{ steps.window.outputs.final }}
-        run: |
-          # the default shell has no pipefail, without it a failing script would be hidden by tee
+          paths="api/history"
+          if [ "$INTENSIVE" = "true" ]; then paths="$paths api/options api/charts api/cache.json"
+          elif [ "$FINAL" = "true" ]; then paths="$paths api/cache.json"; fi
+          # the default shell has no pipefail, without it a failing commit would be hidden by tee
           set -o pipefail
-          bun scripts/data-squash.ts | tee -a "$GITHUB_STEP_SUMMARY"
+          bun ./scripts/data-commit.ts --skip-ci $paths | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The intensive chain: when this run ended well and the session is still open, wait INTENSIVE_PAUSE seconds and start the
   # next run. It runs beside the deploy job, so the pause never delays the site. The new run waits in the `data-refresh`

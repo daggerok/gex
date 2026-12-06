@@ -417,7 +417,7 @@ export function migrateLegacy(p: Paths, legacy: ReturnType<typeof legacyPaths>, 
 /**
  * The commits of `repo`'s HEAD that were never on origin/main. A commit that WAS the tip of origin/main earlier (it is in
  * the reflog of the remote branch) is not counted: after the intensive mode squashed the data commits of main
- * (scripts/data-squash.ts force-pushes the branch) the runner still sits on the old tip, which is pushed work, not lost work.
+ * (scripts/data-commit.ts force-pushes the branch) the runner still sits on the old tip, which is pushed work, not lost work.
  */
 export function unpushedCommits(repo: string): { ok: boolean; out: string; list: string } {
     const seen = git(repo, ["reflog", "show", "-n", "500", "--format=%H", "refs/remotes/origin/main"]);
