@@ -14,6 +14,10 @@
  * Not part of the app bundle, never imported by src/ (tests import its helpers).
  *
  * CHANGELOG (newest first)
+ *   t22 - G12: Cloudflare in front of Cboe answers 403 since 2026-11-19. The first ticker whose every Cboe candidate gets
+ *        a 403 before Cboe answered once stops every later Cboe request of that run: one error line instead of one per
+ *        ticker. Once Cboe answered 200 a 403 still only means an unknown symbol (`BRK-B` before `BRK.B`), as before.
+ *        CBOE_GREEKS=false still skips Cboe entirely.
  *   t21 - The rotation includes the cached Cboe cash indices that are not in the run's list (owner, 2026-10-26): the separate
  *        api/Indices.txt step of update-data.yml is gone (SPX, NDX, DJX and RUT are default tickers and keep their expirations
  *        by rule), so XSP, no longer a default, is refreshed by ROTATE_STALE like any other cached file (MAX_EXPIRATIONS).
@@ -1141,15 +1145,47 @@ function cboeCooldown(ms: number): void {
     cboeCooldownUntil = Math.max(cboeCooldownUntil, Date.now() + ms);
 }
 
+// G12 (2026-11-19): Cloudflare in front of Cboe answers 403 to the fetcher, locally and in Actions. The first ticker
+// whose every candidate gets a 403 before Cboe answered once stops every later Cboe request of this run (greeks then come
+// from the browser), instead of one 403 per ticker.
+let cboeBlocked: string | null = null;
+/** Cboe answered 200 at least once this run: from then on a 403 means an unknown symbol, never a block. */
+let cboeAnswered = false;
+
+/** Why Cboe is skipped for the rest of this run (the first 403), or null while it is still asked. */
+export function cboeBlockedReason(): string | null {
+    return cboeBlocked;
+}
+
+/** Tests only: forget the 403 block, the throttle slot and any 429 cooldown. */
+export function resetCboeState(): void {
+    cboeBlocked = null;
+    cboeAnswered = false;
+    cboeNextSlot = 0;
+    cboeCooldownUntil = 0;
+}
+
 export async function fetchCboeGreeks(symbol: string, matched?: string | null): Promise<Map<string, CboeRow>> {
-    if (!cfg.CBOE_GREEKS) return new Map();
-    for (const cand of cboeSymbolCandidates(symbol, matched)) {
+    if (!cfg.CBOE_GREEKS || cboeBlocked) return new Map();
+    const candidates = cboeSymbolCandidates(symbol, matched);
+    // A 403 alone is not a block: Cboe also answers 403 for a symbol it does not know (bare `SPX`, `BRK-B` before `BRK.B`).
+    const forbidden: string[] = [];
+    const reportForbidden = () => {
+        for (const f of forbidden) logErr(`GREEKS ${symbol}: Cboe candidate failed: ${f}`);
+    };
+    for (const cand of candidates) {
         const url = CBOE_OPTIONS_URL.replace("{symbol}", pyQuote(cand));
         for (let attempt = 0; ; attempt++) {
             try {
                 await cboeAcquire();
+                // another worker may have set the block while this one waited for its slot
+                if (cboeBlocked) return new Map();
                 const r = await fetch(url, { headers: CBOE_HEADERS, signal: AbortSignal.timeout(cfg.CBOE_GREEKS_TIMEOUT * 1000) });
                 if (r.status === 404) break;
+                if (r.status === 403) {
+                    forbidden.push(httpErrorText(r, url));
+                    break;
+                }
                 if (r.status === 429) {
                     const retryAfter = Number(r.headers.get("retry-after"));
                     const waitMs = Math.max(Number.isFinite(retryAfter) ? retryAfter * 1000 : 0, cfg.CBOE_BACKOFF * 1000 * 2 ** attempt);
@@ -1160,8 +1196,10 @@ export async function fetchCboeGreeks(symbol: string, matched?: string | null): 
                 }
                 if (r.status >= 400) throw new Error(httpErrorText(r, url));
                 const j = (await r.json()) as { data?: { options?: CboeRow[] } | null };
+                cboeAnswered = true;
                 const rows = j.data?.options || [];
                 if (!rows.length) break;
+                reportForbidden();
                 if (cand !== symbol) log(`GREEKS ${symbol}: using Cboe symbol '${cand}'`);
                 const map = new Map<string, CboeRow>();
                 for (const o of rows) if (o.option) map.set(String(o.option).toUpperCase(), o);
@@ -1173,6 +1211,13 @@ export async function fetchCboeGreeks(symbol: string, matched?: string | null): 
             }
         }
     }
+    // G12: every candidate answered 403 and Cboe has not answered once this run -> it refuses us, not the symbol
+    if (candidates.length && forbidden.length === candidates.length && !cboeAnswered) {
+        cboeBlocked = forbidden[0];
+        logErr(`GREEKS ${symbol}: Cboe ${cboeBlocked}; no more Cboe requests this run, greeks come from the browser`);
+        return new Map();
+    }
+    reportForbidden();
     return new Map();
 }
 
