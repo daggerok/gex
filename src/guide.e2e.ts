@@ -31,6 +31,14 @@ async function main(): Promise<void> {
             await noProxy(page);
             await page.goto(site.url);
             await button(page).waitFor();
+            // order (owner 2026-12-05, workspace pattern in-app-guide): 📖 stands right before ⚙️, no button between them
+            const order = await page.evaluate(() => {
+                const all = Array.from(document.querySelectorAll('button'));
+                const guide = all.findIndex((b) => b.hasAttribute('data-guide-button'));
+                const gear = all.findIndex((b) => (b.textContent || '').trim() === '⚙️');
+                return { guide, gear };
+            });
+            assert.ok(order.guide >= 0 && order.gear === order.guide + 1, `📖 right before ⚙️: ${JSON.stringify(order)}`);
             assert.equal(await dialog(page).count(), 0, 'closed at first');
             assert.equal(await button(page).getAttribute('aria-label'), 'Guide and metric reference');
             assert.equal(await button(page).getAttribute('aria-expanded'), 'false');

@@ -434,7 +434,29 @@ export const TopBar: React.FC<{
                         />
                     </Tip>
 
-                    {/* 9. Settings — fundamentals gear emoji button + card popover shell */}
+                    {/* 9. Guide (workspace pattern in-app-guide): how the page works and the reference of every level, metric
+                        and column, in a modal window; right before ⚙️ (owner 2026-12-05: "switch on navbar settings and guide icons"), shown on a phone too */}
+                    <Tip text={t('guide.button')} wrapperClassName="inline-flex flex-shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => { setOpenSettings(false); setGuideOpen(true); }}
+                            aria-label={t('guide.button')}
+                            aria-haspopup="dialog"
+                            aria-expanded={guideOpen}
+                            data-guide-button
+                            className={`flex-shrink-0 text-base leading-none px-2 py-1.5 rounded-lg transition-colors ${
+                                guideOpen
+                                    ? dark ? chipActiveDark : chipActiveLight
+                                    : dark
+                                        ? 'text-slate-300 hover:bg-slate-800'
+                                        : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                        >
+                            📖
+                        </button>
+                    </Tip>
+
+                    {/* 10. Settings — fundamentals gear emoji button + card popover shell */}
                     <div className="relative flex-shrink-0" ref={settingsRef}>
                         <Tip text={t('topBar.settings')} wrapperClassName="inline-flex">
                         <button
@@ -635,28 +657,6 @@ export const TopBar: React.FC<{
                             </div>
                         )}
                     </div>
-
-                    {/* 10. Guide (workspace pattern in-app-guide): how the page works and the reference of every level, metric
-                        and column, in a modal window; next to ⚙️, shown on a phone too */}
-                    <Tip text={t('guide.button')} wrapperClassName="inline-flex flex-shrink-0">
-                        <button
-                            type="button"
-                            onClick={() => { setOpenSettings(false); setGuideOpen(true); }}
-                            aria-label={t('guide.button')}
-                            aria-haspopup="dialog"
-                            aria-expanded={guideOpen}
-                            data-guide-button
-                            className={`flex-shrink-0 text-base leading-none px-2 py-1.5 rounded-lg transition-colors ${
-                                guideOpen
-                                    ? dark ? chipActiveDark : chipActiveLight
-                                    : dark
-                                        ? 'text-slate-300 hover:bg-slate-800'
-                                        : 'text-slate-600 hover:bg-slate-100'
-                            }`}
-                        >
-                            📖
-                        </button>
-                    </Tip>
                     {guideOpen && <Guide onClose={closeGuide} focusBorder={focusBorder} />}
                 </div>
             </div>
