@@ -1,10 +1,11 @@
 /// <reference lib="esnext" />
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useI18n } from '../i18n';
 import { cacheStats, type CacheStats, fmtBytes, subscribeCache } from '../settings-store';
 import { accentOf } from '../theme';
 import type { DataProvider, Settings } from '../types';
+import { ChipSwitch } from './ChipSwitch';
 import { ColorThemeSwitch } from './ColorThemeSwitch';
 import { Icon } from './Icon';
 import { LanguageSwitch } from './LanguageSwitch';
@@ -29,6 +30,7 @@ export const SettingsPanel: React.FC<{
 }> = ({ settings, provider, onChange, onSetToken, onSetSecret, onClearData, onClearSettings, onClearAll, onClose, embedded = false }) => {
     const { t } = useI18n();
     const ax = accentOf(settings.colorTheme);
+    const vixHintId = useId();
     const currentToken = settings.tokens[provider.id] || '';
     const currentSecret = settings.secrets[provider.id] || '';
     // Cache stats — recompute on any cache mutation (LIVE, no manual refresh):
@@ -163,17 +165,18 @@ export const SettingsPanel: React.FC<{
                 </div>
 
                 {/* ---- VIX futures pricing: Black-76 greeks and real GEX levels for VIX / VXN (greeks.ts, vix-pricing.ts, use-gex-levels.ts) ---- */}
-                <div className="mt-4 border-t border-slate-200 dark:border-slate-700 pt-3">
-                    <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
-                        <input
-                            type="checkbox"
-                            checked={settings.vixFuturesPricing}
-                            onChange={(e) => onChange({ vixFuturesPricing: e.target.checked })}
-                            className={`h-3.5 w-3.5 ${ax.accentInput}`}
-                        />
+                <div className="mt-4 border-t border-slate-200 dark:border-slate-700 pt-3" data-vix-pricing>
+                    {/* an on/off setting is a switch, not a checkbox (owner 2026-12-05, patterns/switch-toggle): the whole row toggles */}
+                    <ChipSwitch
+                        checked={settings.vixFuturesPricing}
+                        onChange={(on) => onChange({ vixFuturesPricing: on })}
+                        describedBy={vixHintId}
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                        trackClassName={settings.vixFuturesPricing ? ax.greek : ''}
+                    >
                         <span className="font-medium">{t('settings.vixFuturesPricing')}</span>
-                    </label>
-                    <p className="mt-1 text-[11px] text-slate-400">{t('settings.vixFuturesPricing.hint')}</p>
+                    </ChipSwitch>
+                    <p id={vixHintId} className="mt-1 text-[11px] text-slate-400">{t('settings.vixFuturesPricing.hint')}</p>
                 </div>
 
                 {/* ---- Cache: stats + clear actions --------------------------- */}

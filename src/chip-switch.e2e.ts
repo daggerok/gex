@@ -11,7 +11,9 @@ import { noProxy, startTestSite } from './e2e-site';
 //  - Net GEX metric: "Net GEX" <-> "Abs GEX" (call GEX up, put GEX down), legend "Net GEX (+)" <-> "Abs GEX (+)"
 //  - Zero GEX level: line <-> area (a band over the two strikes of the zone on the GEX chart)
 //  - Sigma level: off by default (no lines; the table rows are always there), % <-> statistical sigma, label "Sigma %" <-> "Sigma σ"
-// Run: `bun run test:e2e`.
+//  - the standalone form (Settings, VIX futures-priced greeks): the whole row is the switch, click and Space flip
+//    aria-checked, the knob moves, the track is aria-hidden, a disabled switch does not toggle
+// Run: `bun run test:e2e chip-switch`.
 // ============================================================================
 
 const chipOf = (switchEl: Locator) => switchEl.locator('xpath=ancestor::*[@role="button"][1]');
@@ -136,6 +138,47 @@ async function main(): Promise<void> {
             await page.getByRole('button', { name: 'GEX' }).first().click();
             await page.waitForTimeout(1200);
             assert.equal(await page.getByRole('switch', { name: /Statistical sigma/ }).first().getAttribute('aria-checked'), 'true', 'the Sigma mode is remembered');
+            await page.close();
+        }
+
+        // ---- standalone form: the Settings switch "VIX futures-priced greeks" (the whole row is the switch) ----
+        for (const vw of [1440, 390]) {
+            const page = await browser.newPage({ viewport: { width: vw, height: 900 } });
+            await noProxy(page);
+            await page.goto(site.url);
+            await page.locator('button[aria-label="Settings"]').click();
+            const vsw = page.locator('[data-vix-pricing] [role=switch]');
+            await vsw.scrollIntoViewIfNeeded();
+            assert.equal(await page.getByRole('switch', { name: /VIX futures-priced greeks/ }).count(), 1, 'the row is a switch named by its text');
+            assert.equal(await vsw.locator('input').count(), 0, 'no checkbox inside');
+            assert.equal(await vsw.locator('[data-switch-track]').getAttribute('aria-hidden'), 'true', 'the track is decoration');
+            assert.ok(await vsw.getAttribute('aria-describedby'), 'the hint describes the switch');
+            assert.equal(await vsw.getAttribute('aria-checked'), 'false', 'VIX futures pricing is off by default');
+            const knobX = async () => {
+                const box = await vsw.locator('[data-switch-knob]').boundingBox();
+                assert.ok(box, 'the knob is on screen');
+                return box.x;
+            };
+            const offX = await knobX();
+            // a click at the far right of the row, away from the track and the text: the whole row toggles
+            const row = await vsw.boundingBox();
+            assert.ok(row, 'the row is on screen');
+            await vsw.click({ position: { x: row.width - 6, y: row.height / 2 } });
+            await page.waitForTimeout(300);
+            assert.equal(await vsw.getAttribute('aria-checked'), 'true', `a click turns it on at ${vw}px`);
+            const onX = await knobX();
+            assert.ok(onX - offX >= 8, `the knob moves right: ${offX} -> ${onX}`);
+            await vsw.focus();
+            await page.keyboard.press('Space');
+            await page.waitForTimeout(300);
+            assert.equal(await vsw.getAttribute('aria-checked'), 'false', 'Space turns it off');
+            assert.ok(Math.abs((await knobX()) - offX) < 0.5, 'the knob is back on the left');
+            // disabled: the attribute stops both the pointer and the keys (no React state changes)
+            await vsw.evaluate((el) => el.setAttribute('disabled', ''));
+            await vsw.click({ force: true });
+            await vsw.press('Space');
+            await page.waitForTimeout(300);
+            assert.equal(await vsw.getAttribute('aria-checked'), 'false', 'a disabled switch does not toggle');
             await page.close();
         }
         console.log('chip switch e2e: ok');
