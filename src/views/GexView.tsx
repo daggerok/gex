@@ -1023,9 +1023,12 @@ export const GexView: React.FC<GexViewProps> = ({
     // 'touch' or 'mouse', from the last press on the chart: on a touch screen the tapped strike stays in the
     // Cursor table when the finger lifts (there is no mouse leave), so it can be read after scrolling down.
     const pointerTypeRef = useRef<string>('mouse');
-    // A tap or a finger moving over the chart (touch screens): recharts gives the strike under the finger.
+    // A tap or a finger moving over the chart (touch screens): recharts gives the strike under the finger. The ref too, so a
+    // long press reads the strike of its own touch, not one a synthesized mouse move of an earlier tap may or may not have left
     const onChartClick = (state: { activeLabel?: string | number }) => {
-        if (typeof state?.activeLabel === 'number') setCursorStrike(state.activeLabel);
+        if (typeof state?.activeLabel !== 'number') return;
+        cursorStrikeRef.current = state.activeLabel;
+        setCursorStrike(state.activeLabel);
     };
     const onChartMouseMove = (state: { activeLabel?: string | number }) => {
         rearmTooltip();

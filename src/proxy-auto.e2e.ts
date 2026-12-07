@@ -172,9 +172,10 @@ async function main(): Promise<void> {
                 const local: string[] = [];
                 page.on('request', (r) => { const h = new URL(r.url()).hostname; if (h === 'localhost' || h === '127.0.0.1') local.push(r.url()); });
                 const url = site.url.replace('localhost', 'gex.test');
+                // the candles load with the ticker on every tab (src/use-ohlc.ts), from the cache file
+                const cached = page.waitForResponse((r) => r.url().includes('/api/charts/'));
                 await page.goto(url);
                 await waitLabel(page, /^CACHE \d{4}-\d{2}-\d{2}$/, 'published site, Auto off');
-                const cached = page.waitForResponse((r) => r.url().includes('/api/charts/'));
                 await page.getByRole('button', { name: 'Chart' }).first().click();
                 await cached;
                 await page.getByRole('button', { name: 'Desk' }).first().click();
