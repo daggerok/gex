@@ -2,7 +2,7 @@
 /// <reference types="node" />
 import { describe, expect, test } from 'bun:test';
 import { translate } from './i18n';
-import { nextOpexLabel, opexChartLines, opexChartMarks, opexDate, opexTooltip, pluralForm } from './opex-view';
+import { nextOpexLabel, OPEX_AXIS_LABELS_PER_SIDE, opexChartMarks, opexChartSegments, opexDate, opexSegmentText, opexTooltip, pluralForm } from './opex-view';
 import type { OpexDay, OpexInfo } from './types';
 
 const en = (key: string, params?: Record<string, string | number>) => translate(key, 'en', params);
@@ -10,12 +10,15 @@ const ru = (key: string, params?: Record<string, string | number>) => translate(
 
 const day = (over: Partial<OpexDay>): OpexDay => ({
     day: '2026-11-20', index: 241, low: 606.23, high: 643.28, changePct: -5.6725, red: true, sweptLow: null,
-    takenHigh: { day: '2026-11-23', sessions: 1 }, swing: 'L', sessionsSince: 9, ...over,
+    takenHigh: { day: '2026-11-23', sessions: 1 }, sessionsSince: 9, ...over,
 });
 const info = (over: Partial<OpexInfo> = {}): OpexInfo => ({
     last: day({}),
-    days: [day({ day: '2026-10-16', index: 220, low: 590, swing: '·', sweptLow: { day: '2026-10-21', sessions: 3 } }), day({})],
-    olderUnswept: [day({ day: '2026-09-18', index: 200, low: 570, swing: 'H' })],
+    days: [
+        day({ day: '2026-09-18', index: 200, low: 570, high: 600, sweptLow: null, takenHigh: { day: '2026-09-19', sessions: 1 }, sessionsSince: 50 }),
+        day({ day: '2026-10-16', index: 220, low: 590, sweptLow: { day: '2026-10-21', sessions: 3 }, sessionsSince: 30 }),
+        day({}),
+    ],
     next: { day: '2026-12-18', sessions: 10, quarterly: true },
     stats: { bars: 251, redOnly: true, low: { a1: 2, k1: 6, a5: 5, k5: 6, p1: 55.75, p5: 78.57 }, high: { a1: 3, k1: 6, a5: 6, k5: 6, p1: 40.7, p5: 66.07 } },
     amSettled: false,
@@ -64,25 +67,56 @@ describe('OPEX texts', () => {
 });
 
 describe('OPEX on the Chart', () => {
-    test('a vertical at every past OPEX bar with its mark, and the next one past the last candle', () => {
+    test('a vertical at every past OPEX bar with its date, and the next one past the last candle', () => {
         const label = nextOpexLabel(info(), en, 'en');
         expect(label).toBe('OPEX Dec 18 · 3W');
-        expect(opexChartMarks(info(), 250, label)).toEqual([
-            { logical: 220, label: '·' },
-            { logical: 241, label: 'L' },
+        expect(opexChartMarks(info(), 250, label, 'en')).toEqual([
+            { logical: 200, label: 'Sep 18' },
+            { logical: 220, label: 'Oct 16' },
+            { logical: 241, label: 'Nov 20' },
             { logical: 260, label: 'OPEX Dec 18 · 3W', next: true },
         ]);
         expect(nextOpexLabel(info({ next: { day: '2027-01-15', sessions: 3, quarterly: false } }), en, 'en')).toBe('OPEX Jan 15');
     });
 
-    test('the low and the high of the last OPEX, then the older lows not traded below yet; each side only while it is on', () => {
-        expect(opexChartLines(info(), en, 'en')).toEqual([
-            { key: 'opex:low', side: 'low', price: 606.23, title: 'OPEX low', older: false },
-            { key: 'opex:high', side: 'high', price: 643.28, title: 'OPEX high', older: false },
-            { key: 'opex:low:2026-09-18', side: 'low', price: 570, title: 'OPEX low Sep 18', older: true },
+    test('a segment per OPEX day and side: from its candle to the candle that took it, or to the right edge (null)', () => {
+        const segs = opexChartSegments(info(), { low: true, high: true }, 620, en, 'en');
+        expect(segs.map((g) => [g.id, g.price, g.from, g.to])).toEqual([
+            ['opex:low:2026-09-18', 570, 200, null],
+            ['opex:low:2026-10-16', 590, 220, 223], // swept 3 sessions after
+            ['opex:low:2026-11-20', 606.23, 241, null], // the last OPEX follows the same rule
+            ['opex:high:2026-09-18', 600, 200, 201],
+            ['opex:high:2026-10-16', 643.28, 220, 221],
+            ['opex:high:2026-11-20', 643.28, 241, 242],
         ]);
-        expect(opexChartLines(info(), en, 'en', { low: false, high: true }).map((l) => l.key)).toEqual(['opex:high']);
-        expect(opexChartLines(info(), en, 'en', { low: true, high: false }).map((l) => l.key)).toEqual(['opex:low', 'opex:low:2026-09-18']);
-        expect(opexChartLines(info(), en, 'en', { low: false, high: false })).toEqual([]);
+        expect(segs[0].title).toBe('OPEX low Sep 18');
+        expect(segs[3].title).toBe('OPEX high Sep 18');
+        expect(opexChartSegments(info(), { low: false, high: true }, 620, en, 'en').every((g) => g.side === 'high')).toBe(true);
+        expect(opexChartSegments(info(), { low: false, high: false }, 620, en, 'en')).toEqual([]);
+    });
+
+    test('axis labels only on segments not taken, the 3 nearest to the last close per side', () => {
+        const days = [500, 560, 600, 610, 640].map((low, k) => ({ day: `2026-0${k + 1}-16`, index: k * 20, low, high: low + 100, sweptLow: null, takenHigh: null, sessionsSince: 100 - k * 20 }));
+        const many = info({ days: days.map((d) => ({ ...info().last, ...d })) });
+        const segs = opexChartSegments(many, { low: true, high: true }, 605, en, 'en');
+        expect(OPEX_AXIS_LABELS_PER_SIDE).toBe(3);
+        expect(segs.filter((g) => g.side === 'low' && g.label).map((g) => g.price).sort()).toEqual([600, 610, 640]);
+        expect(segs.filter((g) => g.side === 'high' && g.label).map((g) => g.price).sort()).toEqual([600, 660, 700]);
+        // a taken segment never carries one
+        expect(opexChartSegments(info(), { low: true, high: true }, 620, en, 'en').filter((g) => g.label).every((g) => g.hit === null)).toBe(true);
+    });
+
+    test('the hover text: day, price and when it was taken, en and ru', () => {
+        const segs = opexChartSegments(info(), { low: true, high: true }, 620, en, 'en');
+        expect(opexSegmentText(segs[1], en, 'en')).toBe('OPEX low Oct 16 · 590.00 · taken Oct 21, 3 sessions');
+        expect(opexSegmentText(segs[0], en, 'en')).toBe('OPEX low Sep 18 · 570.00 · not taken, 50 sessions');
+        expect(opexSegmentText(segs[3], en, 'en')).toBe('OPEX high Sep 18 · 600.00 · taken Sep 19, 1 session');
+        const ruSegs = opexChartSegments(info(), { low: true, high: false }, 620, ru, 'ru');
+        expect(opexSegmentText(ruSegs[1], ru, 'ru')).toContain('пробит');
+        expect(opexSegmentText(ruSegs[1], ru, 'ru')).toContain('на 3-й сессии');
+        expect(opexSegmentText(ruSegs[0], ru, 'ru')).toContain('не пробит, 50 сессий');
+        for (const t of [opexSegmentText(segs[0], en, 'en'), opexSegmentText(ruSegs[0], ru, 'ru')]) {
+            for (const word of ['magnet', 'target', 'likely', 'tends']) expect(t.toLowerCase()).not.toContain(word);
+        }
     });
 });

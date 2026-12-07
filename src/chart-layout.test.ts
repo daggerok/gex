@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
-import { chartLayout, COMPACT_CHART_MAX_PX, fmtAxisShort, isPhoneScreen, phoneChartHeight, spotWindow } from './chart-layout';
+import { chartLayout, COMPACT_CHART_MAX_PX, fmtAxisShort, isPhoneScreen, OPEX_DATE_PILL_MIN_PX, opexDensity, phoneChartHeight, SESSIONS_PER_MONTH, spotWindow } from './chart-layout';
 
 describe('chartLayout', () => {
     test('a phone wide box is compact, a desktop one and an unmeasured one are not', () => {
@@ -93,5 +93,22 @@ describe('spotWindow', () => {
         expect(spotWindow(strikes.slice(0, 41), 560, 41)).toBeNull();
         expect(spotWindow(strikes, null, 41)).toBeNull();
         expect(spotWindow(strikes, NaN, 41)).toBeNull();
+    });
+});
+
+describe('opexDensity: the OPEX marks thin out as the candles get dense', () => {
+    test('date pills from 44 px between two OPEX verticals on', () => {
+        expect(opexDensity(OPEX_DATE_PILL_MIN_PX).datePills).toBe(true);
+        expect(opexDensity(OPEX_DATE_PILL_MIN_PX - 0.1).datePills).toBe(false);
+        // 6M on a 1440 px chart (about 10 px a bar) and on a phone (about 2.6 px a bar): pills; All, ten years (0.5 px a bar): none
+        expect(opexDensity(10 * SESSIONS_PER_MONTH).datePills).toBe(true);
+        expect(opexDensity(2.6 * SESSIONS_PER_MONTH).datePills).toBe(true);
+        expect(opexDensity(0.5 * SESSIONS_PER_MONTH).datePills).toBe(false);
+    });
+    test('fainter verticals below 12 px a month, taken segments under 4 px left out at any density', () => {
+        expect(opexDensity(11.9).verticalAlpha).toBe(0.25);
+        expect(opexDensity(12).verticalAlpha).toBe(0.55);
+        expect(opexDensity(5).minTakenPx).toBe(4);
+        expect(opexDensity(500).minTakenPx).toBe(4);
     });
 });

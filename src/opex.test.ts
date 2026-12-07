@@ -2,7 +2,7 @@
 /// <reference types="node" />
 import { describe, expect, test } from 'bun:test';
 import { zonedTimeToMs } from './backtest/snapshot';
-import { dayOf, isAmSettledIndex, isMonthlyOpex, isQuarterlyMonth, lastBarComplete, monthlyOpexDay, nextOpex, opexDays, opexInfo, opexStats, opexSupported, sessionsBetween, swingMark, thirdFriday } from './opex';
+import { dayOf, isAmSettledIndex, isMonthlyOpex, isQuarterlyMonth, lastBarComplete, monthlyOpexDay, nextOpex, opexDays, opexInfo, opexStats, opexSupported, sessionsBetween, thirdFriday } from './opex';
 import { US_MARKET_HOLIDAYS } from './market-holidays';
 import type { OhlcBar } from './types';
 
@@ -116,7 +116,7 @@ describe('OPEX facts', () => {
     };
     const bars = sessions('2026-10-01', '2026-12-04', shape);
 
-    test('low, high, change, swept and taken, swing mark', () => {
+    test('low, high, change, swept and taken', () => {
         const info = opexInfo(bars, 'QQQ', LATER)!;
         expect(info.days.map((d) => d.day)).toEqual(['2026-10-16', '2026-11-20']);
         const oct = info.days[0];
@@ -132,19 +132,17 @@ describe('OPEX facts', () => {
         expect(nov.red).toBe(true);
         expect(nov.sweptLow).toBeNull();
         expect(nov.takenHigh).toBeNull();
-        expect(nov.swing).toBe('L');
         expect(nov.sessionsSince).toBe(9); // Thanksgiving 11-26 is closed
-        expect(info.olderUnswept).toEqual([]);
         expect(info.next).toEqual({ day: '2026-12-18', sessions: 10, quarterly: true });
         expect(info.stats.redOnly).toBe(true);
         expect(info.amSettled).toBe(false);
     });
 
-    test('older OPEX lows that are not traded below yet, newest first', () => {
+    test('every OPEX day with whether its low is traded below yet (an equal low is not lower; the Chart draws a segment for each)', () => {
         const flat = sessions('2026-08-03', '2026-10-30', (day) => (day === '2026-08-21' ? { low: 80 } : day === '2026-09-18' ? { low: 85 } : {}));
         const info = opexInfo(flat, 'SPY', LATER)!;
         expect(info.last.day).toBe('2026-10-16');
-        expect(info.olderUnswept.map((d) => d.day)).toEqual(['2026-09-18', '2026-08-21']);
+        expect(info.days.map((d) => [d.day, d.sweptLow === null])).toEqual([['2026-08-21', true], ['2026-09-18', true], ['2026-10-16', true]]);
     });
 
     test('while today is the OPEX day before the close, the levels stay on the previous OPEX and today is the next one', () => {
@@ -164,24 +162,6 @@ describe('OPEX facts', () => {
         expect(opexInfo(sessions('2026-12-01', '2026-12-16'), 'QQQ', LATER)).toBeNull();
         expect(opexInfo([], 'QQQ', LATER)).toBeNull();
         expect(opexInfo(bars, 'SPX', LATER)!.amSettled).toBe(true);
-    });
-});
-
-describe('swing marks over ±5 sessions', () => {
-    const at = (lows: number[], highs: number[], i: number, complete = lows.length) =>
-        swingMark(lows.map((low, k) => ({ time: k * DAY, open: 0, high: highs[k], low, close: 0, volume: null })), i, complete);
-    // ties count as the extreme (an equal low is still the lowest low), so the flat rows get one bar above / below them
-    const lows = [5, 5, 5, 5, 4, 5, 5, 5, 5, 5, 5, 5];
-    const highs = [9, 9, 9, 9, 9, 9, 9, 10, 9, 9, 9, 9];
-    const set = (row: number[], k: number, v: number) => row.map((x, j) => (j === k ? v : x));
-    test('L, H, LH, · and ?', () => {
-        expect(at(set(lows, 5, 1), highs, 5)).toBe('L');
-        expect(at(lows, set(highs, 5, 20), 5)).toBe('H');
-        expect(at(set(lows, 5, 1), set(highs, 5, 20), 5)).toBe('LH');
-        expect(at(lows, highs, 5)).toBe('·');
-        expect(at([5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5], [9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9], 5)).toBe('LH'); // a flat row: both
-        expect(at(lows, highs, 7)).toBe('?'); // only 4 sessions after it
-        expect(at(lows, highs, 5, 10)).toBe('?'); // the 11th bar is not complete
     });
 });
 

@@ -1,20 +1,31 @@
 /// <reference types="node" />
 /// <reference types="bun" />
 import { strict as assert } from 'node:assert';
-import { chromium } from 'playwright';
+import { chromium, type Locator, type Page } from 'playwright';
 import { freezeClock, noProxy, startTestSite } from './e2e-site';
 
 // ============================================================================
 // Browser check of the OPEX Low and OPEX High levels (src/opex.ts, owner 2026-12-07: two levels with their own colours) on
 // the frozen SPY fixtures (candles up to 2026-10-30, the last OPEX day 2026-10-16, the next 2026-11-20): both chips are on
-// by default; on the Chart OPEX Low draws the low (and the older unswept lows), OPEX High the high, each switched off on its
-// own, the verticals stay while either is on; the chip tooltips state their own side; the monthly expiration chip carries
+// by default; on the Chart OPEX Low draws every OPEX low as a segment from its candle, OPEX High every high, each switched
+// off on its own, hovering a segment shows its day, price and when it was taken, the verticals stay while either is on; the chip tooltips state their own side; the monthly expiration chip carries
 // "OPEX", the quarterly one "3W"; on the GEX tab and the Board each chip removes only its own line or mark.
 // Run: `bun run test:e2e opex`.
 // ============================================================================
 
 const LOW_COLOR = '#65a30d';
 const HIGH_COLOR = '#0891b2';
+
+/** Hovers the middle of the longest OPEX segment on screen (data-opex-spans: `id x0 x1 y` per drawn segment) and returns the hover text. */
+async function findHover(page: Page, chart: Locator): Promise<string> {
+    const box = (await chart.boundingBox())!;
+    const spans = ((await chart.getAttribute('data-opex-spans')) ?? '').split(';').filter(Boolean).map((t) => t.split(' ')).map(([id, x0, x1, y]) => ({ id, x0: +x0, x1: +x1, y: +y }));
+    const s = spans.sort((a, b) => (b.x1 - b.x0) - (a.x1 - a.x0))[0];
+    if (!s) return '';
+    await page.mouse.move(box.x + (s.x0 + s.x1) / 2, box.y + s.y);
+    await page.waitForTimeout(150);
+    return (await chart.getAttribute('data-opex-hover')) ?? '';
+}
 
 async function main(): Promise<void> {
     const site = await startTestSite();
@@ -59,12 +70,27 @@ async function main(): Promise<void> {
         assert.deepEqual([await lowChip.getAttribute('aria-pressed'), await highChip.getAttribute('aria-pressed')], ['true', 'true'], 'OPEX Low and OPEX High are on by default');
         const colorOf = (chip: typeof lowChip) => chip.locator('input[type=color]').inputValue();
         assert.deepEqual([await colorOf(lowChip), await colorOf(highChip)], [LOW_COLOR, HIGH_COLOR], 'each chip has its own colour');
-        const lows = Number(await data('data-opex-low'));
-        assert.ok(lows >= 1, `the low of the last OPEX day (and older unswept lows) is drawn (${lows})`);
-        assert.equal(await data('data-opex-high'), '1', 'the high of the last OPEX day is drawn');
+        // a segment per OPEX day and side (owner 2026-12-07: "where is data for Mar/Apr OPEX lows/high?"): not taken to the
+        // right edge, taken up to the candle that took it; axis labels on at most 3 not taken per side
         const marks = Number(await data('data-opex-marks'));
         assert.ok(marks >= 12, `a vertical at every OPEX day of a year of candles plus the next one (${marks})`);
+        const lows = Number(await data('data-opex-low'));
+        assert.equal(lows, marks - 1, `an OPEX low segment for every OPEX day (${lows})`);
+        assert.equal(await data('data-opex-high'), String(lows), 'and an OPEX high segment');
+        const open = Number(await data('data-opex-open'));
+        const taken = Number(await data('data-opex-taken'));
+        assert.equal(open + taken, 2 * lows, `each segment is taken or not (${open} + ${taken})`);
+        // (the frozen SPY candles of 2026-10-30 have traded beyond every OPEX low and high; segments not taken are unit-tested)
+        assert.ok(taken >= 1, `taken segments on a year of SPY candles (${open} not taken, ${taken} taken)`);
+        const labels = Number(await data('data-opex-labels'));
+        assert.ok(labels <= Math.min(open, 6), `axis labels only on segments not taken, 3 per side at most (${labels})`);
         assert.equal(await data('data-opex-next'), '2026-11-20', 'the next OPEX day');
+
+        // ---- hover: the crosshair on a segment shows its day, price and state ----
+        const hover = await findHover(page, chart);
+        assert.match(hover, /^OPEX (low|high) [A-Z][a-z]{2} \d{1,2} · [\d,]+\.\d\d · (not taken, \d+ sessions?|taken [A-Z][a-z]{2} \d{1,2}, \d+ sessions?)$/, `the hover text (${hover})`);
+        assert.equal(await page.locator('[data-opex-hover-text]').innerText(), hover, 'the text is shown by the pointer');
+        await page.mouse.move(5, 5);
 
         // ---- each chip's tooltip states its own side and the next OPEX ----
         const lowTip = await tipOf(lowChip);
@@ -79,16 +105,16 @@ async function main(): Promise<void> {
         // ---- switched off one by one: each removes only its own lines, the verticals stay while either is on ----
         await highChip.click();
         await page.waitForTimeout(300);
-        assert.deepEqual([await data('data-opex-low'), await data('data-opex-high'), await data('data-opex-marks')], [String(lows), '0', String(marks)], 'High off: the low lines and the verticals stay');
+        assert.deepEqual([await data('data-opex-low'), await data('data-opex-high'), await data('data-opex-marks')], [String(lows), '0', String(marks)], 'High off: the low segments and the verticals stay');
         await lowChip.click();
         await page.waitForTimeout(300);
-        assert.deepEqual([await data('data-opex-lines'), await data('data-opex-marks')], ['0', '0'], 'both off: nothing drawn');
+        assert.deepEqual([await data('data-opex-open'), await data('data-opex-taken'), await data('data-opex-labels'), await data('data-opex-marks')], ['0', '0', '0', '0'], 'both off: nothing drawn');
         await highChip.click();
         await page.waitForTimeout(300);
-        assert.deepEqual([await data('data-opex-low'), await data('data-opex-high'), await data('data-opex-marks')], ['0', '1', String(marks)], 'High alone: its line and the verticals');
+        assert.deepEqual([await data('data-opex-low'), await data('data-opex-high'), await data('data-opex-marks')], ['0', String(lows), String(marks)], 'High alone: its segments and the verticals');
         await lowChip.click();
         await page.waitForTimeout(300);
-        assert.equal(await data('data-opex-high'), '1', 'both on again');
+        assert.equal(await data('data-opex-high'), String(lows), 'both on again');
 
         // ---- GEX tab: the two Levels rows (whatever is on), a line per chip in its own colour ----
         await tab('GEX');
@@ -111,6 +137,22 @@ async function main(): Promise<void> {
         assert.doesNotMatch(await board(), /OPEX high/, 'High off: no OPEX high mark on the Board');
         assert.match(await board(), /OPEX low/, 'High off: the low mark stays');
         await highChip.click();
+
+        // ---- 390 px: the segments and their counts on a phone ----
+        const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', hasTouch: true, isMobile: true })).newPage();
+        phone.on('pageerror', (e) => errors.push(`390: ${e.message}`));
+        await noProxy(phone);
+        await freezeClock(phone);
+        await phone.goto(site.url);
+        await phone.locator('input[role=combobox]').fill('SPY');
+        await phone.locator('input[role=combobox]').press('Enter');
+        await phone.waitForTimeout(2500);
+        await phone.getByRole('button', { name: 'Chart', exact: true }).first().click();
+        await phone.waitForTimeout(2000);
+        const pchart = phone.locator('[data-last-bar]');
+        assert.equal(await pchart.getAttribute('data-opex-low'), String(lows), '390: the same OPEX low segments');
+        assert.equal(Number(await pchart.getAttribute('data-opex-open')) + Number(await pchart.getAttribute('data-opex-taken')), 2 * lows, '390: each taken or not');
+        await phone.context().close();
 
         assert.deepEqual(errors, [], 'no page errors');
         console.log('opex e2e: ok');
