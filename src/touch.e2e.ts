@@ -6,7 +6,8 @@ import { freezeClock, noProxy, startTestSite } from './e2e-site';
 
 // ============================================================================
 // Browser check of the touch screen: on the GEX tab and the Chart tab a long press (one finger held still) opens the custom
-// level editor, a short tap or a drag does not; on the GEX tab two fingers pinch to zoom and one finger drags the zoomed chart.
+// level editor, a short tap or a drag does not; on the GEX tab two fingers pinch to zoom and one finger drags the zoomed chart;
+// on the Chart tab a tap on an OPEX low or high segment shows its text.
 // Touch is sent through the DevTools protocol (Input.dispatchTouchEvent). Run: `bun run test:e2e`.
 // ============================================================================
 
@@ -100,6 +101,18 @@ async function main(): Promise<void> {
         assert.equal(await editor(page).count(), 0, 'Chart: a short tap does not open the editor');
         await longPress(cat);
         assert.equal(await editor(page).count(), 1, 'a long press opens the editor on the Chart tab');
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(300);
+
+        // ---- Chart tab: a tap on an OPEX segment moves the crosshair there and shows its text (no mouse hover on a touch screen) ----
+        const chartEl = page.locator('[data-last-bar]');
+        const spans = ((await chartEl.getAttribute('data-opex-spans')) ?? '').split(';').filter(Boolean).map((t) => t.split(' ').slice(1).map(Number));
+        const longest = spans.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0];
+        assert.ok(longest, 'an OPEX segment on screen');
+        const ebox = (await chartEl.boundingBox())!;
+        await longPress({ x: ebox.x + (longest[0] + longest[1]) / 2, y: ebox.y + longest[2] }, 80);
+        assert.match((await chartEl.getAttribute('data-opex-hover')) ?? '', /^OPEX (low|high) /, 'a tap on an OPEX segment shows its text');
+        assert.equal(await editor(page).count(), 0, 'the tap opens no editor');
 
         assert.deepEqual(errors, [], 'no page errors');
         console.log('touch e2e: ok');

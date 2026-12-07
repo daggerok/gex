@@ -1,6 +1,6 @@
 /// <reference lib="esnext" />
 import type { DayMark } from './chart-primitives';
-import type { OpexDay, OpexInfo, OpexRate } from './types';
+import type { OpexHit, OpexInfo, OpexRate } from './types';
 import { fmt } from './utils';
 
 // ============================================================================
@@ -78,34 +78,72 @@ export function nextOpexLabel(info: OpexInfo, tr: Tr, lang: string): string {
 }
 
 /**
- * The vertical marks of the Chart: every past OPEX day at its bar with its ±5-session mark, and the next OPEX day past the last
- * candle (`lastIndex` + sessions to it; on the last candle itself while that day still trades).
+ * The vertical marks of the Chart: every past OPEX day at its bar with its date ("Mar 20"; DayMarks shows the pill only while
+ * the verticals are far enough apart), and the next OPEX day past the last candle (`lastIndex` + sessions to it; on the last
+ * candle itself while that day still trades).
  */
-export function opexChartMarks(info: OpexInfo, lastIndex: number, nextLabel: string): DayMark[] {
+export function opexChartMarks(info: OpexInfo, lastIndex: number, nextLabel: string, lang: string): DayMark[] {
     return [
-        ...info.days.map((d): DayMark => ({ logical: d.index, label: d.swing })),
+        ...info.days.map((d): DayMark => ({ logical: d.index, label: opexDate(d.day, lang) })),
         { logical: lastIndex + info.next.sessions, label: nextLabel, next: true },
     ];
 }
 
-/** One OPEX line of the Chart. */
-export interface OpexLine {
-    key: string;
-    /** the level it belongs to (its colour): OPEX Low or OPEX High */
+/** At most this many OPEX lows (and as many highs) not taken yet carry an axis label: the ones nearest to the last close. */
+export const OPEX_AXIS_LABELS_PER_SIDE = 3;
+
+/** One OPEX low or high on the Chart: a segment from its OPEX candle to the candle that took it, or to the right edge. */
+export interface OpexSegment {
+    /** `opex:low:2026-03-20` */
+    id: string;
     side: 'low' | 'high';
+    /** the OPEX day, `YYYY-MM-DD` */
+    day: string;
     price: number;
+    /** logical index of the OPEX candle */
+    from: number;
+    /** logical index of the first later candle that traded beyond it; null = not taken yet (to the right edge) */
+    to: number | null;
+    /** that candle's day and the sessions after the OPEX day; null = not taken yet */
+    hit: OpexHit | null;
+    /** sessions after the OPEX day up to the last candle */
+    sessionsSince: number;
+    /** "OPEX low Mar 20" */
     title: string;
-    /** an older low: thinner and dashed */
-    older: boolean;
+    /** carries an axis label: not taken and among the OPEX_AXIS_LABELS_PER_SIDE nearest to the last close of its side */
+    label: boolean;
 }
 
-/** The OPEX lines of the Chart: the low of the last OPEX day and every older low not traded below yet (while OPEX Low is on),
- *  the high of the last OPEX day (while OPEX High is on). */
-export function opexChartLines(info: OpexInfo, tr: Tr, lang: string, sides: { low: boolean; high: boolean } = { low: true, high: true }): OpexLine[] {
-    const older = (d: OpexDay): OpexLine => ({ key: `opex:low:${d.day}`, side: 'low', price: d.low, title: `${tr('gex.chart.opexLow')} ${opexDate(d.day, lang)}`, older: true });
-    return [
-        ...(sides.low ? [{ key: 'opex:low', side: 'low' as const, price: info.last.low, title: tr('gex.chart.opexLow'), older: false }] : []),
-        ...(sides.high ? [{ key: 'opex:high', side: 'high' as const, price: info.last.high, title: tr('gex.chart.opexHigh'), older: false }] : []),
-        ...(sides.low ? info.olderUnswept.map(older) : []),
-    ];
+/**
+ * The OPEX low and high segments of the Chart (owner 2026-12-07: "lines on chart start from actual low/high but only for Opex
+ * Lows/Highs ... just to have an idea which one we are about to take out"): for every OPEX day of the candles and each side
+ * that is on, from the OPEX candle at its low or high to the candle that took it (OpexDay.sweptLow / takenHigh), or to the
+ * right edge when no later candle did. The last OPEX day follows the same rule. Oldest first per side.
+ */
+export function opexChartSegments(info: OpexInfo, sides: { low: boolean; high: boolean }, lastClose: number | null, tr: Tr, lang: string): OpexSegment[] {
+    const out: OpexSegment[] = [];
+    for (const side of ['low', 'high'] as const) {
+        if (!sides[side]) continue;
+        const name = tr(side === 'low' ? 'gex.chart.opexLow' : 'gex.chart.opexHigh');
+        const segs = info.days.map((d): OpexSegment => {
+            const hit = side === 'low' ? d.sweptLow : d.takenHigh;
+            return {
+                id: `opex:${side}:${d.day}`, side, day: d.day, price: side === 'low' ? d.low : d.high, from: d.index,
+                to: hit ? d.index + hit.sessions : null, hit, sessionsSince: d.sessionsSince, title: `${name} ${opexDate(d.day, lang)}`, label: false,
+            };
+        });
+        const open = segs.filter((g) => !g.hit);
+        const near = lastClose == null ? open.slice(-OPEX_AXIS_LABELS_PER_SIDE) : open.slice().sort((a, b) => Math.abs(a.price - lastClose) - Math.abs(b.price - lastClose)).slice(0, OPEX_AXIS_LABELS_PER_SIDE);
+        for (const g of near) g.label = true;
+        out.push(...segs);
+    }
+    return out;
+}
+
+/** The hover text of an OPEX segment: "OPEX low Mar 20 · 472.91 · taken Mar 23, 1 session" or "... · not taken, 180 sessions". */
+export function opexSegmentText(seg: OpexSegment, tr: Tr, lang: string): string {
+    const state = seg.hit
+        ? tr('opex.seg.taken', { day: opexDate(seg.hit.day, lang), sessions: sessionsText(seg.hit.sessions, tr, lang), n: seg.hit.sessions })
+        : tr('opex.seg.open', { sessions: sessionsText(seg.sessionsSince, tr, lang), n: seg.sessionsSince });
+    return `${seg.title} · ${fmt(seg.price)} · ${state}`;
 }

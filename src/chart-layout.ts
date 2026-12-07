@@ -147,3 +147,28 @@ export function spotWindow(strikes: readonly number[], spot: number | null, coun
     const pad = (strikes[hi] - strikes[lo]) / (count - 1) / 2;
     return [strikes[lo] - pad, strikes[hi] + pad];
 }
+
+/** Trading sessions in a month: the OPEX days are one month apart, so this many bars are the distance of two OPEX verticals. */
+export const SESSIONS_PER_MONTH = 21;
+
+/** How the OPEX marks of the Chart thin out as the candles get dense (src/chart-primitives.ts PriceSegments and DayMarks). */
+export interface OpexDensity {
+    /** a past OPEX vertical carries its date pill ("Mar 20") */
+    datePills: boolean;
+    /** opacity of the past OPEX verticals */
+    verticalAlpha: number;
+    /** a taken OPEX low or high segment shorter than this many px is not drawn (an untaken one always is) */
+    minTakenPx: number;
+}
+
+/** Two OPEX verticals need about this many px between them for a date pill ("Mar 20" in 10 px type plus a gap). */
+export const OPEX_DATE_PILL_MIN_PX = 44;
+
+/**
+ * The OPEX marks for `pxPerMonth` px between two OPEX verticals (bar spacing x SESSIONS_PER_MONTH): date pills only when the
+ * verticals are at least OPEX_DATE_PILL_MIN_PX apart, fainter verticals below 12 px (the All range, ten years, about 120 OPEX
+ * days), taken segments shorter than 4 px left out. Pure.
+ */
+export function opexDensity(pxPerMonth: number): OpexDensity {
+    return { datePills: pxPerMonth >= OPEX_DATE_PILL_MIN_PX, verticalAlpha: pxPerMonth < 12 ? 0.25 : 0.55, minTakenPx: 4 };
+}

@@ -3,7 +3,7 @@ import { zonedTimeToMs } from './backtest/snapshot';
 import { futuresRoot } from './gex';
 import { AM_SETTLED_ROOTS, isFuturesPricedSymbol } from './greeks';
 import { US_MARKET_HOLIDAYS } from './market-holidays';
-import type { NextOpex, OhlcBar, OpexDay, OpexHit, OpexInfo, OpexRate, OpexStats, OpexSwing } from './types';
+import type { NextOpex, OhlcBar, OpexDay, OpexHit, OpexInfo, OpexRate, OpexStats } from './types';
 
 // ============================================================================
 // OPEX - the monthly options expiration days of the loaded daily candles (owner 2026-12-07). A candle and calendar module:
@@ -14,7 +14,7 @@ import type { NextOpex, OhlcBar, OpexDay, OpexHit, OpexInfo, OpexRate, OpexStats
 // OPEX lows were traded below later. An expert check of QQQ and SPY daily candles 2005-2026 found the same share for any day:
 // an OPEX-day low is traded below the next session 43.5% of the time against 42.8% for any day (QQQ since 2023), within 5
 // sessions 67.4% against 67.5%. So the app shows the facts of the loaded candles side by side: the OPEX counts and the
-// same counts over every other day (the base). The ±5-session swing mark is this app's own heuristic.
+// same counts over every other day (the base).
 //
 // Monthly OPEX day: the 3rd Friday of the month, or the Thursday before it when that Friday is a market holiday (the rule of
 // scripts/options-data.ts monthlyExpiration). Past days are read from the candles (the bar of the 3rd Friday, else the bar
@@ -22,9 +22,6 @@ import type { NextOpex, OhlcBar, OpexDay, OpexHit, OpexInfo, OpexRate, OpexStats
 // ============================================================================
 
 const DAY = 86_400;
-/** Sessions before and after an OPEX day its swing mark looks at (this app's own heuristic). */
-export const SWING_SESSIONS = 5;
-
 /** `YYYY-MM-DD` of a bar time (UTC midnight of the exchange day, providers/chart.ts parseYahooChart). */
 export const dayOf = (time: number): string => new Date(time * 1000).toISOString().slice(0, 10);
 /** Time (seconds, UTC midnight) of a `YYYY-MM-DD` day. */
@@ -120,23 +117,6 @@ function firstBeyond(bars: readonly OhlcBar[], i: number, side: 'low' | 'high', 
     return null;
 }
 
-/**
- * The swing mark of bar `i` (this app's heuristic): its low is the lowest low ('L') and / or its high the highest high
- * ('H') of the SWING_SESSIONS sessions before and after it, '·' neither, '?' fewer than SWING_SESSIONS complete sessions after
- * it so far. At the start of the candles the window takes the sessions there are.
- */
-export function swingMark(bars: readonly OhlcBar[], i: number, complete: number = bars.length): OpexSwing {
-    if (i + SWING_SESSIONS >= complete) return '?';
-    let low = true;
-    let high = true;
-    for (let j = Math.max(0, i - SWING_SESSIONS); j <= i + SWING_SESSIONS; j++) {
-        if (j === i) continue;
-        if (bars[j].low < bars[i].low) low = false;
-        if (bars[j].high > bars[i].high) high = false;
-    }
-    return low && high ? 'LH' : low ? 'L' : high ? 'H' : '·';
-}
-
 const isRed = (bars: readonly OhlcBar[], i: number): boolean => i > 0 && bars[i].close < bars[i - 1].close;
 
 /** The facts of OPEX bar `i`. */
@@ -152,7 +132,6 @@ export function opexDay(bars: readonly OhlcBar[], i: number, complete: number = 
         red: isRed(bars, i),
         sweptLow: firstBeyond(bars, i, 'low'),
         takenHigh: firstBeyond(bars, i, 'high'),
-        swing: swingMark(bars, i, complete),
         sessionsSince: bars.length - 1 - i,
     };
 }
@@ -219,7 +198,6 @@ export function opexInfo(bars: readonly OhlcBar[], symbol: string | null | undef
     return {
         last,
         days,
-        olderUnswept: days.slice(0, -1).filter((d) => !d.sweptLow).reverse(),
         next: nextOpex(dayOf(bars[bars.length - 1].time), lastComplete),
         stats: opexStats(bars, last.red, complete),
         amSettled: isAmSettledIndex(symbol),

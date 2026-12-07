@@ -11,6 +11,8 @@ import {
     type IChartApi,
     type IPriceLine,
     type ISeriesApi,
+    type MouseEventParams,
+    type Time,
     type UTCTimestamp,
 } from 'lightweight-charts';
 import { OPEX_DAY_COLOR, OPEX_MARK_TEXT, type PriceLevelKey } from '../gex-colors';
@@ -18,8 +20,9 @@ import { chartLabelsWithSigma } from '../level-labels';
 import { ToolbarRow } from '../components/ToolbarRow';
 import { useMetricColors, type GexMetric } from '../metric-prefs';
 import { sigmaLines, sigmaMode, useLevelPrefs, zeroGexDisplay } from '../level-prefs';
-import { DayMarks, PriceBand, RightSegments } from '../chart-primitives';
-import { nextOpexLabel, opexChartLines, opexChartMarks } from '../opex-view';
+import { DayMarks, PriceBand, PriceSegments, segmentAt, type PriceSegment } from '../chart-primitives';
+import { opexDensity } from '../chart-layout';
+import { nextOpexLabel, opexChartMarks, opexChartSegments, opexSegmentText, type OpexSegment } from '../opex-view';
 import { attachCrosshairMagnet } from '../crosshair-magnet';
 import { defaultLevelName, isApplePlatform, levelColorOf, nearestStrike, proposeLevelColor, roundPrice } from '../custom-levels';
 import { attachLongPress } from '../long-press';
@@ -67,10 +70,11 @@ const APPLE = isApplePlatform();
 const LEVEL_LINE_WIDTH = 1;
 const SIGMA_LINE_WIDTH = 2;
 const CUSTOM_LINE_WIDTH = 2;
-/** OPEX (owner 2026-12-07): the low and the high of the last OPEX day 2 px long dashes, the older lows not traded below yet
- *  1 px short dashes with their date in the title. */
-const OPEX_LINE_WIDTH = 2;
-const OPEX_OLDER_LINE_WIDTH = 1;
+/** OPEX low and high segments (owner 2026-12-07, src/opex-view.ts opexChartSegments): one not taken yet 2 px in full colour to
+ *  the right edge, a taken one 1 px at OPEX_TAKEN_ALPHA up to the candle that took it, with a small tick there. */
+const OPEX_OPEN_WIDTH = 2;
+const OPEX_TAKEN_WIDTH = 1;
+const OPEX_TAKEN_ALPHA = 0.45;
 const LEVEL_LINES: Array<{ key: PriceLevelKey; label: string; secondary?: boolean }> = [
     { key: 'maxNetGex', label: 'gex.level.maxNetGex' },
     { key: 'netGexPlus', label: 'gex.level.netGexPlus', secondary: true },
@@ -149,14 +153,18 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
     // Zero GEX as an area (the switch in its Levels chip): a band from the zone's low to its high strike (PriceBand)
     const zeroArea = zeroGexDisplay.use() === 'area';
     const bandRef = useRef<PriceBand | null>(null);
-    // Sigma levels (off by default): dotted grey segments from the next day to the right edge (RightSegments), labels as
+    // Sigma levels (off by default): dotted grey segments from the next day to the right edge (PriceSegments), labels as
     // price lines without a line, so they stack with the other level labels
     const sigmaView = sigmaMode.use();
-    const segmentsRef = useRef<RightSegments | null>(null);
+    const segmentsRef = useRef<PriceSegments | null>(null);
     // OPEX (the OPEX Low and OPEX High chips): their price lines, their prices for the autoscale, and the vertical marks of the OPEX days
     const opexLinesRef = useRef<IPriceLine[]>([]);
     const opexPricesRef = useRef<number[]>([]);
     const dayMarksRef = useRef<DayMarks | null>(null);
+    // the OPEX low and high segments (PriceSegments) and what they stand for, for the hover text
+    const opexSegmentsRef = useRef<PriceSegments | null>(null);
+    const opexSegsRef = useRef<OpexSegment[]>([]);
+    const [opexHover, setOpexHover] = useState<{ text: string; x: number; y: number; right: boolean } | null>(null);
 
     // ---- Custom levels (right click adds, drag moves, shared with the GEX tab) ----
     const [customLevels, setCustomLevels] = useCustomLevels(symbol);
@@ -220,9 +228,12 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
         const band = new PriceBand();
         series.attachPrimitive(band);
         bandRef.current = band;
-        const segments = new RightSegments();
+        const segments = new PriceSegments();
         series.attachPrimitive(segments);
         segmentsRef.current = segments;
+        const opexSegments = new PriceSegments();
+        series.attachPrimitive(opexSegments);
+        opexSegmentsRef.current = opexSegments;
         const dayMarks = new DayMarks();
         series.attachPrimitive(dayMarks);
         dayMarksRef.current = dayMarks;
@@ -238,6 +249,7 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
             detachMagnet();
             bandRef.current = null;
             segmentsRef.current = null;
+            opexSegmentsRef.current = null;
             dayMarksRef.current = null;
             priceLinesRef.current = [];
             opexLinesRef.current = [];
@@ -381,7 +393,9 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
             axisLabelVisible: true,
             title: l.text,
         }));
-        segmentsRef.current?.set(sigma.length ? { prices: sigma.map((l) => l.strike), color: levelColors.sigma, width: SIGMA_LINE_WIDTH, fromLogical: barCount } : null);
+        segmentsRef.current?.set(sigma.map((l): PriceSegment => ({
+            id: l.key, price: l.strike, from: barCount, to: null, color: levelColors.sigma, width: SIGMA_LINE_WIDTH, dash: [SIGMA_LINE_WIDTH, SIGMA_LINE_WIDTH * 1.5],
+        })));
         priceLinesRef.current = [...sigmaLabelLines, ...entries.map((l) => series.createPriceLine({
             price: l.price,
             color: levelColors[l.key],
@@ -398,40 +412,87 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
         chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
     }, [levels, tr, hasSymbol, selectedLevels, levelColors, agEnabled, zeroArea, sigmaView, barCount]);
 
-    // ---- OPEX (src/opex.ts, read from these candles in useGexLevels): OPEX Low draws the low of the last OPEX day and the older
-    // lows not traded below yet, OPEX High the high of the last OPEX day, each in its own colour; with either on, a vertical at
-    // every past OPEX day with its ±5-session mark and one at the next OPEX day, in the neutral OPEX_DAY_COLOR ----
+    // ---- OPEX (src/opex.ts, read from these candles in useGexLevels): every OPEX low (OPEX Low on) and high (OPEX High on) of the
+    // candles as a segment from its OPEX candle: not taken yet to the right edge, 2 px, full colour, the 3 nearest to the last
+    // close per side with an axis label (a price line without a line, like Sigma); taken up to the candle that took it, thin
+    // and faint with a tick. Every other level stays a full-width price line. With either on, a vertical at every past OPEX day
+    // (its date pill while they are far enough apart) and one at the next OPEX day, in the neutral OPEX_DAY_COLOR ----
     const opex = levels?.opex ?? null;
     const opexLowOn = selectedLevels.includes('opexLow');
     const opexHighOn = selectedLevels.includes('opexHigh');
+    const lastClose = bars && bars.length ? bars[bars.length - 1].close : null;
     useEffect(() => {
         const series = seriesRef.current;
         const el = containerRef.current;
         if (!series) return;
         for (const line of opexLinesRef.current) series.removePriceLine(line);
         const shown = (opexLowOn || opexHighOn) && opex && barCount ? opex : null;
-        const lines = shown ? opexChartLines(shown, tr, lang, { low: opexLowOn, high: opexHighOn }) : [];
-        opexLinesRef.current = lines.map((l) => series.createPriceLine({
-            price: l.price,
-            color: l.side === 'low' ? levelColors.opexLow : levelColors.opexHigh,
-            lineWidth: l.older ? OPEX_OLDER_LINE_WIDTH : OPEX_LINE_WIDTH,
-            lineStyle: l.older ? LineStyle.Dashed : LineStyle.LargeDashed,
+        const segs = shown ? opexChartSegments(shown, { low: opexLowOn, high: opexHighOn }, lastClose, tr, lang) : [];
+        const colorOf = (g: OpexSegment) => (g.side === 'low' ? levelColors.opexLow : levelColors.opexHigh);
+        // a taken segment shorter than this is not drawn (the All range: ten years of candles); the same at every density
+        const minTakenPx = opexDensity(0).minTakenPx;
+        opexSegsRef.current = segs;
+        opexSegmentsRef.current?.set(segs.map((g): PriceSegment => g.hit
+            ? { id: g.id, price: g.price, from: g.from, to: g.to, color: colorOf(g), width: OPEX_TAKEN_WIDTH, alpha: OPEX_TAKEN_ALPHA, endTick: true, minPx: minTakenPx }
+            : { id: g.id, price: g.price, from: g.from, to: null, color: colorOf(g), width: OPEX_OPEN_WIDTH }));
+        opexLinesRef.current = segs.filter((g) => g.label).map((g) => series.createPriceLine({
+            price: g.price,
+            color: colorOf(g),
+            lineWidth: OPEX_OPEN_WIDTH,
+            lineVisible: false, // the line itself is the segment from the OPEX candle
             axisLabelVisible: true,
-            title: l.title,
+            title: g.title,
         }));
-        opexPricesRef.current = lines.map((l) => l.price);
-        const marks = shown ? opexChartMarks(shown, barCount - 1, nextOpexLabel(shown, tr, lang)) : [];
+        // the autoscale takes only the levels not taken yet
+        opexPricesRef.current = segs.filter((g) => !g.hit).map((g) => g.price);
+        const marks = shown ? opexChartMarks(shown, barCount - 1, nextOpexLabel(shown, tr, lang), lang) : [];
         dayMarksRef.current?.set(marks.length ? { marks, color: OPEX_DAY_COLOR, textColor: OPEX_MARK_TEXT } : null);
-        // for the browser checks (the lines and the marks are drawn on a canvas)
+        setOpexHover(null);
+        // for the browser checks (the segments and the marks are drawn on a canvas)
         if (el) {
-            el.dataset.opexLines = String(lines.length);
-            el.dataset.opexLow = String(lines.filter((l) => l.side === 'low').length);
-            el.dataset.opexHigh = String(lines.filter((l) => l.side === 'high').length);
+            el.dataset.opexOpen = String(segs.filter((g) => !g.hit).length);
+            el.dataset.opexTaken = String(segs.filter((g) => g.hit).length);
+            el.dataset.opexLabels = String(opexLinesRef.current.length);
+            el.dataset.opexLow = String(segs.filter((g) => g.side === 'low').length);
+            el.dataset.opexHigh = String(segs.filter((g) => g.side === 'high').length);
             el.dataset.opexMarks = String(marks.length);
             el.dataset.opexNext = shown ? shown.next.day : '';
+            // what is on screen once the chart has laid out the new scale: `id x0 x1 y` per drawn segment
+            const frame = requestAnimationFrame(() => requestAnimationFrame(() => {
+                el.dataset.opexSpans = (opexSegmentsRef.current?.spans() ?? []).map((g) => `${g.id} ${Math.round(g.x0)} ${Math.round(g.x1)} ${Math.round(g.y)}`).join(';');
+            }));
+            chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+            return () => cancelAnimationFrame(frame);
         }
         chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
-    }, [opex, opexLowOn, opexHighOn, levelColors.opexLow, levelColors.opexHigh, barCount, tr, lang, hasSymbol]);
+    }, [opex, opexLowOn, opexHighOn, lastClose, levelColors.opexLow, levelColors.opexHigh, barCount, tr, lang, hasSymbol]);
+
+    // ---- OPEX hover: the crosshair over a segment (a mouse) or a tap on it (a touch screen, where the crosshair does not follow) shows its day,
+    // price and when it was taken; the geometry is what PriceSegments drew (spans), the pick is the pure segmentAt ----
+    const trRef = useRef(tr);
+    trRef.current = tr;
+    const langRef = useRef(lang);
+    langRef.current = lang;
+    useEffect(() => {
+        const chart = chartRef.current;
+        const el = containerRef.current;
+        if (!chart || !el) return;
+        const onMove = (param: MouseEventParams<Time>) => {
+            const prim = opexSegmentsRef.current;
+            const pt = param.point;
+            const hit = prim && pt ? segmentAt(prim.spans(), pt.x, pt.y) : null;
+            const seg = hit ? opexSegsRef.current.find((g) => g.id === hit.id) ?? null : null;
+            const text = seg ? opexSegmentText(seg, trRef.current, langRef.current) : '';
+            el.dataset.opexHover = text;
+            setOpexHover(seg && pt ? { text, x: pt.x, y: hit!.y, right: pt.x > el.clientWidth / 2 } : null);
+        };
+        chart.subscribeCrosshairMove(onMove);
+        chart.subscribeClick(onMove);
+        return () => {
+            chart.unsubscribeCrosshairMove(onMove);
+            chart.unsubscribeClick(onMove);
+        };
+    }, [hasSymbol]);
 
     // ---- Custom level price lines ----
     useEffect(() => {
@@ -610,6 +671,15 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
                     changed and left a gap above the footer), at least 240 px */}
                 <div className={'relative h-[420px] lg:h-auto lg:min-h-[240px] lg:flex-1' + (fs.full ? ' !h-auto flex-1' : '')}>
                     <div ref={containerRef} className="absolute inset-0" data-bars={bars?.length ?? 0} data-last-bar={bars && bars.length ? new Date(bars[bars.length - 1].time * 1000).toISOString().slice(0, 10) : ''} />
+                    {opexHover && (
+                        <div
+                            data-opex-hover-text
+                            className="pointer-events-none absolute z-10 whitespace-nowrap rounded border border-slate-200 bg-white/95 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-slate-800 shadow-sm dark:border-slate-600 dark:bg-slate-800/95 dark:text-slate-100"
+                            style={{ left: opexHover.x + (opexHover.right ? -12 : 12), top: opexHover.y - 26, transform: opexHover.right ? 'translateX(-100%)' : undefined }}
+                        >
+                            {opexHover.text}
+                        </div>
+                    )}
                     <div className="absolute left-0 top-0 z-20">
                         <ChartHeader symbol={symbol} range={range} setRange={setRange} colorTheme={settings.colorTheme} fullscreen={fs} />
                     </div>

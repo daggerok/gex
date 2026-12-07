@@ -473,12 +473,6 @@ export interface OpexHit {
     sessions: number;
 }
 
-/**
- * What the ±5 sessions around an OPEX day show (src/opex.ts swingMark): `L` its low is the lowest low of the 5 sessions before
- * and after it, `H` its high is the highest high of them, `LH` both, `·` neither, `?` fewer than 5 sessions after it so far.
- */
-export type OpexSwing = 'L' | 'H' | 'LH' | '·' | '?';
-
 /** One monthly OPEX trading day of the candles (the 3rd Friday, or the Thursday before it when that Friday is a holiday). */
 export interface OpexDay {
     /** `YYYY-MM-DD` */
@@ -495,7 +489,6 @@ export interface OpexDay {
     sweptLow: OpexHit | null;
     /** the first later session with a higher high; null = not traded above yet */
     takenHigh: OpexHit | null;
-    swing: OpexSwing;
     /** sessions after it up to the last candle */
     sessionsSince: number;
 }
@@ -535,10 +528,8 @@ export interface NextOpex {
 export interface OpexInfo {
     /** the last complete OPEX day: its low and high are the levels */
     last: OpexDay;
-    /** every complete OPEX day of the candles, oldest first (the Chart's vertical lines) */
+    /** every complete OPEX day of the candles, oldest first (the Chart's verticals and the OPEX low and high segments) */
     days: OpexDay[];
-    /** older OPEX days whose low is not traded below yet, newest first (thinner lines on the Chart) */
-    olderUnswept: OpexDay[];
     next: NextOpex;
     stats: OpexStats;
     /** SPX, NDX, RUT: the monthly options settle at the open of the OPEX day (AM settlement) */
