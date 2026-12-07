@@ -50,8 +50,8 @@ export const LevelsPanel: React.FC<{
         return tr('gex.level.tooltip.sigmaStat', { move: fmt(basis.move), iv: `${(basis.iv * 100).toFixed(1)}%`, expiration: basis.expiration, days: fmtDays(basis.days) });
     };
     const [customLevels, setCustomLevels] = useCustomLevels(symbol);
-    // Max AG only while the AG metric is on; OPEX not for VIX, VXN and futures (src/opex.ts opexSupported)
-    const entries = levelPanelOrder(levels, customLevels, [...(showMaxAg ? [] : ['maxAbsGamma' as const]), ...(opexSupported(symbol) ? [] : ['opex' as const])]);
+    // Max AG only while the AG metric is on; OPEX Low and OPEX High not for VIX, VXN and futures (src/opex.ts opexSupported)
+    const entries = levelPanelOrder(levels, customLevels, [...(showMaxAg ? [] : ['maxAbsGamma' as const]), ...(opexSupported(symbol) ? [] : ['opexLow' as const, 'opexHigh' as const])]);
 
     const reset = () => {
         resetLevelPrefs();
@@ -74,7 +74,7 @@ export const LevelsPanel: React.FC<{
                         const label = tr(LEVEL_LABEL_KEY[key]);
                         const tooltip = key === 'spot' && spotEstimated ? tr('gex.level.tooltip.spotEstimated')
                             : key === 'sigma' ? sigmaTooltip()
-                                : key === 'opex' ? opexTooltip(levels?.opex, symbol, tr, lang)
+                                : key === 'opexLow' || key === 'opexHigh' ? opexTooltip(levels?.opex, key === 'opexLow' ? 'low' : 'high', symbol, tr, lang)
                                 : key === 'gammaFlip' && levels?.gammaFlipUnavailable
                                     ? `${gammaFlipUnavailableText(levels, tr)} ${tr(LEVEL_TOOLTIP_KEY[key])}`
                                     : tr(LEVEL_TOOLTIP_KEY[key]);

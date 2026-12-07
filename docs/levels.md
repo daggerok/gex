@@ -54,7 +54,7 @@ Abs GEX / AG(strike) = |call GEX| + |put GEX|
 
 The Levels and Values tables of the GEX tab always list every level with a price (Max AG and the six Sigma rows too): the chips choose what the chart draws, never the rows of the tables.
 
-On by default: Max Net GEX, Min Net GEX, Gamma Flip, Zero GEX, Max Pain, Max AG (only while the AG metric is on), OPEX and Spot. Off by default: Net GEX+, Net GEX-, 75% Sum Net GEX+ and -, Sigma. Ties always go to the lower strike
+On by default: Max Net GEX, Min Net GEX, Gamma Flip, Zero GEX, Max Pain, Max AG (only while the AG metric is on), OPEX Low, OPEX High and Spot. Off by default: Net GEX+, Net GEX-, 75% Sum Net GEX+ and -, Sigma. Ties always go to the lower strike
 
 | Level | Rule | Source |
 |---|---|---|
@@ -75,9 +75,9 @@ On by default: Max Net GEX, Min Net GEX, Gamma Flip, Zero GEX, Max Pain, Max AG 
 
 ### OPEX
 
-Read from the daily candles, not the options chain (`src/opex.ts`). One chip, OPEX, draws both prices. On the Chart: the low and the high of the last OPEX day, every older OPEX low no later session has traded below yet (thinner, with its date), a vertical line at every OPEX day of the loaded candles and one at the next OPEX day ("OPEX Dec 18 · 3W", 3W = March, June, September, December). The mark at the bottom of each vertical: L = its low is the lowest low of the 5 sessions before and after it, H = its high is the highest high of them, LH = both, · = neither, ? = fewer than 5 sessions after it so far (the ±5 sessions are our own choice). The GEX chart and the Board show the two prices like the other levels, the Levels table has an OPEX low and an OPEX high row with the day and whether a later session traded beyond it. The monthly expiration chip says OPEX, a quarterly one 3W.
+Read from the daily candles, not the options chain (`src/opex.ts`). Two levels, each with its own chip and colour (lime for OPEX Low, cyan for OPEX High), switched on and off on their own. On the Chart: OPEX Low draws the low of the last OPEX day and every older OPEX low no later session has traded below yet (thinner, with its date), OPEX High the high of the last OPEX day; while either is on, a grey vertical line at every OPEX day of the loaded candles and one at the next OPEX day ("OPEX Dec 18 · 3W", 3W = March, June, September, December). The mark at the bottom of each vertical: L = its low is the lowest low of the 5 sessions before and after it, H = its high is the highest high of them, LH = both, · = neither, ? = fewer than 5 sessions after it so far (the ±5 sessions are our own choice). The GEX chart and the Board show the two prices like the other levels, the Levels table has an OPEX low and an OPEX high row with the day and whether a later session traded beyond it. The monthly expiration chip says OPEX, a quarterly one 3W.
 
-The chip's tooltip counts, in the loaded candles, the OPEX lows traded below the next session and within 5 sessions ("a of k") next to the same share for every other day (the base), and the same for the highs; when the last OPEX day closed below the previous close, both counts use only such red days. The request came from an OPEX study (QQQ, "45 straight OPEX lows swept"); a check of QQQ and SPY daily candles 2005-2026 found the same share for any day (QQQ since 2023: OPEX lows traded below the next session 43.5%, any day's low 42.8%; within 5 sessions 67.4% and 67.5%). SPX, NDX and RUT monthly options settle at the open of the OPEX day.
+The OPEX Low chip's tooltip counts, in the loaded candles, the OPEX lows traded below the next session and within 5 sessions ("a of k") next to the same share for every other day (the base), the OPEX High chip the same for the highs; when the last OPEX day closed below the previous close, both counts use only such red days. The request came from an OPEX study (QQQ, "45 straight OPEX lows swept"); a check of QQQ and SPY daily candles 2005-2026 found the same share for any day (QQQ since 2023: OPEX lows traded below the next session 43.5%, any day's low 42.8%; within 5 sessions 67.4% and 67.5%). SPX, NDX and RUT monthly options settle at the open of the OPEX day.
 
 ### Gamma Flip: IV repair and coverage gate
 

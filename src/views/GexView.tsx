@@ -1252,8 +1252,8 @@ export const GexView: React.FC<GexViewProps> = ({
         // OPEX (from the candles, src/opex.ts): the low and the high of the last OPEX day with its date and whether a later
         // session traded beyond it; the tooltip has the counts of the loaded candles. No rows without candles, VIX or futures
         ...(opex ? [
-            { key: 'opex' as const, id: 'opex:low', label: `${tr('gex.chart.opexLow')} ${opexDate(opex.last.day, lang)}`, value: opex.last.low, optional: true, suffix: tr(opex.last.sweptLow ? 'gex.level.opexSwept' : 'gex.level.opexOpen'), tip: opexSideText(opex, 'low', tr, lang) },
-            { key: 'opex' as const, id: 'opex:high', label: `${tr('gex.chart.opexHigh')} ${opexDate(opex.last.day, lang)}`, value: opex.last.high, optional: true, suffix: tr(opex.last.takenHigh ? 'gex.level.opexTaken' : 'gex.level.opexNotTaken'), tip: opexSideText(opex, 'high', tr, lang) },
+            { key: 'opexLow' as const, id: 'opex:low', label: `${tr('gex.chart.opexLow')} ${opexDate(opex.last.day, lang)}`, value: opex.last.low, optional: true, suffix: tr(opex.last.sweptLow ? 'gex.level.opexSwept' : 'gex.level.opexOpen'), tip: opexSideText(opex, 'low', tr, lang) },
+            { key: 'opexHigh' as const, id: 'opex:high', label: `${tr('gex.chart.opexHigh')} ${opexDate(opex.last.day, lang)}`, value: opex.last.high, optional: true, suffix: tr(opex.last.takenHigh ? 'gex.level.opexTaken' : 'gex.level.opexNotTaken'), tip: opexSideText(opex, 'high', tr, lang) },
         ] : []),
     ];
 

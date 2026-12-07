@@ -26,12 +26,12 @@
  * comment, and the corresponding math/field removal in src/gex.ts/
  * src/types.ts, done in a separate PR).
  */
-export type GexLevelKey = 'maxNetGex' | 'netGexPlus' | 'gammaFlip' | 'zeroGex' | 'minNetGex' | 'netGexMinus' | 'sumNetGexPlus' | 'sumNetGexMinus' | 'maxPain' | 'maxAbsGamma' | 'opex' | 'sigma' | 'spot';
+export type GexLevelKey = 'maxNetGex' | 'netGexPlus' | 'gammaFlip' | 'zeroGex' | 'minNetGex' | 'netGexMinus' | 'sumNetGexPlus' | 'sumNetGexMinus' | 'maxPain' | 'maxAbsGamma' | 'opexLow' | 'opexHigh' | 'sigma' | 'spot';
 
 /** Every level key with ONE price in GexLevels (`levels[key]` is a number or null). `sigma` is a ladder of six strikes
- *  (GexLevels.sigma) and `opex` the low and the high of the last OPEX day (GexLevels.opex), both read through their own
- *  helpers in level-prefs.ts. */
-export type PriceLevelKey = Exclude<GexLevelKey, 'sigma' | 'opex'>;
+ *  (GexLevels.sigma), `opexLow` and `opexHigh` the low and the high of the last OPEX day (GexLevels.opex), read through
+ *  their own helpers in level-prefs.ts. */
+export type PriceLevelKey = Exclude<GexLevelKey, 'sigma' | 'opexLow' | 'opexHigh'>;
 
 export interface GexLevelColor {
     hex: string;
@@ -49,7 +49,11 @@ export const GEX_LEVEL_COLORS: Record<GexLevelKey, GexLevelColor> = {
     sumNetGexMinus: { hex: '#f472b6', dot: 'bg-pink-400' },   // pink-400
     maxPain: { hex: '#facc15', dot: 'bg-yellow-400' },   // yellow-400
     maxAbsGamma: { hex: '#60a5fa', dot: 'bg-blue-400' }, // blue-400 (the AG series is blue too)
-    opex: { hex: '#a3e635', dot: 'bg-lime-400' },        // lime-400 (OPEX low and high, from the candles, not from the chain; src/opex.ts)
+    // OPEX low and OPEX high (from the candles, not from the chain; src/opex.ts), two levels with their own colours (owner
+    // 2026-12-07: "Opex Highs and Opex Lows should have different colors"): readable on the white and the slate-800 card
+    // (3:1 or more, gex-colors.test.ts), apart from every other level, metric and custom colour, never the sign colours
+    opexLow: { hex: '#65a30d', dot: 'bg-lime-600' },     // lime-600
+    opexHigh: { hex: '#0891b2', dot: 'bg-cyan-600' },    // cyan-600
     // Sigma levels (all six, both modes): one grey, readable on the white and the dark card (owner 2026-10-25: grey and
     // dotted, 1σ / 2σ / 3σ told apart by their labels only)
     sigma: { hex: '#64748b', dot: 'bg-slate-500' },     // slate-500
@@ -68,8 +72,12 @@ export const AG_DOT_HOVER_RING: Readonly<Record<'light' | 'dark', string>> = {
     dark: '#f8fafc', // slate-50
 };
 
-/** Text on the OPEX day-mark pills of the Chart (DayMarks, filled with the OPEX level colour): dark, like the price-axis labels. */
-export const OPEX_MARK_TEXT = '#0f172a'; // slate-900
+/** The OPEX days on the Chart (the verticals and the next-OPEX pill, DayMarks): one neutral colour, neither the OPEX low nor
+ *  the OPEX high one, drawn while either of the two levels is on. */
+export const OPEX_DAY_COLOR = '#64748b'; // slate-500
+
+/** Text on the OPEX day-mark pills of the Chart (DayMarks, filled with OPEX_DAY_COLOR): white (4.8:1 on slate-500). */
+export const OPEX_MARK_TEXT = '#ffffff';
 
 /** Stroke width of the AG rings, in px (owner: ~1.5-2 px, readable in both themes). */
 export const AG_DOT_STROKE_WIDTH = 1.75;
@@ -206,32 +214,42 @@ export const DEFAULT_LEVEL_COLORS: LevelColorSet = {
     sumNetGexMinus: GEX_LEVEL_COLORS.sumNetGexMinus.hex,
     maxPain: GEX_LEVEL_COLORS.maxPain.hex,
     maxAbsGamma: GEX_LEVEL_COLORS.maxAbsGamma.hex,
-    opex: GEX_LEVEL_COLORS.opex.hex,
+    opexLow: GEX_LEVEL_COLORS.opexLow.hex,
+    opexHigh: GEX_LEVEL_COLORS.opexHigh.hex,
     sigma: GEX_LEVEL_COLORS.sigma.hex,
     spot: GEX_LEVEL_COLORS.spot.hex,
 };
 
 export const LEVEL_COLORS_KEY = 'gex.levelColors.v1';
 
-/** Level keys renamed on 2026-10-07 (callWall -> maxNetGex, ...): colors saved
- *  under an old key are carried over to the new one so users keep their picks. */
-export const LEGACY_LEVEL_COLOR_KEYS: Readonly<Record<string, GexLevelKey>> = {
+/** Level keys renamed (callWall -> maxNetGex, ... on 2026-10-07; the one `opex` level split into `opexLow` and `opexHigh`
+ *  on 2026-12-07): colors saved under an old key are carried over to the new key(s) so users keep their picks. */
+export const LEGACY_LEVEL_COLOR_KEYS: Readonly<Record<string, GexLevelKey | readonly GexLevelKey[]>> = {
     callWall: 'maxNetGex',
     putWall: 'minNetGex',
     callWall2: 'netGexPlus',
     putWall2: 'netGexMinus',
     gammaRangeHigh: 'sumNetGexPlus',
     gammaRangeLow: 'sumNetGexMinus',
+    opex: ['opexLow', 'opexHigh'],
 };
 
+/** The default colour of the old single `opex` level (lime-400, PR 288). saveLevelColors writes the full set, so most users
+ *  have it stored without ever picking it: stored as is, it is not a choice and the two new levels take their own defaults. */
+export const OLD_OPEX_DEFAULT_COLOR = '#a3e635';
+
 /** Merges saved colors over the defaults, mapping legacy keys to their new names
- *  (a value saved under the new key wins over one under the legacy key). */
+ *  (a value saved under the new key wins over one under the legacy key; an `opex` colour still at its old default is not
+ *  carried over). */
 export function mergeLevelColors(parsed: unknown): LevelColorSet {
     const out: LevelColorSet = { ...DEFAULT_LEVEL_COLORS };
     if (!parsed || typeof parsed !== 'object') return out;
     const saved = parsed as Record<string, unknown>;
-    for (const [oldKey, newKey] of Object.entries(LEGACY_LEVEL_COLOR_KEYS)) {
-        if (typeof saved[oldKey] === 'string') out[newKey] = saved[oldKey] as string;
+    for (const [oldKey, newKeys] of Object.entries(LEGACY_LEVEL_COLOR_KEYS)) {
+        const value = saved[oldKey];
+        if (typeof value !== 'string') continue;
+        if (oldKey === 'opex' && value.toLowerCase() === OLD_OPEX_DEFAULT_COLOR) continue;
+        for (const newKey of typeof newKeys === 'string' ? [newKeys] : newKeys) out[newKey] = value;
     }
     for (const key of Object.keys(DEFAULT_LEVEL_COLORS) as GexLevelKey[]) {
         if (typeof saved[key] === 'string') out[key] = saved[key] as string;

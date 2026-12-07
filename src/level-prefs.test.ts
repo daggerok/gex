@@ -14,7 +14,7 @@ const own = (id: string, price: number): CustomLevel => ({ id, name: id, price }
 
 describe('levelPanelOrder', () => {
   test('built-in levels run from the lowest price to the highest (Net GEX- and 75% Sum Net GEX- swapped, see below)', () => {
-    expect(levelPanelOrder(levels()).map((e) => e.key)).toEqual(['netGexMinus', 'sumNetGexMinus', 'minNetGex', 'zeroGex', 'opex', 'gammaFlip', 'maxPain', 'maxAbsGamma', 'spot', 'sigma', 'maxNetGex', 'sumNetGexPlus', 'netGexPlus']);
+    expect(levelPanelOrder(levels()).map((e) => e.key)).toEqual(['netGexMinus', 'sumNetGexMinus', 'minNetGex', 'zeroGex', 'opexLow', 'gammaFlip', 'maxPain', 'maxAbsGamma', 'spot', 'sigma', 'maxNetGex', 'sumNetGexPlus', 'netGexPlus', 'opexHigh']);
   });
 
   test('Net GEX- stays before 75% Sum Net GEX- even when the 75% level has the lower price', () => {
@@ -27,15 +27,19 @@ describe('levelPanelOrder', () => {
     expect(keys[keys.length - 1]).toBe('gammaFlip');
   });
 
-  test('the OPEX chip sits at its low, at the far right without candles, and is gone when hidden (VIX, futures)', () => {
-    expect(levelPanelOrder(levels({ opex: null })).map((e) => e.key).pop()).toBe('opex');
-    expect(levelPanelOrder(levels(), [], ['opex']).map((e) => e.key)).not.toContain('opex');
-    expect(levelPanelOrder(levels()).find((e) => e.key === 'opex')?.value).toBe(772);
-    expect(DEFAULT_SELECTED_LEVELS).toContain('opex'); // on by default (owner 2026-12-07)
+  test('OPEX Low sits at the low, OPEX High at the high, both at the far right without candles, gone when hidden (VIX, futures)', () => {
+    const noCandles = levelPanelOrder(levels({ opex: null })).map((e) => e.key);
+    expect(noCandles.slice(-2)).toEqual(['opexLow', 'opexHigh']);
+    expect(levelPanelOrder(levels(), [], ['opexLow', 'opexHigh']).map((e) => e.key).filter((k) => k.startsWith('opex'))).toEqual([]);
+    expect(levelPanelOrder(levels()).find((e) => e.key === 'opexLow')?.value).toBe(772);
+    expect(levelPanelOrder(levels()).find((e) => e.key === 'opexHigh')?.value).toBe(790);
+    // both on by default (owner 2026-12-07)
+    expect(DEFAULT_SELECTED_LEVELS).toContain('opexLow');
+    expect(DEFAULT_SELECTED_LEVELS).toContain('opexHigh');
   });
 
   test('no levels at all keeps the base order', () => {
-    expect(levelPanelOrder(null).map((e) => e.key)).toEqual(['maxNetGex', 'netGexPlus', 'gammaFlip', 'zeroGex', 'spot', 'minNetGex', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxPain', 'maxAbsGamma', 'opex', 'sigma']);
+    expect(levelPanelOrder(null).map((e) => e.key)).toEqual(['maxNetGex', 'netGexPlus', 'gammaFlip', 'zeroGex', 'spot', 'minNetGex', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxPain', 'maxAbsGamma', 'opexLow', 'opexHigh', 'sigma']);
   });
 
   test("the user's own levels come first, by price, so they are never out of sight at the end of a scrolling row", () => {
@@ -44,7 +48,7 @@ describe('levelPanelOrder', () => {
     expect(entries[0].custom?.price).toBe(750);
     expect(entries[0].builtin).toBeNull();
     expect(entries[2].builtin).toBe('netGexMinus');
-    expect(entries).toHaveLength(15);
+    expect(entries).toHaveLength(16);
   });
 });
 
@@ -53,7 +57,7 @@ describe('Max AG chip', () => {
     expect(levelPanelOrder(levels()).map((e) => e.key)).toContain('maxAbsGamma');
     const without = levelPanelOrder(levels(), [], ['maxAbsGamma']).map((e) => e.key);
     expect(without).not.toContain('maxAbsGamma');
-    expect(without).toHaveLength(12);
+    expect(without).toHaveLength(13);
   });
 
   test('it sits among the others by its price', () => {
@@ -120,6 +124,18 @@ describe('remembered level selection', () => {
     expect(got).toContain('zeroGex'); // missing: default (on)
     expect(got).not.toContain('oldLevel' as never);
     expect(got).toEqual(ALL_LEVEL_KEYS.filter((k) => got.includes(k))); // ALL_LEVEL_KEYS order
+  });
+
+  test('the one old `opex` choice goes to OPEX Low and OPEX High, unless a new key is saved itself', () => {
+    expect(parseSelectedLevels(JSON.stringify({ opex: false }))).not.toContain('opexLow');
+    expect(parseSelectedLevels(JSON.stringify({ opex: false }))).not.toContain('opexHigh');
+    const on = parseSelectedLevels(JSON.stringify({ opex: true }));
+    expect([on.includes('opexLow'), on.includes('opexHigh')]).toEqual([true, true]);
+    const mixed = parseSelectedLevels(JSON.stringify({ opex: false, opexHigh: true }));
+    expect([mixed.includes('opexLow'), mixed.includes('opexHigh')]).toEqual([false, true]);
+    const newer = parseSelectedLevels(JSON.stringify({ opex: true, opexLow: false, opexHigh: false }));
+    expect([newer.includes('opexLow'), newer.includes('opexHigh')]).toEqual([false, false]);
+    expect(parseSelectedLevels(JSON.stringify({ opex: 'yes' }))).toEqual(DEFAULT_SELECTED_LEVELS); // not a boolean: defaults
   });
 
   test('a toggle is saved for every known level, so a reload restores it; Reset saves the defaults', () => {
@@ -225,11 +241,14 @@ describe('levelLabelItems', () => {
     expect(levelLabelItems({ levels, selected: ['maxAbsGamma'], colors, showMaxAg: true, sigma: 'pct', label: (k) => k }).map((i) => i.key)).toEqual(['maxAbsGamma']);
   });
 
-  test('OPEX draws two lines, its low and its high, in the OPEX colour; none without the candles', () => {
+  test('OPEX Low and OPEX High: each its own line in its own colour, only while it is on; none without the candles', () => {
     const withOpex = { ...levels, opex: opexAt(96.5, 104) } as GexLevels;
-    const items = levelLabelItems({ levels: withOpex, selected: ['opex'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k.toUpperCase(), opexText: (side) => `OPEX ${side}` });
-    expect(items.map((i) => [i.key, i.value, i.text, i.color])).toEqual([['opex:low', 96.5, 'OPEX low', colors.opex], ['opex:high', 104, 'OPEX high', colors.opex]]);
-    expect(levelLabelItems({ levels, selected: ['opex'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k })).toEqual([]);
+    const items = levelLabelItems({ levels: withOpex, selected: ['opexLow', 'opexHigh'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k.toUpperCase(), opexText: (side) => `OPEX ${side}` });
+    expect(items.map((i) => [i.key, i.value, i.text, i.color])).toEqual([['opex:low', 96.5, 'OPEX low', colors.opexLow], ['opex:high', 104, 'OPEX high', colors.opexHigh]]);
+    expect(colors.opexLow).not.toBe(colors.opexHigh);
+    expect(levelLabelItems({ levels: withOpex, selected: ['opexHigh'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k }).map((i) => [i.key, i.text])).toEqual([['opex:high', 'opexHigh']]);
+    expect(levelLabelItems({ levels: withOpex, selected: ['opexLow'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k }).map((i) => i.key)).toEqual(['opex:low']);
+    expect(levelLabelItems({ levels, selected: ['opexLow', 'opexHigh'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k })).toEqual([]);
     expect(levelLabelItems({ levels: withOpex, selected: [], colors, showMaxAg: false, sigma: 'pct', label: (k) => k })).toEqual([]);
   });
 });

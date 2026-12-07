@@ -28,7 +28,7 @@ export type ToggleableLevelKey = GexLevelKey;
  *  here - its actual rendered position (toggle panel AND sidebar card) is
  *  decided by each one's own by-strike sort (see `levelPanelKeys`/
  *  `keyLevels` below), this array is just the base/reset order. */
-export const ALL_LEVEL_KEYS: ToggleableLevelKey[] = ['maxNetGex', 'netGexPlus', 'gammaFlip', 'zeroGex', 'minNetGex', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxPain', 'maxAbsGamma', 'opex', 'sigma', 'spot'];
+export const ALL_LEVEL_KEYS: ToggleableLevelKey[] = ['maxNetGex', 'netGexPlus', 'gammaFlip', 'zeroGex', 'minNetGex', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxPain', 'maxAbsGamma', 'opexLow', 'opexHigh', 'sigma', 'spot'];
 
 /** Levels that start OFF: the four outer levels (Net GEX+ / Net GEX- and 75% Sum Net GEX+ /
  *  75% Sum Net GEX-) and Sigma (owner 2026-10-25: off on both charts and in the Levels table until turned on). They stay
@@ -51,7 +51,8 @@ export const LEVEL_LABEL_KEY: Record<ToggleableLevelKey, string> = {
     sumNetGexMinus: 'gex.level.sumNetGexMinus',
     maxPain: 'gex.level.maxPain',
     maxAbsGamma: 'gex.level.maxAbsGamma',
-    opex: 'gex.level.opex',
+    opexLow: 'gex.level.opexLow',
+    opexHigh: 'gex.level.opexHigh',
     sigma: 'gex.level.sigma',
     // Reuses the plain 'spot.label' key ("Spot"/"Спот") already shown
     // elsewhere in this file (spot.label/spot.estimated/spot.delayed i18n
@@ -74,7 +75,8 @@ export const LEVEL_CHART_LABEL_KEY: Record<ToggleableLevelKey, string> = {
     sumNetGexMinus: 'gex.chart.sumNetGexMinus',
     maxPain: 'gex.chart.maxPain',
     maxAbsGamma: 'gex.chart.maxAbsGamma',
-    opex: 'gex.chart.opex',
+    opexLow: 'gex.chart.opexLow',
+    opexHigh: 'gex.chart.opexHigh',
     sigma: 'gex.chart.sigma',
     // 'gex.chart.spot' used to read "Spot {{price}}" for the old always-on,
     // never-rotated, plain horizontal <ReferenceLine> label (which had room
@@ -97,7 +99,9 @@ export const LEVEL_TOOLTIP_KEY: Record<ToggleableLevelKey, string> = {
     sumNetGexMinus: 'gex.level.tooltip.sumNetGexMinus',
     maxPain: 'gex.level.tooltip.maxPain',
     maxAbsGamma: 'gex.level.tooltip.maxAbsGamma',
-    opex: 'gex.level.tooltip.opex',
+    // the chips show their own side of the facts (opex-view.ts opexTooltip); this text stands in while there are no candles
+    opexLow: 'gex.level.tooltip.opexLow',
+    opexHigh: 'gex.level.tooltip.opexHigh',
     // the % mode; the statistical mode has its own text with the expiration and the IV (LevelsPanel)
     sigma: 'gex.level.tooltip.sigmaPct',
     // Plain (non-estimated) case - see `levelTooltip` below for the
@@ -107,17 +111,19 @@ export const LEVEL_TOOLTIP_KEY: Record<ToggleableLevelKey, string> = {
 };
 
 /** The built-in levels in the order the panel falls back to when two have no price (see levelPanelOrder). */
-const LEVEL_PANEL_BASE: ToggleableLevelKey[] = ['maxNetGex', 'netGexPlus', 'gammaFlip', 'zeroGex', 'spot', 'minNetGex', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxPain', 'maxAbsGamma', 'opex', 'sigma'];
+const LEVEL_PANEL_BASE: ToggleableLevelKey[] = ['maxNetGex', 'netGexPlus', 'gammaFlip', 'zeroGex', 'spot', 'minNetGex', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxPain', 'maxAbsGamma', 'opexLow', 'opexHigh', 'sigma'];
 
 /** The one price of a level (null without one). */
 export function levelPrice(levels: GexLevels | null, key: PriceLevelKey): number | null {
     return levels?.[key] ?? null;
 }
 
-/** Where a level's chip sits in the panel: its price, for Sigma (six strikes around spot) the spot itself, for OPEX the low. */
+/** Where a level's chip sits in the panel: its price, for Sigma (six strikes around spot) the spot itself, for OPEX Low and
+ *  OPEX High the low and the high of the last OPEX day. */
 export function levelPanelValue(levels: GexLevels | null, key: ToggleableLevelKey): number | null {
     if (key === 'sigma') return levels?.sigma ? levels.spot : null;
-    if (key === 'opex') return levels?.opex?.last.low ?? null;
+    if (key === 'opexLow') return levels?.opex?.last.low ?? null;
+    if (key === 'opexHigh') return levels?.opex?.last.high ?? null;
     return levelPrice(levels, key);
 }
 
@@ -176,6 +182,11 @@ export function parseSelectedLevels(raw: string | null): ToggleableLevelKey[] {
         const parsed: unknown = raw ? JSON.parse(raw) : null;
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) saved = parsed as Record<string, unknown>;
     } catch { /* unreadable: defaults */ }
+    // the one `opex` level became OPEX Low and OPEX High (2026-12-07): a saved `opex` choice goes to both, unless a new key is
+    // saved itself
+    if (typeof saved.opex === 'boolean') {
+        for (const k of ['opexLow', 'opexHigh']) if (typeof saved[k] !== 'boolean') saved = { ...saved, [k]: saved.opex };
+    }
     return ALL_LEVEL_KEYS.filter((k) => (typeof saved[k] === 'boolean' ? saved[k] === true : DEFAULT_SELECTED_LEVELS.includes(k)));
 }
 
@@ -272,7 +283,8 @@ export function gammaFlipUnavailableText(levels: GexLevels | null | undefined, t
 /**
  * The level labels to draw (the GEX chart's level names, the Board's strike marks): every selected level with a price, in
  * ALL_LEVEL_KEYS order, Max AG only while the AG metric is on, the six Sigma strikes of the chosen mode (1σ / 2σ / 3σ), the
- * low and the high of the last OPEX day (`opex:low`, `opex:high`, named by `opexText`), then the visible custom levels.
+ * low and the high of the last OPEX day (`opex:low` while OPEX Low is on, `opex:high` while OPEX High is on, each in its own
+ * colour, named by `opexText`), then the visible custom levels.
  * Grouping them by price is level-labels.ts's job.
  */
 export function levelLabelItems(opts: {
@@ -294,12 +306,11 @@ export function levelLabelItems(opts: {
             for (const l of sigmaLines(opts.levels, opts.sigma)) out.push({ key: l.key, value: l.strike, text: l.text, color: opts.colors.sigma });
             continue;
         }
-        if (key === 'opex') {
+        if (key === 'opexLow' || key === 'opexHigh') {
             const last = opts.levels?.opex?.last;
             if (!last) continue;
-            const text = opts.opexText ?? ((side) => `${opts.label('opex')} ${side}`);
-            out.push({ key: 'opex:low', value: last.low, text: text('low'), color: opts.colors.opex });
-            out.push({ key: 'opex:high', value: last.high, text: text('high'), color: opts.colors.opex });
+            const side = key === 'opexLow' ? 'low' : 'high';
+            out.push({ key: `opex:${side}`, value: side === 'low' ? last.low : last.high, text: opts.opexText ? opts.opexText(side) : opts.label(key), color: opts.colors[key] });
             continue;
         }
         const value = levelPrice(opts.levels, key);

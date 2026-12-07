@@ -54,13 +54,17 @@ export function opexSideText(info: OpexInfo, side: 'low' | 'high', tr: Tr, lang:
     });
 }
 
-/** The tooltip of the OPEX chip: the low, the high, the next OPEX day and the AM settlement note, one paragraph each (a blank line between). */
-export function opexTooltip(info: OpexInfo | null | undefined, symbol: string, tr: Tr, lang: string): string {
-    if (!info) return tr('gex.level.tooltip.opex');
+/**
+ * The tooltip of the OPEX Low or OPEX High chip: its own side (the level, swept or not, the counts next to the base), the next
+ * OPEX day and, for SPX, NDX and RUT, the AM settlement note; one paragraph each (a blank line between). Without candles the
+ * plain text of that level.
+ */
+export function opexTooltip(info: OpexInfo | null | undefined, side: 'low' | 'high', symbol: string, tr: Tr, lang: string): string {
+    if (!info) return tr(side === 'low' ? 'gex.level.tooltip.opexLow' : 'gex.level.tooltip.opexHigh');
     const next = info.next.sessions === 0
         ? tr('opex.tip.nextToday', { day: opexDate(info.next.day, lang), q: info.next.quarterly ? tr('opex.tip.quarterly') : '' })
         : tr('opex.tip.next', { day: opexDate(info.next.day, lang), q: info.next.quarterly ? tr('opex.tip.quarterly') : '', sessions: sessionsText(info.next.sessions, tr, lang) });
-    const lines = [opexSideText(info, 'low', tr, lang), opexSideText(info, 'high', tr, lang), next];
+    const lines = [opexSideText(info, side, tr, lang), next];
     if (info.amSettled) lines.push(tr('opex.tip.amSettled', { symbol: symbol.toUpperCase().replace(/^[_^.$]/, '') }));
     return lines.join('\n\n');
 }
@@ -84,20 +88,24 @@ export function opexChartMarks(info: OpexInfo, lastIndex: number, nextLabel: str
     ];
 }
 
-/** The OPEX lines of the Chart: the low and the high of the last OPEX day, then every older low not traded below yet. */
+/** One OPEX line of the Chart. */
 export interface OpexLine {
     key: string;
+    /** the level it belongs to (its colour): OPEX Low or OPEX High */
+    side: 'low' | 'high';
     price: number;
     title: string;
     /** an older low: thinner and dashed */
     older: boolean;
 }
 
-export function opexChartLines(info: OpexInfo, tr: Tr, lang: string): OpexLine[] {
-    const older = (d: OpexDay): OpexLine => ({ key: `opex:low:${d.day}`, price: d.low, title: `${tr('gex.chart.opexLow')} ${opexDate(d.day, lang)}`, older: true });
+/** The OPEX lines of the Chart: the low of the last OPEX day and every older low not traded below yet (while OPEX Low is on),
+ *  the high of the last OPEX day (while OPEX High is on). */
+export function opexChartLines(info: OpexInfo, tr: Tr, lang: string, sides: { low: boolean; high: boolean } = { low: true, high: true }): OpexLine[] {
+    const older = (d: OpexDay): OpexLine => ({ key: `opex:low:${d.day}`, side: 'low', price: d.low, title: `${tr('gex.chart.opexLow')} ${opexDate(d.day, lang)}`, older: true });
     return [
-        { key: 'opex:low', price: info.last.low, title: tr('gex.chart.opexLow'), older: false },
-        { key: 'opex:high', price: info.last.high, title: tr('gex.chart.opexHigh'), older: false },
-        ...info.olderUnswept.map(older),
+        ...(sides.low ? [{ key: 'opex:low', side: 'low' as const, price: info.last.low, title: tr('gex.chart.opexLow'), older: false }] : []),
+        ...(sides.high ? [{ key: 'opex:high', side: 'high' as const, price: info.last.high, title: tr('gex.chart.opexHigh'), older: false }] : []),
+        ...(sides.low ? info.olderUnswept.map(older) : []),
     ];
 }
