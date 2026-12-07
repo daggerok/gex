@@ -68,8 +68,8 @@ async function main(): Promise<void> {
         // ---- GEX tab: the two rows of the Levels table and a line in the OPEX colour ----
         await page.getByRole('button', { name: 'GEX', exact: true }).first().click();
         await page.waitForTimeout(2000);
-        assert.equal(await page.locator('[data-opex-row="opex:low"]').count(), 1, 'the OPEX low row');
-        assert.equal(await page.locator('[data-opex-row="opex:high"]').count(), 1, 'the OPEX high row');
+        assert.equal(await page.locator('[data-levels-card] [data-opex-row="opex:low"]').count(), 1, 'the OPEX low row');
+        assert.equal(await page.locator('[data-levels-card] [data-opex-row="opex:high"]').count(), 1, 'the OPEX high row');
         assert.ok((await page.locator(`.recharts-reference-line line[stroke="${OPEX_COLOR}"]`).count()) >= 1, 'an OPEX line on the GEX chart');
 
         // ---- Board: a row of the Levels column says OPEX ----
