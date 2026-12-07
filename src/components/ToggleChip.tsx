@@ -161,7 +161,7 @@ export const ToggleChip: React.FC<{
                         transform: `translate(-50%, ${pos.placement === 'top' ? '-100%' : '0%'})`,
                     }}
                     className={
-                        'pointer-events-none fixed z-50 w-64 max-w-[calc(100vw-16px)] rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug text-slate-100 shadow-lg ' +
+                        'pointer-events-none fixed z-50 w-64 max-w-[calc(100vw-16px)] whitespace-pre-line rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug text-slate-100 shadow-lg ' +
                         'transition-opacity duration-200 ease-out dark:border-slate-600 ' +
                         (open ? 'opacity-100' : 'opacity-0')
                     }

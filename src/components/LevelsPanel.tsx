@@ -3,6 +3,8 @@ import * as React from 'react';
 import { levelColorOf } from '../custom-levels';
 import { useI18n } from '../i18n';
 import { gammaFlipUnavailableText, LEVEL_LABEL_KEY, LEVEL_TOOLTIP_KEY, levelPanelOrder, resetLevelPrefs, setLevelColor, sigmaMode, toggleLevel, useLevelPrefs, zeroGexDisplay } from '../level-prefs';
+import { opexSupported } from '../opex';
+import { opexTooltip } from '../opex-view';
 import { accentOf } from '../theme';
 import type { GexLevels, Settings } from '../types';
 import { fmt, fmtDays } from '../utils';
@@ -35,7 +37,7 @@ export const LevelsPanel: React.FC<{
      *  the reason is the tooltip of the wrapper around it (ToolbarRow), since an inert element gets no hover */
     disabled?: boolean;
 }> = ({ levels, symbol, colorTheme, spotEstimated = false, showMaxAg = false, className = 'min-w-0 flex-1', disabled = false }) => {
-    const { t: tr } = useI18n();
+    const { t: tr, lang } = useI18n();
     const ax = accentOf(colorTheme);
     const { selected, colors } = useLevelPrefs();
     const zeroArea = zeroGexDisplay.use() === 'area';
@@ -48,7 +50,8 @@ export const LevelsPanel: React.FC<{
         return tr('gex.level.tooltip.sigmaStat', { move: fmt(basis.move), iv: `${(basis.iv * 100).toFixed(1)}%`, expiration: basis.expiration, days: fmtDays(basis.days) });
     };
     const [customLevels, setCustomLevels] = useCustomLevels(symbol);
-    const entries = levelPanelOrder(levels, customLevels, showMaxAg ? [] : ['maxAbsGamma']);
+    // Max AG only while the AG metric is on; OPEX not for VIX, VXN and futures (src/opex.ts opexSupported)
+    const entries = levelPanelOrder(levels, customLevels, [...(showMaxAg ? [] : ['maxAbsGamma' as const]), ...(opexSupported(symbol) ? [] : ['opex' as const])]);
 
     const reset = () => {
         resetLevelPrefs();
@@ -71,6 +74,7 @@ export const LevelsPanel: React.FC<{
                         const label = tr(LEVEL_LABEL_KEY[key]);
                         const tooltip = key === 'spot' && spotEstimated ? tr('gex.level.tooltip.spotEstimated')
                             : key === 'sigma' ? sigmaTooltip()
+                                : key === 'opex' ? opexTooltip(levels?.opex, symbol, tr, lang)
                                 : key === 'gammaFlip' && levels?.gammaFlipUnavailable
                                     ? `${gammaFlipUnavailableText(levels, tr)} ${tr(LEVEL_TOOLTIP_KEY[key])}`
                                     : tr(LEVEL_TOOLTIP_KEY[key]);

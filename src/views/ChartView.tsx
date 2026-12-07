@@ -13,15 +13,15 @@ import {
     type ISeriesApi,
     type UTCTimestamp,
 } from 'lightweight-charts';
-import { type PriceLevelKey } from '../gex-colors';
+import { OPEX_MARK_TEXT, type PriceLevelKey } from '../gex-colors';
 import { chartLabelsWithSigma } from '../level-labels';
 import { ToolbarRow } from '../components/ToolbarRow';
 import { useMetricColors, type GexMetric } from '../metric-prefs';
 import { sigmaLines, sigmaMode, useLevelPrefs, zeroGexDisplay } from '../level-prefs';
-import { PriceBand, RightSegments } from '../chart-primitives';
+import { DayMarks, PriceBand, RightSegments } from '../chart-primitives';
+import { nextOpexLabel, opexChartLines, opexChartMarks } from '../opex-view';
 import { attachCrosshairMagnet } from '../crosshair-magnet';
 import { defaultLevelName, isApplePlatform, levelColorOf, nearestStrike, proposeLevelColor, roundPrice } from '../custom-levels';
-import { cutBarsAfter } from '../backtest/bars';
 import { attachLongPress } from '../long-press';
 import { useFullscreen } from '../use-fullscreen';
 import { customLevelsLocked, useCustomLevels } from '../use-custom-levels';
@@ -29,18 +29,18 @@ import { CustomLevelEditor, type LevelDraft } from '../components/CustomLevelEdi
 import { ChartHeader } from '../components/ChartHeader';
 import { FadePresence } from '../components/FadePresence';
 import { useI18n } from '../i18n';
-import { DEFAULT_CHART_INTERVAL, loadOhlc } from '../providers/chart';
 import { accentOf, useDarkClass } from '../theme';
-import type { GexLevels, OhlcBar, Settings } from '../types';
+import type { GexLevels, Settings } from '../types';
+import type { OhlcState } from '../use-ohlc';
 import { errorText, fmt } from '../utils';
 import { loadChartViews, saveChartViews, withZoom, zoomFor, type ZoomMap } from '../chart-zoom-store';
-import { fromStoredView, loadRangeFor, toStoredView, visibleRangeFor, type ChartRange } from './chart-range';
+import { fromStoredView, toStoredView, visibleRangeFor, type ChartRange } from './chart-range';
 
 // ============================================================================
 // CHART VIEW (Tab 3) - plan section 8.2 (`agentic-workspace docs/repos/gex/spec-gex-app.md`). Daily candles of the loaded symbol (OHLC from the companion
-// proxy's /api/chart via providers/chart.ts) with the SAME GexLevels object
-// the GEX tab renders, drawn as horizontal price lines. This view never
-// computes levels (rule R1): App computes them once (useGexLevels) and passes
+// proxy's /api/chart or the cache via providers/chart.ts, fetched at App level by use-ohlc.ts) with the SAME GexLevels object
+// the GEX tab renders, drawn as horizontal price lines, and the OPEX days of the candles as vertical marks. This view never
+// computes levels (rule R1) nor fetches: App computes them once (useGexLevels) and passes
 // them in. lightweight-charts is used only here (plan section 9).
 // ============================================================================
 
@@ -67,6 +67,10 @@ const APPLE = isApplePlatform();
 const LEVEL_LINE_WIDTH = 1;
 const SIGMA_LINE_WIDTH = 2;
 const CUSTOM_LINE_WIDTH = 2;
+/** OPEX (owner 2026-12-07): the low and the high of the last OPEX day 2 px long dashes, the older lows not traded below yet
+ *  1 px short dashes with their date in the title. */
+const OPEX_LINE_WIDTH = 2;
+const OPEX_OLDER_LINE_WIDTH = 1;
 const LEVEL_LINES: Array<{ key: PriceLevelKey; label: string; secondary?: boolean }> = [
     { key: 'maxNetGex', label: 'gex.level.maxNetGex' },
     { key: 'netGexPlus', label: 'gex.level.netGexPlus', secondary: true },
@@ -104,19 +108,12 @@ export interface ChartViewProps {
     setMetrics: (metrics: GexMetric[]) => void;
     /** Strikes of the loaded chain: a click or a drag puts a custom level on the nearest one, never between two. */
     strikes?: readonly number[];
-    /** Backtest: the archived day (`YYYY-MM-DD`). The candles stop at it and come from the cache files, the live proxy is off. null = live. */
+    /** Backtest: the archived day (`YYYY-MM-DD`); the candles already stop at it (use-ohlc.ts) and the saved pan and zoom are
+     *  neither read nor written. null = live. */
     asOfDate?: string | null;
-    /** The data source is live (the proxy was found, or a live provider is fixed): candles come from the proxy first, the
-     *  cache is the fallback. False: only the cache, no request to the proxy (owner rule of thumb, 2026-10-25). */
-    liveCandles?: boolean;
-    /** Bumped on every live futures update (main.tsx): the candles are fetched again in place, without a loading state. */
-    refreshKey?: number;
+    /** The daily candles of `symbol`, fetched at App level (src/use-ohlc.ts): this view never fetches. */
+    ohlc: OhlcState;
 }
-
-type FetchState =
-    | { key: string; status: 'loading' }
-    | { key: string; status: 'ok'; bars: OhlcBar[] }
-    | { key: string; status: 'error'; error: unknown };
 
 /** Non-null level prices, in LEVEL_LINES order. */
 function levelEntries(levels: GexLevels | null) {
@@ -127,7 +124,7 @@ function levelEntries(levels: GexLevels | null) {
     });
 }
 
-export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, isFuturesPriced, levelExpCount, range, setRange, metrics, setMetrics, strikes = [], asOfDate = null, liveCandles = false, refreshKey = 0 }) => {
+export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, isFuturesPriced, levelExpCount, range, setRange, metrics, setMetrics, strikes = [], asOfDate = null, ohlc }) => {
     const agEnabled = metrics.includes('absoluteGamma');
     const fs = useFullscreen();
     const { t: tr, lang } = useI18n();
@@ -156,6 +153,10 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
     // price lines without a line, so they stack with the other level labels
     const sigmaView = sigmaMode.use();
     const segmentsRef = useRef<RightSegments | null>(null);
+    // OPEX (the `opex` chip): its price lines, their prices for the autoscale, and the vertical marks of the OPEX days
+    const opexLinesRef = useRef<IPriceLine[]>([]);
+    const opexPricesRef = useRef<number[]>([]);
+    const dayMarksRef = useRef<DayMarks | null>(null);
 
     // ---- Custom levels (right click adds, drag moves, shared with the GEX tab) ----
     const [customLevels, setCustomLevels] = useCustomLevels(symbol);
@@ -171,37 +172,10 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
     setCustomRef.current = setCustomLevels;
     const [draft, setDraft] = useState<LevelDraft | null>(null);
 
-    // ---- OHLC fetch (symbol; always LOAD_RANGE of daily bars, the range buttons only change the visible part) ----
-    const loadRange = loadRangeFor(range);
-    const proxyBase = liveCandles ? settings.proxyBase : '';
-    const fetchKey = `${symbol}|${loadRange}|${proxyBase}|${asOfDate ?? ''}`;
-    const [state, setState] = useState<FetchState>({ key: '', status: 'loading' });
-    useEffect(() => {
-        if (!symbol) return;
-        const ac = new AbortController();
-        setState({ key: fetchKey, status: 'loading' });
-        loadOhlc(symbol, { proxyBase, signal: ac.signal }, { range: loadRange, interval: DEFAULT_CHART_INTERVAL }, asOfDate !== null)
-            .then((bars) => { if (!ac.signal.aborted) setState({ key: fetchKey, status: 'ok', bars: asOfDate ? cutBarsAfter(bars, asOfDate) : bars }); })
-            .catch((e: unknown) => {
-                if (ac.signal.aborted) return;
-                setState({ key: fetchKey, status: 'error', error: e });
-            });
-        return () => ac.abort();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [fetchKey]);
-    // a live futures update: fetch the candles again and swap them in only when they arrive (the chart never blanks)
-    useEffect(() => {
-        if (!symbol || !refreshKey) return undefined;
-        const ac = new AbortController();
-        const key = fetchKey;
-        loadOhlc(symbol, { proxyBase, signal: ac.signal }, { range: loadRange, interval: DEFAULT_CHART_INTERVAL }, asOfDate !== null)
-            .then((fresh) => { if (!ac.signal.aborted) setState((s) => (s.key === key ? { key, status: 'ok', bars: asOfDate ? cutBarsAfter(fresh, asOfDate) : fresh } : s)); })
-            .catch(() => { /* keep the candles shown */ });
-        return () => ac.abort();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [refreshKey]);
-    const current = state.key === fetchKey ? state : { key: fetchKey, status: 'loading' as const };
-    const bars = current.status === 'ok' ? current.bars : null;
+    // ---- Candles: fetched at App level (use-ohlc.ts; the range buttons pick how much is loaded and shown). While another range
+    // of the same symbol loads, the previous candles stay under the loading note ----
+    const current = ohlc;
+    const bars = ohlc.bars;
     // the Sigma segments start at the slot after the last candle: logical index = number of bars
     const barCount = bars?.length ?? 0;
 
@@ -235,7 +209,7 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
                 let { minValue, maxValue } = info.priceRange;
                 const lo = minValue * (1 - LEVEL_AUTOSCALE_PAD_PCT);
                 const hi = maxValue * (1 + LEVEL_AUTOSCALE_PAD_PCT);
-                for (const p of [...levelPricesRef.current, ...customPricesRef.current]) {
+                for (const p of [...levelPricesRef.current, ...opexPricesRef.current, ...customPricesRef.current]) {
                     if (p < lo || p > hi) continue;
                     minValue = Math.min(minValue, p);
                     maxValue = Math.max(maxValue, p);
@@ -249,6 +223,9 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
         const segments = new RightSegments();
         series.attachPrimitive(segments);
         segmentsRef.current = segments;
+        const dayMarks = new DayMarks();
+        series.attachPrimitive(dayMarks);
+        dayMarksRef.current = dayMarks;
         chartRef.current = chart;
         seriesRef.current = series;
         // for the browser checks: the library's own last-close line and label stay off (only the named Spot level shows)
@@ -261,7 +238,9 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
             detachMagnet();
             bandRef.current = null;
             segmentsRef.current = null;
+            dayMarksRef.current = null;
             priceLinesRef.current = [];
+            opexLinesRef.current = [];
             // the lines belong to this chart: a rebuilt chart must not try to remove them from its new series
             customLinesRef.current = [];
             seriesRef.current = null;
@@ -418,6 +397,37 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
         // Re-run autoscale so newly in-range levels are pulled into view.
         chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
     }, [levels, tr, hasSymbol, selectedLevels, levelColors, agEnabled, zeroArea, sigmaView, barCount]);
+
+    // ---- OPEX (src/opex.ts, read from these candles in useGexLevels): the low and the high of the last OPEX day, the older
+    // lows not traded below yet, a vertical at every past OPEX day with its ±5-session mark and one at the next OPEX day ----
+    const opex = levels?.opex ?? null;
+    const opexOn = selectedLevels.includes('opex');
+    useEffect(() => {
+        const series = seriesRef.current;
+        const el = containerRef.current;
+        if (!series) return;
+        for (const line of opexLinesRef.current) series.removePriceLine(line);
+        const shown = opexOn && opex && barCount ? opex : null;
+        const lines = shown ? opexChartLines(shown, tr, lang) : [];
+        opexLinesRef.current = lines.map((l) => series.createPriceLine({
+            price: l.price,
+            color: levelColors.opex,
+            lineWidth: l.older ? OPEX_OLDER_LINE_WIDTH : OPEX_LINE_WIDTH,
+            lineStyle: l.older ? LineStyle.Dashed : LineStyle.LargeDashed,
+            axisLabelVisible: true,
+            title: l.title,
+        }));
+        opexPricesRef.current = lines.map((l) => l.price);
+        const marks = shown ? opexChartMarks(shown, barCount - 1, nextOpexLabel(shown, tr, lang)) : [];
+        dayMarksRef.current?.set(marks.length ? { marks, color: levelColors.opex, textColor: OPEX_MARK_TEXT } : null);
+        // for the browser checks (the lines and the marks are drawn on a canvas)
+        if (el) {
+            el.dataset.opexLines = String(lines.length);
+            el.dataset.opexMarks = String(marks.length);
+            el.dataset.opexNext = shown ? shown.next.day : '';
+        }
+        chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+    }, [opex, opexOn, levelColors.opex, barCount, tr, lang, hasSymbol]);
 
     // ---- Custom level price lines ----
     useEffect(() => {

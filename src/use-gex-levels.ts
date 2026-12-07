@@ -2,7 +2,8 @@
 import { useMemo } from 'react';
 import { computeBoard, computeGexLevels, contractMultiplier, expirationOiShares, type Board } from './gex';
 import { isFuturesPricedSymbol } from './greeks';
-import type { GexLevels, OptionQuote } from './types';
+import { opexInfo } from './opex';
+import type { GexLevels, OhlcBar, OptionQuote } from './types';
 import { estimateSpot } from './utils';
 
 // ---------------------------------------------------------------------------
@@ -86,6 +87,10 @@ export function useGexLevels(
     selectedExps: string[],
     symbol: string | null | undefined,
     vixFuturesPricing: boolean = false,
+    /** the daily candles of `symbol` (use-ohlc.ts, null while none): the OPEX days are read from them (src/opex.ts) */
+    bars: readonly OhlcBar[] | null = null,
+    /** the moment the candles are read as of (a backtest's archived moment), null = now */
+    asOfMs: number | null = null,
 ): GexSlice {
     // Quotes of the selected expirations only (caller decides the slice, 7.2).
     const quotes = useMemo(
@@ -118,11 +123,15 @@ export function useGexLevels(
     // "not available" suppression exactly as before the toggle existed.
     const futuresPricingAvailable = vixFuturesPricing && isFuturesPriced && referenceForward != null;
 
-    const levels = useMemo(() => {
+    const chainLevels = useMemo(() => {
         if (!quotes.length) return null;
         if (isFuturesPriced) return futuresPricingAvailable ? computeGexLevels(quotes, referenceForward!, symbol) : null;
         return spot != null ? computeGexLevels(quotes, spot, symbol) : null;
     }, [quotes, spot, symbol, isFuturesPriced, futuresPricingAvailable, referenceForward]);
+    // The OPEX facts come from the candles, not the chain (src/opex.ts): a memo of their own, so new candles do not compute
+    // the chain levels again, merged into the one levels object every tab reads. No candles (loading, an error) = null.
+    const opex = useMemo(() => (bars?.length ? opexInfo(bars, symbol, asOfMs ?? Date.now()) : null), [bars, symbol, asOfMs]);
+    const levels = useMemo(() => (chainLevels ? { ...chainLevels, opex } : null), [chainLevels, opex]);
 
     // The Board tab's per-strike table and its expiration chips (src/gex.ts computeBoard / expirationOiShares): one pass
     // each, memoized here like the levels so the view only renders. A futures-priced quote uses its own forward there.

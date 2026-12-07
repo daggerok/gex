@@ -30,6 +30,7 @@ import {
     type GexLevelKey, type LevelColorSet, type MetricColorSet,
 } from '../gex-colors';
 import { useI18n } from '../i18n';
+import { opexDate, opexSideLabel, opexSideText } from '../opex-view';
 import { accentOf, useDarkClass } from '../theme';
 import type { DataProvider, GexLevels, GexPoint, OptionQuote, Settings } from '../types';
 import { fmt, fmtCompact, fmtInt, fmtSignedCompact } from '../utils';
@@ -368,7 +369,7 @@ export const GexView: React.FC<GexViewProps> = ({
     settings, provider, symbol, spot: effSpot, spotIsEstimated: effSpotIsEstimated, quotes, levels, isFuturesPriced,
     selectedExps, metrics, setMetrics,
 }) => {
-    const { t: tr } = useI18n();
+    const { t: tr, lang } = useI18n();
     const fs = useFullscreen();
     const ax = accentOf(settings.colorTheme);
     const na = tr('gex.na');
@@ -1022,9 +1023,12 @@ export const GexView: React.FC<GexViewProps> = ({
     // 'touch' or 'mouse', from the last press on the chart: on a touch screen the tapped strike stays in the
     // Cursor table when the finger lifts (there is no mouse leave), so it can be read after scrolling down.
     const pointerTypeRef = useRef<string>('mouse');
-    // A tap or a finger moving over the chart (touch screens): recharts gives the strike under the finger.
+    // A tap or a finger moving over the chart (touch screens): recharts gives the strike under the finger. The ref too, so a
+    // long press reads the strike of its own touch, not one a synthesized mouse move of an earlier tap may or may not have left
     const onChartClick = (state: { activeLabel?: string | number }) => {
-        if (typeof state?.activeLabel === 'number') setCursorStrike(state.activeLabel);
+        if (typeof state?.activeLabel !== 'number') return;
+        cursorStrikeRef.current = state.activeLabel;
+        setCursorStrike(state.activeLabel);
     };
     const onChartMouseMove = (state: { activeLabel?: string | number }) => {
         rearmTooltip();
@@ -1214,7 +1218,8 @@ export const GexView: React.FC<GexViewProps> = ({
     // price descending (see `.sort()` at the JSX usage site) - this array's
     // build order is otherwise unused for display purposes, only for feeding
     // that sort.
-    const keyLevels: Array<{ key: ToggleableLevelKey; id?: string; label: string; value: number | null; optional?: boolean; suffix?: string }> = [
+    const opex = levels?.opex ?? null;
+    const keyLevels: Array<{ key: ToggleableLevelKey; id?: string; label: string; value: number | null; optional?: boolean; suffix?: string; tip?: string }> = [
         { key: 'maxNetGex', label: levelLabel('maxNetGex'), value: levels?.maxNetGex ?? null },
         { key: 'netGexPlus', label: levelLabel('netGexPlus'), value: levels?.netGexPlus ?? null, optional: true },
         { key: 'gammaFlip', label: levelLabel('gammaFlip'), value: levels?.gammaFlip ?? null },
@@ -1232,6 +1237,12 @@ export const GexView: React.FC<GexViewProps> = ({
         ...sigmaLines(levels, sigmaView).map((l) => ({
             key: 'sigma' as const, id: l.key, label: `${levelLabel('sigma')} ${l.level.side > 0 ? '+' : '−'}${l.text}`, value: l.strike, optional: true,
         })),
+        // OPEX (from the candles, src/opex.ts): the low and the high of the last OPEX day with its date and whether a later
+        // session traded beyond it; the tooltip has the counts of the loaded candles. No rows without candles, VIX or futures
+        ...(opex ? [
+            { key: 'opex' as const, id: 'opex:low', label: `${tr('gex.chart.opexLow')} ${opexDate(opex.last.day, lang)}`, value: opex.last.low, optional: true, suffix: tr(opex.last.sweptLow ? 'gex.level.opexSwept' : 'gex.level.opexOpen'), tip: opexSideText(opex, 'low', tr, lang) },
+            { key: 'opex' as const, id: 'opex:high', label: `${tr('gex.chart.opexHigh')} ${opexDate(opex.last.day, lang)}`, value: opex.last.high, optional: true, suffix: tr(opex.last.takenHigh ? 'gex.level.opexTaken' : 'gex.level.opexNotTaken'), tip: opexSideText(opex, 'high', tr, lang) },
+        ] : []),
     ];
 
     // Values panel open/closed: per-viewer convenience, remembered in localStorage
@@ -1426,6 +1437,13 @@ export const GexView: React.FC<GexViewProps> = ({
                                         // no flip: too little usable IV near spot, or a futures-priced symbol (no sweep)
                                         <Tip text={gammaFlipUnavailableText(levels, tr)} wrap>
                                             <span className="font-medium tabular-nums text-slate-400 dark:text-slate-500" data-gamma-flip-no-iv>{na}</span>
+                                        </Tip>
+                                    ) : l.tip ? (
+                                        <Tip text={l.tip} wrap>
+                                            <span className="font-medium tabular-nums text-slate-800 dark:text-slate-100" data-opex-row={l.id}>
+                                                {l.value != null ? fmt(l.value) : na}
+                                                {l.suffix && <span className="ml-1 text-xs font-normal text-slate-400">{l.suffix}</span>}
+                                            </span>
                                         </Tip>
                                     ) : (
                                         <span className="font-medium tabular-nums text-slate-800 dark:text-slate-100">
@@ -1894,7 +1912,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                         // never clash and every level stays visible.
                                         // the selected levels, the Sigma strikes (a Sigma strike on Max Net GEX reads "Max Net GEX + 1σ") and the
                                         // custom levels, the same list the Board marks its rows with (level-prefs.ts levelLabelItems)
-                                        const drawn: LevelLabelItem[] = levelLabelItems({ levels, selected: selectedLevels, colors: levelColors, showMaxAg: metrics.includes('absoluteGamma'), sigma: sigmaView, label: levelChartLabel, customLevels });
+                                        const drawn: LevelLabelItem[] = levelLabelItems({ levels, selected: selectedLevels, colors: levelColors, showMaxAg: metrics.includes('absoluteGamma'), sigma: sigmaView, label: levelChartLabel, opexText: opexSideLabel(tr), customLevels });
                                         const groups = labelGap > 0 ? groupNearLevelLabels(drawn, labelGap) : groupLevelLabels(drawn);
                                         return drawn.map((item) => {
                                             const group = groups.find((g) => g.items[0].key === item.key);

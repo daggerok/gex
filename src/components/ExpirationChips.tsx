@@ -3,6 +3,7 @@ import * as React from 'react';
 import { EdgeScrollRow } from './EdgeScrollRow';
 import { Tip } from './Tip';
 import { useI18n } from '../i18n';
+import { isMonthlyOpex, isQuarterlyMonth } from '../opex';
 import { accentOf } from '../theme';
 import type { ColorThemeId } from '../types';
 import { oiSharePct } from '../utils';
@@ -39,7 +40,9 @@ export const ExpirationChips: React.FC<{
     colorTheme: ColorThemeId;
     /** Each LOADED expiration's share (0..1) of the open interest of all loaded expirations (gex.ts expirationOiShares). */
     shares?: Readonly<Record<string, number>>;
-}> = ({ expirations, selected, onToggle, onSetAll, colorTheme, shares }) => {
+    /** mark the monthly OPEX expiration "OPEX" and the quarterly one "3W" (false for VIX, VXN and futures, src/opex.ts) */
+    opexMarks?: boolean;
+}> = ({ expirations, selected, onToggle, onSetAll, colorTheme, shares, opexMarks = false }) => {
     const { t: tr } = useI18n();
     const ax = accentOf(colorTheme);
     const allOn = selected.length === expirations.length;
@@ -58,14 +61,18 @@ export const ExpirationChips: React.FC<{
                 {expirations.map((exp) => {
                     const on = selected.includes(exp);
                     const pct = oiSharePct(shares?.[exp]);
+                    // the monthly OPEX among all listed expirations (the 3rd Friday, or its Thursday when no Friday is listed)
+                    const opex = opexMarks && isMonthlyOpex(exp, expirations) ? (isQuarterlyMonth(exp) ? '3W' : 'OPEX') : '';
+                    const label = pct ? tr('controls.expShare', { exp, pct }) : exp;
                     return (
                         <button
                             key={exp}
                             type="button"
                             onClick={() => onToggle(exp)}
                             aria-pressed={on}
-                            aria-label={pct ? tr('controls.expShare', { exp, pct }) : exp}
+                            aria-label={opex ? `${label}, ${tr(opex === '3W' ? 'opex.chip.quarterly' : 'opex.chip.monthly')}` : label}
                             data-exp-chip={exp}
+                            data-exp-opex={opex || undefined}
                             className={
                                 'shrink-0 rounded-md border px-2 py-0.5 text-xs font-medium ' +
                                 (on
@@ -74,6 +81,7 @@ export const ExpirationChips: React.FC<{
                             }
                         >
                             {exp}
+                            {opex && <span className="ml-1 text-[9px] font-semibold tracking-tight opacity-80" data-opex-mark>{opex}</span>}
                             {/* the OI share in a slot of fixed width: nothing moves while the shares load or for an expiration
                                 without one (not loaded yet with a lazy provider) */}
                             <span className="ml-1 inline-block w-[2.75rem] text-right tabular-nums opacity-70" data-exp-share>{pct}</span>

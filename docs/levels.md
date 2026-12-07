@@ -54,7 +54,7 @@ Abs GEX / AG(strike) = |call GEX| + |put GEX|
 
 The Levels and Values tables of the GEX tab always list every level with a price (Max AG and the six Sigma rows too): the chips choose what the chart draws, never the rows of the tables.
 
-On by default: Max Net GEX, Min Net GEX, Gamma Flip, Zero GEX, Max Pain, Max AG (only while the AG metric is on) and Spot. Off by default: Net GEX+, Net GEX-, 75% Sum Net GEX+ and -, Sigma. Ties always go to the lower strike
+On by default: Max Net GEX, Min Net GEX, Gamma Flip, Zero GEX, Max Pain, Max AG (only while the AG metric is on), OPEX and Spot. Off by default: Net GEX+, Net GEX-, 75% Sum Net GEX+ and -, Sigma. Ties always go to the lower strike
 
 | Level | Rule | Source |
 |---|---|---|
@@ -71,6 +71,13 @@ On by default: Max Net GEX, Min Net GEX, Gamma Flip, Zero GEX, Max Pain, Max AG 
 | **Max AG** | the strike with the largest Abs GEX (most hedging per 1% move in either direction) | own definition |
 | **Sigma, % mode** | the strikes nearest to spot x (1 +/- 1%, 2%, 3%), labelled 1σ, 2σ, 3σ | own heuristic, a % distance, not a statistical sigma |
 | **Sigma, statistical mode** | 1σ = spot x ATM IV x sqrt(T) of the nearest selected expiration that is alive and has a usable ATM IV; the strikes nearest to spot +/- 1, 2, 3 σ | textbook one-standard-deviation move; the choice of expiration and ATM IV is ours |
+| **OPEX low, OPEX high** | the low and the high of the last monthly OPEX day (the 3rd Friday, or the Thursday before it when that Friday is a market holiday) of the loaded daily candles, a day counted once its 16:00 New York close is over; not for VIX, VXN and futures | facts of the candles, not a rule; see below |
+
+### OPEX
+
+Read from the daily candles, not the options chain (`src/opex.ts`). One chip, OPEX, draws both prices. On the Chart: the low and the high of the last OPEX day, every older OPEX low no later session has traded below yet (thinner, with its date), a vertical line at every OPEX day of the loaded candles and one at the next OPEX day ("OPEX Dec 18 · 3W", 3W = March, June, September, December). The mark at the bottom of each vertical: L = its low is the lowest low of the 5 sessions before and after it, H = its high is the highest high of them, LH = both, · = neither, ? = fewer than 5 sessions after it so far (the ±5 sessions are our own choice). The GEX chart and the Board show the two prices like the other levels, the Levels table has an OPEX low and an OPEX high row with the day and whether a later session traded beyond it. The monthly expiration chip says OPEX, a quarterly one 3W.
+
+The chip's tooltip counts, in the loaded candles, the OPEX lows traded below the next session and within 5 sessions ("a of k") next to the same share for every other day (the base), and the same for the highs; when the last OPEX day closed below the previous close, both counts use only such red days. The request came from an OPEX study (QQQ, "45 straight OPEX lows swept"); a check of QQQ and SPY daily candles 2005-2026 found the same share for any day (QQQ since 2023: OPEX lows traded below the next session 43.5%, any day's low 42.8%; within 5 sessions 67.4% and 67.5%). SPX, NDX and RUT monthly options settle at the open of the OPEX day.
 
 ### Gamma Flip: IV repair and coverage gate
 
