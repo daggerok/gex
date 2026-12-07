@@ -598,6 +598,7 @@ describe('computeGexLevels (7.7)', () => {
       sumNetGexMinus: null,
       maxPain: null,
       maxAbsGamma: null,
+      opex: null,
       zeroGex: null,
       zeroGexZone: null,
       sigma: null,

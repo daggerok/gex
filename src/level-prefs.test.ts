@@ -3,16 +3,18 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { CustomLevel } from './custom-levels';
 import { ALL_LEVEL_KEYS, DEFAULT_OFF_LEVELS, DEFAULT_SELECTED_LEVELS, gammaFlipUnavailableText, loadSelectedLevels, parseSelectedLevels, SELECTED_LEVELS_KEY, levelLabelItems, getLevelPrefs, levelPanelOrder, resetLevelPrefs, setLevelColor, sigmaLines, sigmaMode, toggleLevel, zeroGexDisplay } from './level-prefs';
-import type { GexLevels, SigmaLevel } from './types';
+import type { GexLevels, OpexInfo, SigmaLevel } from './types';
 
+/** an OPEX fact with only the low and the high the panel and the labels read */
+const opexAt = (low: number, high: number): OpexInfo => ({ last: { day: '2026-11-20', low, high } } as unknown as OpexInfo);
 const levels = (over: Partial<GexLevels> = {}): GexLevels => ({
-  maxNetGex: 780, netGexPlus: 785, gammaFlip: 773.22, minNetGex: 770, netGexMinus: 765, sumNetGexPlus: 784, sumNetGexMinus: 764, maxPain: 774, maxAbsGamma: 777, zeroGex: 771, spot: 778.57, sigma: { pct: [], stat: null, statBasis: null }, ...over,
+  maxNetGex: 780, netGexPlus: 785, gammaFlip: 773.22, minNetGex: 770, netGexMinus: 765, sumNetGexPlus: 784, sumNetGexMinus: 764, maxPain: 774, maxAbsGamma: 777, zeroGex: 771, spot: 778.57, sigma: { pct: [], stat: null, statBasis: null }, opex: opexAt(772, 790), ...over,
 } as GexLevels);
 const own = (id: string, price: number): CustomLevel => ({ id, name: id, price });
 
 describe('levelPanelOrder', () => {
   test('built-in levels run from the lowest price to the highest (Net GEX- and 75% Sum Net GEX- swapped, see below)', () => {
-    expect(levelPanelOrder(levels()).map((e) => e.key)).toEqual(['netGexMinus', 'sumNetGexMinus', 'minNetGex', 'zeroGex', 'gammaFlip', 'maxPain', 'maxAbsGamma', 'spot', 'sigma', 'maxNetGex', 'sumNetGexPlus', 'netGexPlus']);
+    expect(levelPanelOrder(levels()).map((e) => e.key)).toEqual(['netGexMinus', 'sumNetGexMinus', 'minNetGex', 'zeroGex', 'opex', 'gammaFlip', 'maxPain', 'maxAbsGamma', 'spot', 'sigma', 'maxNetGex', 'sumNetGexPlus', 'netGexPlus']);
   });
 
   test('Net GEX- stays before 75% Sum Net GEX- even when the 75% level has the lower price', () => {
@@ -25,8 +27,15 @@ describe('levelPanelOrder', () => {
     expect(keys[keys.length - 1]).toBe('gammaFlip');
   });
 
+  test('the OPEX chip sits at its low, at the far right without candles, and is gone when hidden (VIX, futures)', () => {
+    expect(levelPanelOrder(levels({ opex: null })).map((e) => e.key).pop()).toBe('opex');
+    expect(levelPanelOrder(levels(), [], ['opex']).map((e) => e.key)).not.toContain('opex');
+    expect(levelPanelOrder(levels()).find((e) => e.key === 'opex')?.value).toBe(772);
+    expect(DEFAULT_SELECTED_LEVELS).toContain('opex'); // on by default (owner 2026-12-07)
+  });
+
   test('no levels at all keeps the base order', () => {
-    expect(levelPanelOrder(null).map((e) => e.key)).toEqual(['maxNetGex', 'netGexPlus', 'gammaFlip', 'zeroGex', 'spot', 'minNetGex', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxPain', 'maxAbsGamma', 'sigma']);
+    expect(levelPanelOrder(null).map((e) => e.key)).toEqual(['maxNetGex', 'netGexPlus', 'gammaFlip', 'zeroGex', 'spot', 'minNetGex', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxPain', 'maxAbsGamma', 'opex', 'sigma']);
   });
 
   test("the user's own levels come first, by price, so they are never out of sight at the end of a scrolling row", () => {
@@ -35,7 +44,7 @@ describe('levelPanelOrder', () => {
     expect(entries[0].custom?.price).toBe(750);
     expect(entries[0].builtin).toBeNull();
     expect(entries[2].builtin).toBe('netGexMinus');
-    expect(entries).toHaveLength(14);
+    expect(entries).toHaveLength(15);
   });
 });
 
@@ -44,7 +53,7 @@ describe('Max AG chip', () => {
     expect(levelPanelOrder(levels()).map((e) => e.key)).toContain('maxAbsGamma');
     const without = levelPanelOrder(levels(), [], ['maxAbsGamma']).map((e) => e.key);
     expect(without).not.toContain('maxAbsGamma');
-    expect(without).toHaveLength(11);
+    expect(without).toHaveLength(12);
   });
 
   test('it sits among the others by its price', () => {
@@ -214,5 +223,13 @@ describe('levelLabelItems', () => {
     expect(items.map((i) => [i.key, i.value, i.text])).toEqual([['maxNetGex', 105, 'MAXNETGEX'], ['gammaFlip', 101.3, 'GAMMAFLIP'], ['minNetGex', 95, 'MINNETGEX'], ['spot', 100.2, 'SPOT'], ['custom:a', 99, 'Mine']]);
     expect(items[0].color).toBe('#0f0');
     expect(levelLabelItems({ levels, selected: ['maxAbsGamma'], colors, showMaxAg: true, sigma: 'pct', label: (k) => k }).map((i) => i.key)).toEqual(['maxAbsGamma']);
+  });
+
+  test('OPEX draws two lines, its low and its high, in the OPEX colour; none without the candles', () => {
+    const withOpex = { ...levels, opex: opexAt(96.5, 104) } as GexLevels;
+    const items = levelLabelItems({ levels: withOpex, selected: ['opex'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k.toUpperCase(), opexText: (side) => `OPEX ${side}` });
+    expect(items.map((i) => [i.key, i.value, i.text, i.color])).toEqual([['opex:low', 96.5, 'OPEX low', colors.opex], ['opex:high', 104, 'OPEX high', colors.opex]]);
+    expect(levelLabelItems({ levels, selected: ['opex'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k })).toEqual([]);
+    expect(levelLabelItems({ levels: withOpex, selected: [], colors, showMaxAg: false, sigma: 'pct', label: (k) => k })).toEqual([]);
   });
 });

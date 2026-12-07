@@ -26,11 +26,12 @@
  * comment, and the corresponding math/field removal in src/gex.ts/
  * src/types.ts, done in a separate PR).
  */
-export type GexLevelKey = 'maxNetGex' | 'netGexPlus' | 'gammaFlip' | 'zeroGex' | 'minNetGex' | 'netGexMinus' | 'sumNetGexPlus' | 'sumNetGexMinus' | 'maxPain' | 'maxAbsGamma' | 'sigma' | 'spot';
+export type GexLevelKey = 'maxNetGex' | 'netGexPlus' | 'gammaFlip' | 'zeroGex' | 'minNetGex' | 'netGexMinus' | 'sumNetGexPlus' | 'sumNetGexMinus' | 'maxPain' | 'maxAbsGamma' | 'opex' | 'sigma' | 'spot';
 
 /** Every level key with ONE price in GexLevels (`levels[key]` is a number or null). `sigma` is a ladder of six strikes
- *  (GexLevels.sigma), read through its own helpers in level-prefs.ts. */
-export type PriceLevelKey = Exclude<GexLevelKey, 'sigma'>;
+ *  (GexLevels.sigma) and `opex` the low and the high of the last OPEX day (GexLevels.opex), both read through their own
+ *  helpers in level-prefs.ts. */
+export type PriceLevelKey = Exclude<GexLevelKey, 'sigma' | 'opex'>;
 
 export interface GexLevelColor {
     hex: string;
@@ -48,6 +49,7 @@ export const GEX_LEVEL_COLORS: Record<GexLevelKey, GexLevelColor> = {
     sumNetGexMinus: { hex: '#f472b6', dot: 'bg-pink-400' },   // pink-400
     maxPain: { hex: '#facc15', dot: 'bg-yellow-400' },   // yellow-400
     maxAbsGamma: { hex: '#60a5fa', dot: 'bg-blue-400' }, // blue-400 (the AG series is blue too)
+    opex: { hex: '#a3e635', dot: 'bg-lime-400' },        // lime-400 (OPEX low and high, from the candles, not from the chain; src/opex.ts)
     // Sigma levels (all six, both modes): one grey, readable on the white and the dark card (owner 2026-10-25: grey and
     // dotted, 1σ / 2σ / 3σ told apart by their labels only)
     sigma: { hex: '#64748b', dot: 'bg-slate-500' },     // slate-500
@@ -65,6 +67,9 @@ export const AG_DOT_HOVER_RING: Readonly<Record<'light' | 'dark', string>> = {
     light: '#0f172a', // slate-900
     dark: '#f8fafc', // slate-50
 };
+
+/** Text on the OPEX day-mark pills of the Chart (DayMarks, filled with the OPEX level colour): dark, like the price-axis labels. */
+export const OPEX_MARK_TEXT = '#0f172a'; // slate-900
 
 /** Stroke width of the AG rings, in px (owner: ~1.5-2 px, readable in both themes). */
 export const AG_DOT_STROKE_WIDTH = 1.75;
@@ -201,6 +206,7 @@ export const DEFAULT_LEVEL_COLORS: LevelColorSet = {
     sumNetGexMinus: GEX_LEVEL_COLORS.sumNetGexMinus.hex,
     maxPain: GEX_LEVEL_COLORS.maxPain.hex,
     maxAbsGamma: GEX_LEVEL_COLORS.maxAbsGamma.hex,
+    opex: GEX_LEVEL_COLORS.opex.hex,
     sigma: GEX_LEVEL_COLORS.sigma.hex,
     spot: GEX_LEVEL_COLORS.spot.hex,
 };

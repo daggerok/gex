@@ -446,6 +446,13 @@ export interface GexLevels {
     /** "Max AG": the strike with the largest absolute gamma exposure (src/gex.ts findMaxAbsGamma). Its chip and its chart line only while the AG metric is on, its row of the Levels table always. */
     maxAbsGamma: number | null;
     /**
+     * The monthly OPEX days of the loaded daily candles (src/opex.ts opexInfo): the low and the high of the last complete one,
+     * the older lows not traded below yet, the next OPEX day and the sweep counts of the candles. Read from the candles, not
+     * from the chain: computeGexLevels sets null, useGexLevels fills it once the candles are loaded (src/use-ohlc.ts). null
+     * without candles, without a complete OPEX day in them, and for VIX, VXN and futures (src/opex.ts opexSupported).
+     */
+    opex: OpexInfo | null;
+    /**
      * "Zero GEX" (src/gex.ts findZeroGex): the owner's own method, NOT the Gamma Flip and not a published standard. From the
      * Max Net GEX strike walking down (positive total) or the Min Net GEX strike walking up (negative total), the first strike
      * whose netGex has the other sign. Drawn as a line here, or as the band `zeroGexZone`. Null when there is no sign change.
@@ -458,6 +465,84 @@ export interface GexLevels {
     pcRatioOi: number | null;
     pcRatioVolume: number | null;
     totalNetGex: number;
+}
+
+/** A later session that traded beyond an OPEX day's low (or high): its day and how many sessions after the OPEX day. */
+export interface OpexHit {
+    day: string;
+    sessions: number;
+}
+
+/**
+ * What the ±5 sessions around an OPEX day show (src/opex.ts swingMark): `L` its low is the lowest low of the 5 sessions before
+ * and after it, `H` its high is the highest high of them, `LH` both, `·` neither, `?` fewer than 5 sessions after it so far.
+ */
+export type OpexSwing = 'L' | 'H' | 'LH' | '·' | '?';
+
+/** One monthly OPEX trading day of the candles (the 3rd Friday, or the Thursday before it when that Friday is a holiday). */
+export interface OpexDay {
+    /** `YYYY-MM-DD` */
+    day: string;
+    /** index of its bar in the candles it was read from (the Chart's logical index) */
+    index: number;
+    low: number;
+    high: number;
+    /** close against the previous close in percent; null without a bar before it */
+    changePct: number | null;
+    /** closed below the previous close */
+    red: boolean;
+    /** the first later session with a lower low; null = not traded below yet */
+    sweptLow: OpexHit | null;
+    /** the first later session with a higher high; null = not traded above yet */
+    takenHigh: OpexHit | null;
+    swing: OpexSwing;
+    /** sessions after it up to the last candle */
+    sessionsSince: number;
+}
+
+/** "a of k" counts of OPEX days and the same share over all other days of the candles (the base), in percent. */
+export interface OpexRate {
+    /** traded beyond within 1 session: a of k (k = days with at least 1 session after them) */
+    a1: number;
+    k1: number;
+    /** within 5 sessions: a of k (k = days with at least 5 sessions after them) */
+    a5: number;
+    k5: number;
+    /** the base: the share of all other days traded beyond within 1 and 5 sessions, in percent; null without such days */
+    p1: number | null;
+    p5: number | null;
+}
+
+export interface OpexStats {
+    /** complete daily candles the counts were read from */
+    bars: number;
+    /** only red days counted (close below the previous close), on both sides: the last OPEX day was red */
+    redOnly: boolean;
+    low: OpexRate;
+    high: OpexRate;
+}
+
+/** The next monthly OPEX after the last complete candle. */
+export interface NextOpex {
+    day: string;
+    /** trading sessions from the last candle up to it (0 = the last candle is that day, before its close) */
+    sessions: number;
+    /** March, June, September or December */
+    quarterly: boolean;
+}
+
+/** The OPEX facts carried with the levels (GexLevels.opex, src/opex.ts opexInfo). */
+export interface OpexInfo {
+    /** the last complete OPEX day: its low and high are the levels */
+    last: OpexDay;
+    /** every complete OPEX day of the candles, oldest first (the Chart's vertical lines) */
+    days: OpexDay[];
+    /** older OPEX days whose low is not traded below yet, newest first (thinner lines on the Chart) */
+    olderUnswept: OpexDay[];
+    next: NextOpex;
+    stats: OpexStats;
+    /** SPX, NDX, RUT: the monthly options settle at the open of the OPEX day (AM settlement) */
+    amSettled: boolean;
 }
 
 /** A single OHLC candle (for the chart tab / providers/chart.ts). */

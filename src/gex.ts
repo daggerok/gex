@@ -1138,6 +1138,8 @@ export function computeGexLevels(quotes: readonly OptionQuote[], spot: number, s
         ...findSumNetGexLevels(profile, spot),
         maxPain: computeMaxPain(quotes),
         maxAbsGamma: findMaxAbsGamma(profile),
+        // read from the candles, not the chain: useGexLevels fills it (src/opex.ts)
+        opex: null,
         // Zero GEX: the owner's own per-strike sign-change method, an ADDITIONAL level next to the Gamma Flip above
         ...findZeroGex(profile, totalNetGex),
         // Sigma: strikes at +/- 1, 2, 3 % of spot and at +/- 1, 2, 3 statistical sigma (both modes, the UI picks one)

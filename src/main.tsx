@@ -839,9 +839,11 @@ import { accentOf, modeFromStorageEvent, useThemeController } from './theme';
 import type { ChainMeta, OptionQuote, Settings, TickerSuggestion } from './types';
 import { useGexQuotesByExp } from './gex-chain';
 import { useGexLevels } from './use-gex-levels';
+import { useOhlc } from './use-ohlc';
+import { opexSupported } from './opex';
 import { dataAge, dbg, errorText, estimateSpot, friendlyError, isAbortError, suggestionOnEnter } from './utils';
 import { DeskView } from './views/DeskView';
-import { CHART_RANGES, type ChartRange, DEFAULT_RANGE } from './views/chart-range';
+import { CHART_RANGES, type ChartRange, DEFAULT_RANGE, loadRangeFor } from './views/chart-range';
 import { loadChartRange, saveChartRange } from './chart-zoom-store';
 import type { GexMetric } from './views/GexView';
 
@@ -1702,13 +1704,18 @@ const App: React.FC = () => {
     }, [patchSettings]);
     // GexLevels computed ONCE here for the GEX tab's selection and shared by
     // the GEX and Chart tabs (plan 7.7 / 8.2) - no view recomputes them.
-    const gex = useGexLevels(spot, spotIsEstimated, gexQuotesByExp, selectedExps, meta?.symbol ?? '', settings.vixFuturesPricing);
-    // Strikes of the chain the levels come from, for the Chart tab: a custom level is put on the nearest strike
-    const chartStrikes = useMemo(() => Array.from(new Set(gex.quotes.map((q) => q.strike))).sort((a, b) => a - b), [gex.quotes]);
     // Chart tab range (plan 8.2), held here so it survives tab switches.
     // the range button chosen last stays after a refresh
     const [chartRange, setChartRangeState] = useState<ChartRange>(() => loadChartRange(CHART_RANGES, DEFAULT_RANGE));
     const setChartRange = useCallback((r: ChartRange) => { setChartRangeState(r); saveChartRange(r); }, []);
+    // The daily candles of the loaded symbol (src/use-ohlc.ts), held here and not in the Chart tab: the Chart draws them and
+    // useGexLevels reads the OPEX days from them for every tab. Live source: the proxy first, the cache after it; a backtest
+    // cuts them at its day and reads them as of its archived moment.
+    const asOfDate = asOf ? asOfDayOf(asOf.id) : null;
+    const ohlc = useOhlc(meta?.symbol ?? '', loadRangeFor(chartRange), chain[0] !== 'static' ? settings.proxyBase : '', asOfDate, chartRefresh);
+    const gex = useGexLevels(spot, spotIsEstimated, gexQuotesByExp, selectedExps, meta?.symbol ?? '', settings.vixFuturesPricing, ohlc.bars, asOf ? valuationTimeOf(asOf.id) : null);
+    // Strikes of the chain the levels come from, for the Chart tab: a custom level is put on the nearest strike
+    const chartStrikes = useMemo(() => Array.from(new Set(gex.quotes.map((q) => q.strike))).sort((a, b) => a - b), [gex.quotes]);
 
     // Onboarding preview: provider demo ticker, else jump to CACHE + AAPL.
     const onboardingPreview = useCallback(() => {
@@ -1907,6 +1914,7 @@ const App: React.FC = () => {
                             onSetAll={setSelectedExpsAndPersist}
                             colorTheme={settings.colorTheme}
                             shares={gex.oiShares}
+                            opexMarks={opexSupported(meta.symbol)}
                         />
                         <Tip text={tr('controls.resetTooltip')} wrapperClassName="inline-flex shrink-0">
                         <button
@@ -2032,9 +2040,8 @@ const App: React.FC = () => {
                         metrics={gexMetrics}
                         setMetrics={changeGexMetrics}
                         strikes={chartStrikes}
-                        asOfDate={asOf ? asOfDayOf(asOf.id) : null}
-                        liveCandles={chain[0] !== 'static'}
-                        refreshKey={chartRefresh}
+                        asOfDate={asOfDate}
+                        ohlc={ohlc}
                     />
                 </Suspense>
                 </div>

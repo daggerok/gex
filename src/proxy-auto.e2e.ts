@@ -85,9 +85,10 @@ async function main(): Promise<void> {
             const page = await pageWith(browser, { proxyBase: proxy.base, lastTicker: 'SPY', proxyAutoPoll: false });
             const local: string[] = [];
             page.on('request', (r) => { if (r.url().startsWith(proxy.base)) local.push(new URL(r.url()).pathname); });
+            // the candles load with the ticker on every tab (src/use-ohlc.ts, for the OPEX level), from the cache file
+            const cached = page.waitForResponse((r) => r.url().includes('/api/charts/'));
             await page.goto(site.url);
             await waitLabel(page, /^CACHE \d{4}-\d{2}-\d{2}$/, 'Auto off, proxy up');
-            const cached = page.waitForResponse((r) => r.url().includes('/api/charts/'));
             await page.getByRole('button', { name: 'Chart' }).first().click();
             await cached;
             await page.getByRole('button', { name: 'Desk' }).first().click();

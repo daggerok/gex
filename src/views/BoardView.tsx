@@ -12,6 +12,7 @@ import { BOARD_COLUMNS, type Board, type BoardColumn, type BoardRow, type NetGex
 import { BOARD_CUP } from '../gex-colors';
 import { LEVEL_LABEL_SEPARATOR, levelMarksByStrike, type LevelLabelItem } from '../level-labels';
 import { useI18n } from '../i18n';
+import { opexSideLabel } from '../opex-view';
 import { LEVEL_CHART_LABEL_KEY, levelLabelItems, sigmaMode, useLevelPrefs } from '../level-prefs';
 import { netGexView, signColor, useMetricColors, type GexMetric } from '../metric-prefs';
 import type { ScrollMarkRow } from '../scroll-marks';
@@ -145,7 +146,7 @@ export const BoardView: React.FC<{
     // the enabled levels on their (nearest) strikes, with the chart's level names and colours (level-labels.ts)
     const marks = React.useMemo(() => {
         if (!board) return new Map<number, LevelLabelItem[]>();
-        const items = levelLabelItems({ levels, selected: selectedLevels, colors: levelColors, showMaxAg: metrics.includes('absoluteGamma'), sigma: sigmaView, label: (k) => tr(LEVEL_CHART_LABEL_KEY[k]), customLevels });
+        const items = levelLabelItems({ levels, selected: selectedLevels, colors: levelColors, showMaxAg: metrics.includes('absoluteGamma'), sigma: sigmaView, label: (k) => tr(LEVEL_CHART_LABEL_KEY[k]), opexText: opexSideLabel(tr), customLevels });
         return levelMarksByStrike(items, board.rows.map((r) => r.strike));
     }, [board, levels, selectedLevels, levelColors, metrics, sigmaView, tr, customLevels]);
 
