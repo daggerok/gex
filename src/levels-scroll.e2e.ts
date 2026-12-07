@@ -9,7 +9,7 @@ import { noProxy, startTestSite } from './e2e-site';
 // should have similar < and > as we have in expirations panel"): no visible scrollbar; a fade and a < / > button only on
 // the side(s) with hidden chips; > brings the first hidden chip on the right fully into view, < the last hidden one on the
 // left; a vertical mouse wheel scrolls the row sideways; the panel keeps its height; on the Desk the panel is disabled
-// (inert) and the toolbar row keeps the same box as on the GEX tab. Every wait is on a condition, never a fixed sleep.
+// (inert) and the toolbar row keeps the same box as on the GEX tab; OPEX Low and OPEX High are two chips in two colours. Every wait is on a condition, never a fixed sleep.
 // 1024 light and 390 dark (both too narrow for all level chips). Run: `bun run test:e2e levels-scroll`.
 // ============================================================================
 
@@ -98,6 +98,13 @@ async function main(): Promise<void> {
             assert.equal(s0.scrollbar, 0, `${at}: no horizontal scrollbar under the chips`);
             assert.deepEqual([s0.prev, s0.next], [0, 1], `${at}: at the left end only > shows`);
             assert.ok(/transparent|rgba\(0, 0, 0, 0\)/.test(s0.mask) && !/^linear-gradient\(to right, (transparent|rgba\(0, 0, 0, 0\))/.test(s0.mask), `${at}: only the right side fades (${s0.mask})`);
+
+            // ---- OPEX Low and OPEX High are two chips of the row, each with its own colour (2026-12-07) ----
+            const opexChips = await page.evaluate((sel) => Array.from(document.querySelectorAll(`${sel} [role=button]`))
+                .filter((c) => /^OPEX (Low|High)/.test((c.textContent ?? '').trim()))
+                .map((c) => ({ text: (c.textContent ?? '').trim(), color: (c.querySelector('input[type=color]') as HTMLInputElement | null)?.value ?? '' })), ROW);
+            assert.deepEqual(opexChips.map((c) => c.text), ['OPEX Low', 'OPEX High'], `${at}: the two OPEX chips (${JSON.stringify(opexChips)})`);
+            assert.notEqual(opexChips[0].color, opexChips[1].color, `${at}: in two colours`);
 
             // ---- the > button has the app's tooltip ----
             const next = page.locator('[data-levels-scroll="next"]');

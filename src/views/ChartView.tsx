@@ -13,7 +13,7 @@ import {
     type ISeriesApi,
     type UTCTimestamp,
 } from 'lightweight-charts';
-import { OPEX_MARK_TEXT, type PriceLevelKey } from '../gex-colors';
+import { OPEX_DAY_COLOR, OPEX_MARK_TEXT, type PriceLevelKey } from '../gex-colors';
 import { chartLabelsWithSigma } from '../level-labels';
 import { ToolbarRow } from '../components/ToolbarRow';
 import { useMetricColors, type GexMetric } from '../metric-prefs';
@@ -153,7 +153,7 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
     // price lines without a line, so they stack with the other level labels
     const sigmaView = sigmaMode.use();
     const segmentsRef = useRef<RightSegments | null>(null);
-    // OPEX (the `opex` chip): its price lines, their prices for the autoscale, and the vertical marks of the OPEX days
+    // OPEX (the OPEX Low and OPEX High chips): their price lines, their prices for the autoscale, and the vertical marks of the OPEX days
     const opexLinesRef = useRef<IPriceLine[]>([]);
     const opexPricesRef = useRef<number[]>([]);
     const dayMarksRef = useRef<DayMarks | null>(null);
@@ -398,20 +398,22 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
         chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
     }, [levels, tr, hasSymbol, selectedLevels, levelColors, agEnabled, zeroArea, sigmaView, barCount]);
 
-    // ---- OPEX (src/opex.ts, read from these candles in useGexLevels): the low and the high of the last OPEX day, the older
-    // lows not traded below yet, a vertical at every past OPEX day with its ±5-session mark and one at the next OPEX day ----
+    // ---- OPEX (src/opex.ts, read from these candles in useGexLevels): OPEX Low draws the low of the last OPEX day and the older
+    // lows not traded below yet, OPEX High the high of the last OPEX day, each in its own colour; with either on, a vertical at
+    // every past OPEX day with its ±5-session mark and one at the next OPEX day, in the neutral OPEX_DAY_COLOR ----
     const opex = levels?.opex ?? null;
-    const opexOn = selectedLevels.includes('opex');
+    const opexLowOn = selectedLevels.includes('opexLow');
+    const opexHighOn = selectedLevels.includes('opexHigh');
     useEffect(() => {
         const series = seriesRef.current;
         const el = containerRef.current;
         if (!series) return;
         for (const line of opexLinesRef.current) series.removePriceLine(line);
-        const shown = opexOn && opex && barCount ? opex : null;
-        const lines = shown ? opexChartLines(shown, tr, lang) : [];
+        const shown = (opexLowOn || opexHighOn) && opex && barCount ? opex : null;
+        const lines = shown ? opexChartLines(shown, tr, lang, { low: opexLowOn, high: opexHighOn }) : [];
         opexLinesRef.current = lines.map((l) => series.createPriceLine({
             price: l.price,
-            color: levelColors.opex,
+            color: l.side === 'low' ? levelColors.opexLow : levelColors.opexHigh,
             lineWidth: l.older ? OPEX_OLDER_LINE_WIDTH : OPEX_LINE_WIDTH,
             lineStyle: l.older ? LineStyle.Dashed : LineStyle.LargeDashed,
             axisLabelVisible: true,
@@ -419,15 +421,17 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
         }));
         opexPricesRef.current = lines.map((l) => l.price);
         const marks = shown ? opexChartMarks(shown, barCount - 1, nextOpexLabel(shown, tr, lang)) : [];
-        dayMarksRef.current?.set(marks.length ? { marks, color: levelColors.opex, textColor: OPEX_MARK_TEXT } : null);
+        dayMarksRef.current?.set(marks.length ? { marks, color: OPEX_DAY_COLOR, textColor: OPEX_MARK_TEXT } : null);
         // for the browser checks (the lines and the marks are drawn on a canvas)
         if (el) {
             el.dataset.opexLines = String(lines.length);
+            el.dataset.opexLow = String(lines.filter((l) => l.side === 'low').length);
+            el.dataset.opexHigh = String(lines.filter((l) => l.side === 'high').length);
             el.dataset.opexMarks = String(marks.length);
             el.dataset.opexNext = shown ? shown.next.day : '';
         }
         chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
-    }, [opex, opexOn, levelColors.opex, barCount, tr, lang, hasSymbol]);
+    }, [opex, opexLowOn, opexHighOn, levelColors.opexLow, levelColors.opexHigh, barCount, tr, lang, hasSymbol]);
 
     // ---- Custom level price lines ----
     useEffect(() => {

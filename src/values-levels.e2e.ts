@@ -14,7 +14,7 @@ import { freezeClock, noProxy, startTestSite } from './e2e-site';
 // Run: `bun run test:e2e values-levels`.
 // ============================================================================
 
-const ALL_LEVELS = JSON.stringify(Object.fromEntries(['netGexPlus', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxNetGex', 'minNetGex', 'gammaFlip', 'zeroGex', 'spot', 'maxPain', 'maxAbsGamma', 'sigma', 'opex'].map((k) => [k, true])));
+const ALL_LEVELS = JSON.stringify(Object.fromEntries(['netGexPlus', 'netGexMinus', 'sumNetGexPlus', 'sumNetGexMinus', 'maxNetGex', 'minNetGex', 'gammaFlip', 'zeroGex', 'spot', 'maxPain', 'maxAbsGamma', 'sigma', 'opexLow', 'opexHigh'].map((k) => [k, true])));
 
 async function open(page: Page, url: string, valuesOpen: boolean): Promise<void> {
     await noProxy(page);
