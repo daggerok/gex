@@ -69,8 +69,10 @@ export function opexTooltip(info: OpexInfo | null | undefined, side: 'low' | 'hi
     return lines.join('\n\n');
 }
 
-/** The names of the OPEX lines, "OPEX low" and "OPEX high" (level-prefs.ts levelLabelItems `opexText`). */
-export const opexSideLabel = (tr: Tr) => (side: 'low' | 'high'): string => tr(side === 'low' ? 'gex.chart.opexLow' : 'gex.chart.opexHigh');
+/** The name of an OPEX side with its day, the same title the Chart gives it: "OPEX Low Nov 20" (owner 2026-12-07: on the Board and
+ *  the GEX chart too, not just "OPEX low"; "OPEX Low", capital L). */
+export const opexSideLabel = (tr: Tr, lang: string) => (side: 'low' | 'high', day: string): string =>
+    `${tr(side === 'low' ? 'gex.chart.opexLow' : 'gex.chart.opexHigh')} ${opexDate(day, lang)}`;
 
 /** "OPEX Dec 18 · 3W": the label of the next OPEX day (3W = the quarterly one, March, June, September, December). */
 export function nextOpexLabel(info: OpexInfo, tr: Tr, lang: string): string {
@@ -108,7 +110,7 @@ export interface OpexSegment {
     hit: OpexHit | null;
     /** sessions after the OPEX day up to the last candle */
     sessionsSince: number;
-    /** "OPEX low Mar 20" */
+    /** "OPEX Low Mar 20" */
     title: string;
     /** carries an axis label: not taken and among the OPEX_AXIS_LABELS_PER_SIDE nearest to the last close of its side */
     label: boolean;
@@ -142,7 +144,7 @@ export function opexChartSegments(info: OpexInfo, sides: { low: boolean; high: b
 
 /**
  * The hover text of an OPEX segment, one fact per line (owner 2026-12-07):
- *   OPEX low Apr 17 / price: 644.07 / sessions: 1 / taken: Apr 20 (sessions above taken, owner)
+ *   OPEX Low Apr 17 / price: 644.07 / sessions: 1 / taken: Apr 20 (sessions above taken, owner)
  * Not taken: "taken: no" and the sessions since the OPEX day.
  */
 export function opexSegmentText(seg: OpexSegment, tr: Tr, lang: string): string {

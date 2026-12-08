@@ -295,7 +295,7 @@ export function levelLabelItems(opts: {
     sigma: SigmaMode;
     label: (key: ToggleableLevelKey) => string;
     /** the names of the OPEX low and high lines ("OPEX low", "OPEX high") */
-    opexText?: (side: 'low' | 'high') => string;
+    opexText?: (side: 'low' | 'high', day: string) => string;
     customLevels?: readonly CustomLevel[];
 }): LevelLabelItem[] {
     const out: LevelLabelItem[] = [];
@@ -310,7 +310,7 @@ export function levelLabelItems(opts: {
             const last = opts.levels?.opex?.last;
             if (!last) continue;
             const side = key === 'opexLow' ? 'low' : 'high';
-            out.push({ key: `opex:${side}`, value: side === 'low' ? last.low : last.high, text: opts.opexText ? opts.opexText(side) : opts.label(key), color: opts.colors[key] });
+            out.push({ key: `opex:${side}`, value: side === 'low' ? last.low : last.high, text: opts.opexText ? opts.opexText(side, last.day) : opts.label(key), color: opts.colors[key] });
             continue;
         }
         const value = levelPrice(opts.levels, key);

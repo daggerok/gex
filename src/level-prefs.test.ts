@@ -243,8 +243,8 @@ describe('levelLabelItems', () => {
 
   test('OPEX Low and OPEX High: each its own line in its own colour, only while it is on; none without the candles', () => {
     const withOpex = { ...levels, opex: opexAt(96.5, 104) } as GexLevels;
-    const items = levelLabelItems({ levels: withOpex, selected: ['opexLow', 'opexHigh'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k.toUpperCase(), opexText: (side) => `OPEX ${side}` });
-    expect(items.map((i) => [i.key, i.value, i.text, i.color])).toEqual([['opex:low', 96.5, 'OPEX low', colors.opexLow], ['opex:high', 104, 'OPEX high', colors.opexHigh]]);
+    const items = levelLabelItems({ levels: withOpex, selected: ['opexLow', 'opexHigh'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k.toUpperCase(), opexText: (side, day) => `OPEX ${side} ${day}` });
+    expect(items.map((i) => [i.key, i.value, i.text, i.color])).toEqual([['opex:low', 96.5, `OPEX low ${withOpex.opex!.last.day}`, colors.opexLow], ['opex:high', 104, `OPEX high ${withOpex.opex!.last.day}`, colors.opexHigh]]);
     expect(colors.opexLow).not.toBe(colors.opexHigh);
     expect(levelLabelItems({ levels: withOpex, selected: ['opexHigh'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k }).map((i) => [i.key, i.text])).toEqual([['opex:high', 'opexHigh']]);
     expect(levelLabelItems({ levels: withOpex, selected: ['opexLow'], colors, showMaxAg: false, sigma: 'pct', label: (k) => k }).map((i) => i.key)).toEqual(['opex:low']);

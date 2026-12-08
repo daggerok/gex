@@ -118,7 +118,7 @@ export const BoardView: React.FC<{
     colorTheme: Settings['colorTheme'];
     spotEstimated?: boolean;
 }> = ({ symbol, board, selectedExps, levels, metrics, setMetrics, colorTheme, spotEstimated = false }) => {
-    const { t: tr } = useI18n();
+    const { t: tr, lang } = useI18n();
     const colors = useMetricColors();
     // the peak and runner-up cups: gold and silver per theme, not the sign colours (owner 2026-10-26)
     const theme = useDarkClass() ? 'dark' : 'light';
@@ -146,7 +146,7 @@ export const BoardView: React.FC<{
     // the enabled levels on their (nearest) strikes, with the chart's level names and colours (level-labels.ts)
     const marks = React.useMemo(() => {
         if (!board) return new Map<number, LevelLabelItem[]>();
-        const items = levelLabelItems({ levels, selected: selectedLevels, colors: levelColors, showMaxAg: metrics.includes('absoluteGamma'), sigma: sigmaView, label: (k) => tr(LEVEL_CHART_LABEL_KEY[k]), opexText: opexSideLabel(tr), customLevels });
+        const items = levelLabelItems({ levels, selected: selectedLevels, colors: levelColors, showMaxAg: metrics.includes('absoluteGamma'), sigma: sigmaView, label: (k) => tr(LEVEL_CHART_LABEL_KEY[k]), opexText: opexSideLabel(tr, lang), customLevels });
         return levelMarksByStrike(items, board.rows.map((r) => r.strike));
     }, [board, levels, selectedLevels, levelColors, metrics, sigmaView, tr, customLevels]);
 
