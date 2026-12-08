@@ -3,8 +3,8 @@ import * as React from 'react';
 import { Tip } from './Tip';
 
 // ============================================================================
-// The two cells of a level row on the GEX tab: its name (colour dot + label) and its strike (value, suffix, tooltip). One
-// look for the sidebar Levels card and the Level / Strike columns of the Values table (src/level-rows.ts builds the rows).
+// The two cells of a level row in the GEX sidebar Levels card: its name (colour dot + label) and its strike (value, suffix,
+// tooltip). src/level-rows.ts builds the rows.
 // ============================================================================
 
 /** Colour dot and label of a level, in the muted label colour. */
