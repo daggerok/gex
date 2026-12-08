@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 /// <reference types="node" />
 import { describe, expect, test } from 'bun:test';
-import { AG_DOT_HOVER_RING, AG_DOT_STROKE_WIDTH, BOARD_CUP, CUSTOM_LEVEL_COLOR, DEFAULT_LEVEL_COLORS, DEFAULT_METRIC_COLORS, GEX_BAR_COLORS, GEX_LEVEL_COLORS, mergeLevelColors, OLD_OPEX_DEFAULT_COLOR, OPEX_DAY_COLOR, OPEX_MARK_TEXT, type GexLevelKey } from './gex-colors';
+import { AG_DOT_HOVER_RING, AG_DOT_STROKE_WIDTH, BOARD_CUP, CUSTOM_LEVEL_COLOR, DEFAULT_LEVEL_COLORS, DEFAULT_METRIC_COLORS, GEX_BAR_COLORS, GEX_LEVEL_COLORS, mergeLevelColors, OLD_OPEX_DEFAULT_COLOR, OLD_OPEX_LOW_DEFAULT_COLOR, OPEX_DAY_COLOR, OPEX_MARK_TEXT, type GexLevelKey } from './gex-colors';
 
 describe('mergeLevelColors: saved colors survive the level key rename', () => {
   test('nothing saved or garbage -> defaults', () => {
@@ -35,6 +35,11 @@ describe('OPEX Low and OPEX High: the one old `opex` colour splits into two (202
     expect([out.opexLow, out.opexHigh]).toEqual([DEFAULT_LEVEL_COLORS.opexLow, DEFAULT_LEVEL_COLORS.opexHigh]);
     expect(mergeLevelColors({ opex: '#A3E635' }).opexLow).toBe(DEFAULT_LEVEL_COLORS.opexLow); // any case
   });
+  test('an OPEX Low still at its PR 290 default lime takes the new red default, a picked one stays', () => {
+    expect(mergeLevelColors({ ...DEFAULT_LEVEL_COLORS, opexLow: OLD_OPEX_LOW_DEFAULT_COLOR }).opexLow).toBe('#dc2626');
+    expect(mergeLevelColors({ opexLow: '#65A30D' }).opexLow).toBe('#dc2626'); // any case
+    expect(mergeLevelColors({ opexLow: '#123456' }).opexLow).toBe('#123456');
+  });
   test('a picked `opex` colour goes to both', () => {
     const out = mergeLevelColors({ opex: '#123456' });
     expect([out.opexLow, out.opexHigh]).toEqual(['#123456', '#123456']);
@@ -59,8 +64,8 @@ describe('OPEX colours: readable and apart from everything else', () => {
   const dist = (a: string, b: string) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i]!));
   const opex: GexLevelKey[] = ['opexLow', 'opexHigh'];
 
-  test('lime-600 and cyan-600, different from each other', () => {
-    expect([GEX_LEVEL_COLORS.opexLow.hex, GEX_LEVEL_COLORS.opexHigh.hex]).toEqual(['#65a30d', '#0891b2']);
+  test('red-600 and cyan-600, different from each other', () => {
+    expect([GEX_LEVEL_COLORS.opexLow.hex, GEX_LEVEL_COLORS.opexHigh.hex]).toEqual(['#dc2626', '#0891b2']);
     expect(DEFAULT_LEVEL_COLORS.opexLow).not.toBe(DEFAULT_LEVEL_COLORS.opexHigh);
   });
   test('3:1 or more (WCAG 1.4.11) on the white and the slate-800 card', () => {
@@ -69,7 +74,7 @@ describe('OPEX colours: readable and apart from everything else', () => {
   test('apart from every other level, metric and custom colour, never a sign colour', () => {
     const others = [
       ...(Object.keys(GEX_LEVEL_COLORS) as GexLevelKey[]).filter((k) => !opex.includes(k)).map((k) => GEX_LEVEL_COLORS[k].hex),
-      ...Object.values(DEFAULT_METRIC_COLORS), CUSTOM_LEVEL_COLOR.hex, OPEX_DAY_COLOR, OLD_OPEX_DEFAULT_COLOR,
+      ...Object.values(DEFAULT_METRIC_COLORS), CUSTOM_LEVEL_COLOR.hex, OPEX_DAY_COLOR, OLD_OPEX_DEFAULT_COLOR, OLD_OPEX_LOW_DEFAULT_COLOR,
     ];
     for (const k of opex) for (const o of others) expect(dist(GEX_LEVEL_COLORS[k].hex, o)).toBeGreaterThan(40);
     expect(dist(GEX_LEVEL_COLORS.opexLow.hex, GEX_LEVEL_COLORS.opexHigh.hex)).toBeGreaterThan(40);

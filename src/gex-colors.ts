@@ -52,7 +52,7 @@ export const GEX_LEVEL_COLORS: Record<GexLevelKey, GexLevelColor> = {
     // OPEX low and OPEX high (from the candles, not from the chain; src/opex.ts), two levels with their own colours (owner
     // 2026-12-07: "Opex Highs and Opex Lows should have different colors"): readable on the white and the slate-800 card
     // (3:1 or more, gex-colors.test.ts), apart from every other level, metric and custom colour, never the sign colours
-    opexLow: { hex: '#65a30d', dot: 'bg-lime-600' },     // lime-600
+    opexLow: { hex: '#dc2626', dot: 'bg-red-600' },      // red-600 (owner 2026-12-07: "some reddish color"; was lime-600 in PR 290), dotted on the Chart
     opexHigh: { hex: '#0891b2', dot: 'bg-cyan-600' },    // cyan-600
     // Sigma levels (all six, both modes): one grey, readable on the white and the dark card (owner 2026-10-25: grey and
     // dotted, 1σ / 2σ / 3σ told apart by their labels only)
@@ -238,9 +238,12 @@ export const LEGACY_LEVEL_COLOR_KEYS: Readonly<Record<string, GexLevelKey | read
  *  have it stored without ever picking it: stored as is, it is not a choice and the two new levels take their own defaults. */
 export const OLD_OPEX_DEFAULT_COLOR = '#a3e635';
 
+/** The default colour of OPEX Low in PR 290 (lime-600), replaced by red-600 the same day: stored as is, it is not a choice either. */
+export const OLD_OPEX_LOW_DEFAULT_COLOR = '#65a30d';
+
 /** Merges saved colors over the defaults, mapping legacy keys to their new names
  *  (a value saved under the new key wins over one under the legacy key; an `opex` colour still at its old default is not
- *  carried over). */
+ *  carried over, nor an `opexLow` still at its PR 290 default lime). */
 export function mergeLevelColors(parsed: unknown): LevelColorSet {
     const out: LevelColorSet = { ...DEFAULT_LEVEL_COLORS };
     if (!parsed || typeof parsed !== 'object') return out;
@@ -252,7 +255,10 @@ export function mergeLevelColors(parsed: unknown): LevelColorSet {
         for (const newKey of typeof newKeys === 'string' ? [newKeys] : newKeys) out[newKey] = value;
     }
     for (const key of Object.keys(DEFAULT_LEVEL_COLORS) as GexLevelKey[]) {
-        if (typeof saved[key] === 'string') out[key] = saved[key] as string;
+        const value = saved[key];
+        if (typeof value !== 'string') continue;
+        if (key === 'opexLow' && value.toLowerCase() === OLD_OPEX_LOW_DEFAULT_COLOR) continue;
+        out[key] = value;
     }
     return out;
 }

@@ -140,10 +140,16 @@ export function opexChartSegments(info: OpexInfo, sides: { low: boolean; high: b
     return out;
 }
 
-/** The hover text of an OPEX segment: "OPEX low Mar 20 · 472.91 · taken Mar 23, 1 session" or "... · not taken, 180 sessions". */
+/**
+ * The hover text of an OPEX segment, one fact per line (owner 2026-12-07):
+ *   OPEX low Apr 17 / price: 644.07 / sessions: 1 / taken: Apr 20 (sessions above taken, owner)
+ * Not taken: "taken: no" and the sessions since the OPEX day.
+ */
 export function opexSegmentText(seg: OpexSegment, tr: Tr, lang: string): string {
-    const state = seg.hit
-        ? tr('opex.seg.taken', { day: opexDate(seg.hit.day, lang), sessions: sessionsText(seg.hit.sessions, tr, lang), n: seg.hit.sessions })
-        : tr('opex.seg.open', { sessions: sessionsText(seg.sessionsSince, tr, lang), n: seg.sessionsSince });
-    return `${seg.title} · ${fmt(seg.price)} · ${state}`;
+    return [
+        seg.title,
+        `${tr('opex.seg.price')}: ${fmt(seg.price)}`,
+        `${tr('opex.seg.sessions')}: ${seg.hit ? seg.hit.sessions : seg.sessionsSince}`,
+        `${tr('opex.seg.taken')}: ${seg.hit ? opexDate(seg.hit.day, lang) : tr('opex.seg.no')}`,
+    ].join('\n');
 }

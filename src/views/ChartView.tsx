@@ -70,11 +70,13 @@ const APPLE = isApplePlatform();
 const LEVEL_LINE_WIDTH = 1;
 const SIGMA_LINE_WIDTH = 2;
 const CUSTOM_LINE_WIDTH = 2;
-/** OPEX low and high segments (owner 2026-12-07, src/opex-view.ts opexChartSegments): one not taken yet 2 px in full colour to
+/** OPEX low and high segments (owner 2026-12-07, src/opex-view.ts opexChartSegments), dotted: one not taken yet 2 px in full colour to
  *  the right edge, a taken one 1 px at OPEX_TAKEN_ALPHA up to the candle that took it, with a small tick there. */
 const OPEX_OPEN_WIDTH = 2;
 const OPEX_TAKEN_WIDTH = 1;
 const OPEX_TAKEN_ALPHA = 0.45;
+/** Both OPEX segments are dotted (owner 2026-12-07: "lets use dotted lines for opex"): a dot of the line width, a gap twice that. */
+const opexDots = (width: number): number[] => [width, width * 2];
 const LEVEL_LINES: Array<{ key: PriceLevelKey; label: string; secondary?: boolean }> = [
     { key: 'maxNetGex', label: 'gex.level.maxNetGex' },
     { key: 'netGexPlus', label: 'gex.level.netGexPlus', secondary: true },
@@ -433,8 +435,8 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
         const minTakenPx = opexDensity(0).minTakenPx;
         opexSegsRef.current = segs;
         opexSegmentsRef.current?.set(segs.map((g): PriceSegment => g.hit
-            ? { id: g.id, price: g.price, from: g.from, to: g.to, color: colorOf(g), width: OPEX_TAKEN_WIDTH, alpha: OPEX_TAKEN_ALPHA, endTick: true, minPx: minTakenPx }
-            : { id: g.id, price: g.price, from: g.from, to: null, color: colorOf(g), width: OPEX_OPEN_WIDTH }));
+            ? { id: g.id, price: g.price, from: g.from, to: g.to, color: colorOf(g), width: OPEX_TAKEN_WIDTH, alpha: OPEX_TAKEN_ALPHA, endTick: true, minPx: minTakenPx, dash: opexDots(OPEX_TAKEN_WIDTH) }
+            : { id: g.id, price: g.price, from: g.from, to: null, color: colorOf(g), width: OPEX_OPEN_WIDTH, dash: opexDots(OPEX_OPEN_WIDTH) }));
         opexLinesRef.current = segs.filter((g) => g.label).map((g) => series.createPriceLine({
             price: g.price,
             color: colorOf(g),
@@ -452,6 +454,7 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
         if (el) {
             el.dataset.opexOpen = String(segs.filter((g) => !g.hit).length);
             el.dataset.opexTaken = String(segs.filter((g) => g.hit).length);
+            el.dataset.opexDash = opexDots(OPEX_OPEN_WIDTH).join(',');
             el.dataset.opexLabels = String(opexLinesRef.current.length);
             el.dataset.opexLow = String(segs.filter((g) => g.side === 'low').length);
             el.dataset.opexHigh = String(segs.filter((g) => g.side === 'high').length);
@@ -674,8 +677,8 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
                     {opexHover && (
                         <div
                             data-opex-hover-text
-                            className="pointer-events-none absolute z-10 whitespace-nowrap rounded border border-slate-200 bg-white/95 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-slate-800 shadow-sm dark:border-slate-600 dark:bg-slate-800/95 dark:text-slate-100"
-                            style={{ left: opexHover.x + (opexHover.right ? -12 : 12), top: opexHover.y - 26, transform: opexHover.right ? 'translateX(-100%)' : undefined }}
+                            className="pointer-events-none absolute z-10 whitespace-pre rounded border border-slate-200 bg-white/95 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-slate-800 shadow-sm dark:border-slate-600 dark:bg-slate-800/95 dark:text-slate-100"
+                            style={{ left: opexHover.x + (opexHover.right ? -12 : 12), top: opexHover.y - 10, transform: opexHover.right ? 'translate(-100%, -100%)' : 'translateY(-100%)' }}
                         >
                             {opexHover.text}
                         </div>

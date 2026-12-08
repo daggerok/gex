@@ -106,15 +106,14 @@ describe('OPEX on the Chart', () => {
         expect(opexChartSegments(info(), { low: true, high: true }, 620, en, 'en').filter((g) => g.label).every((g) => g.hit === null)).toBe(true);
     });
 
-    test('the hover text: day, price and when it was taken, en and ru', () => {
+    test('the hover text: one fact per line (day, price, sessions, taken), en and ru', () => {
         const segs = opexChartSegments(info(), { low: true, high: true }, 620, en, 'en');
-        expect(opexSegmentText(segs[1], en, 'en')).toBe('OPEX low Oct 16 · 590.00 · taken Oct 21, 3 sessions');
-        expect(opexSegmentText(segs[0], en, 'en')).toBe('OPEX low Sep 18 · 570.00 · not taken, 50 sessions');
-        expect(opexSegmentText(segs[3], en, 'en')).toBe('OPEX high Sep 18 · 600.00 · taken Sep 19, 1 session');
+        expect(opexSegmentText(segs[1], en, 'en')).toBe('OPEX low Oct 16\nprice: 590.00\nsessions: 3\ntaken: Oct 21');
+        expect(opexSegmentText(segs[0], en, 'en')).toBe('OPEX low Sep 18\nprice: 570.00\nsessions: 50\ntaken: no');
+        expect(opexSegmentText(segs[3], en, 'en')).toBe('OPEX high Sep 18\nprice: 600.00\nsessions: 1\ntaken: Sep 19');
         const ruSegs = opexChartSegments(info(), { low: true, high: false }, 620, ru, 'ru');
-        expect(opexSegmentText(ruSegs[1], ru, 'ru')).toContain('пробит');
-        expect(opexSegmentText(ruSegs[1], ru, 'ru')).toContain('на 3-й сессии');
-        expect(opexSegmentText(ruSegs[0], ru, 'ru')).toContain('не пробит, 50 сессий');
+        expect(opexSegmentText(ruSegs[1], ru, 'ru').split('\n').slice(1)).toEqual(['цена: 590.00', 'сессий: 3', expect.stringMatching(/^пробит: /)]);
+        expect(opexSegmentText(ruSegs[0], ru, 'ru').split('\n').slice(2)).toEqual(['сессий: 50', 'пробит: нет']);
         for (const t of [opexSegmentText(segs[0], en, 'en'), opexSegmentText(ruSegs[0], ru, 'ru')]) {
             for (const word of ['magnet', 'target', 'likely', 'tends']) expect(t.toLowerCase()).not.toContain(word);
         }
