@@ -111,7 +111,7 @@ async function main(): Promise<void> {
         assert.ok(longest, 'an OPEX segment on screen');
         const ebox = (await chartEl.boundingBox())!;
         await longPress({ x: ebox.x + (longest[0] + longest[1]) / 2, y: ebox.y + longest[2] }, 80);
-        assert.match((await chartEl.getAttribute('data-opex-hover')) ?? '', /^OPEX (low|high) /, 'a tap on an OPEX segment shows its text');
+        assert.match((await chartEl.getAttribute('data-opex-hover')) ?? '', /^OPEX (Low|High) /, 'a tap on an OPEX segment shows its text');
         assert.equal(await editor(page).count(), 0, 'the tap opens no editor');
 
         assert.deepEqual(errors, [], 'no page errors');

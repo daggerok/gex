@@ -89,19 +89,19 @@ async function main(): Promise<void> {
 
         // ---- hover: the crosshair on a segment shows its day, price and state ----
         const hover = await findHover(page, chart);
-        assert.match(hover, /^OPEX (low|high) [A-Z][a-z]{2} \d{1,2}\nprice: [\d,]+\.\d\d\nsessions: \d+\ntaken: (no|[A-Z][a-z]{2} \d{1,2})$/, `the hover text, one fact per line (${hover})`);
+        assert.match(hover, /^OPEX (Low|High) [A-Z][a-z]{2} \d{1,2}\nprice: [\d,]+\.\d\d\nsessions: \d+\ntaken: (no|[A-Z][a-z]{2} \d{1,2})$/, `the hover text, one fact per line (${hover})`);
         assert.equal(await page.locator('[data-opex-hover-text]').innerText(), hover, 'the text is shown by the pointer');
         await page.mouse.move(5, 5);
 
         // ---- each chip's tooltip states its own side and the next OPEX ----
         const lowTip = await tipOf(lowChip);
-        assert.match(lowTip, /OPEX low [\d.]+ \(Oct 16, [+-][\d.]+%\)/, `the low with its day and change (${lowTip})`);
+        assert.match(lowTip, /OPEX Low [\d.]+ \(Oct 16, [+-][\d.]+%\)/, `the low with its day and change (${lowTip})`);
         assert.match(lowTip, /within 5 sessions \d+ of \d+; any (red )?day's low: [\d.]+% and [\d.]+%/, 'the counts next to the base');
         assert.match(lowTip, /Next OPEX Nov 20, in \d+ sessions/, 'the next OPEX day');
-        assert.doesNotMatch(lowTip, /OPEX high/, 'the low chip does not repeat the high');
+        assert.doesNotMatch(lowTip, /OPEX High/, 'the low chip does not repeat the high');
         const highTip = await tipOf(highChip);
-        assert.match(highTip, /OPEX high [\d.]+ \(Oct 16/, `the high with its day (${highTip})`);
-        assert.doesNotMatch(highTip, /OPEX low/, 'the high chip does not repeat the low');
+        assert.match(highTip, /OPEX High [\d.]+ \(Oct 16/, `the high with its day (${highTip})`);
+        assert.doesNotMatch(highTip, /OPEX Low/, 'the high chip does not repeat the low');
 
         // ---- switched off one by one: each removes only its own lines, the verticals stay while either is on ----
         await highChip.click();
@@ -130,13 +130,13 @@ async function main(): Promise<void> {
 
         // ---- Board: each chip marks its own rows ----
         await tab('Board');
-        const board = () => page.locator('[data-board]').innerText();
-        assert.match(await board(), /OPEX low/, 'the Board marks the OPEX low row');
-        assert.match(await board(), /OPEX high/, 'the Board marks the OPEX high row');
+        const board = () => page.locator('[data-board-scroll]').innerText(); // the table only: the chips above say OPEX Low and OPEX High too
+        assert.match(await board(), /OPEX Low/, 'the Board marks the OPEX low row');
+        assert.match(await board(), /OPEX High/, 'the Board marks the OPEX high row');
         await highChip.click();
         await page.waitForTimeout(400);
-        assert.doesNotMatch(await board(), /OPEX high/, 'High off: no OPEX high mark on the Board');
-        assert.match(await board(), /OPEX low/, 'High off: the low mark stays');
+        assert.doesNotMatch(await board(), /OPEX High/, 'High off: no OPEX high mark on the Board');
+        assert.match(await board(), /OPEX Low/, 'High off: the low mark stays');
         await highChip.click();
 
         // ---- 390 px: the segments and their counts on a phone ----

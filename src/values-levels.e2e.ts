@@ -60,7 +60,7 @@ async function main(): Promise<void> {
                 assert.match(r.strike, /^[\d,]+\.\d\d|^-$/, `${size}: row ${r.id} shows its strike (${r.strike})`);
                 assert.ok(r.net.length > 0, `${size}: row ${r.id} shows its Net GEX`);
             }
-            assert.ok(rows.some((r) => r.id === 'opex:low' && /^OPEX low/.test(r.level)), `${size}: the OPEX low row`);
+            assert.ok(rows.some((r) => r.id === 'opex:low' && /^OPEX Low /.test(r.level)), `${size}: the OPEX low row`);
             assert.ok(rows.some((r) => /^Sigma/.test(r.level)), `${size}: Sigma rows`);
             const strikes = rows.map((r) => Number(r.strike.split(' ')[0].replace(/,/g, ''))).filter((n) => Number.isFinite(n));
             assert.deepEqual(strikes, [...strikes].sort((a, b) => b - a), `${size}: highest strike first`);

@@ -1909,7 +1909,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                         // never clash and every level stays visible.
                                         // the selected levels, the Sigma strikes (a Sigma strike on Max Net GEX reads "Max Net GEX + 1σ") and the
                                         // custom levels, the same list the Board marks its rows with (level-prefs.ts levelLabelItems)
-                                        const drawn: LevelLabelItem[] = levelLabelItems({ levels, selected: selectedLevels, colors: levelColors, showMaxAg: metrics.includes('absoluteGamma'), sigma: sigmaView, label: levelChartLabel, opexText: opexSideLabel(tr), customLevels });
+                                        const drawn: LevelLabelItem[] = levelLabelItems({ levels, selected: selectedLevels, colors: levelColors, showMaxAg: metrics.includes('absoluteGamma'), sigma: sigmaView, label: levelChartLabel, opexText: opexSideLabel(tr, lang), customLevels });
                                         const groups = labelGap > 0 ? groupNearLevelLabels(drawn, labelGap) : groupLevelLabels(drawn);
                                         return drawn.map((item) => {
                                             const group = groups.find((g) => g.items[0].key === item.key);
