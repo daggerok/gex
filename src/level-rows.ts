@@ -4,9 +4,9 @@ import type { GexPoint } from './types';
 
 // ============================================================================
 // Rows of the GEX tab's level tables (pure): the sidebar Levels card and the Values table under the chart read ONE list, so
-// a level sits in the same row of both. On a wide screen with Values open the Values table carries the Level and Strike
-// columns itself and the sidebar card is not drawn (owner 2026-12-07: "these two (Levels and Values) must be in agreement
-// in this desktop view"); on a phone the two tables stand side by side, row by row.
+// a level sits in the same row of both. On a phone the two tables stand side by side, row by row; from `lg` each Values row
+// sits at the top of its Levels row (src/levels-values-sync.ts, owner 2026-12-07: "levels must be scrolled up if we open
+// values table, so they will be in agreement with values").
 // ============================================================================
 
 /** One level as GexView lists it: its key (colour), an id when one key has several rows (Sigma, OPEX), label, price. */

@@ -7,21 +7,22 @@ import { noProxy, startTestSite } from './e2e-site';
 // ============================================================================
 // Layout regression check. The upper part of the four tabs is identical (tab row, shared Expirations panel, Metrics +
 // Levels row, the content below it at the same y). On a wide window (from `lg`, 1024 px) the Desk, Board, GEX and Chart tabs all fit the
-// window: the page does not scroll (the Desk and Board tables scroll inside themselves, the GEX sidebar, the Cursor list
-// and the open Values table scroll inside themselves), the footer is pressed to the bottom of the window, nothing is left empty
+// window: the page does not scroll (the Desk and Board tables scroll inside themselves, the GEX sidebar and the Cursor list
+// scroll inside themselves), the footer is pressed to the bottom of the window, nothing is left empty
 // between the content and the footer, and the footer is ONE design on the three tabs: same box, same text
 // style, same link look (only its text differs on Chart). Each of these broke at some point: the GEX page
 // grew taller than the window (the footer was only reached by scrolling), the Chart tab left a gap above
 // the footer (a hand-made height formula went stale), and the GEX tab had a taller footer area.
 // A second pass opens the GEX tab with Values open (localStorage gex.valuesOpen.v1 = '1', on localhost): the same checks,
-// and the only boxes of the tab that scroll vertically are the allowed ones (INNER_SCROLLERS: sidebar, Cursor list, Values).
+// and the only boxes of the tab that scroll vertically are the allowed ones (INNER_SCROLLERS: sidebar, Cursor list; the
+// Values table follows the sidebar and scrolls sideways only, src/use-levels-values-sync.ts).
 // Run: `bun run test:e2e`.
 // ============================================================================
 
 const SIZES: Array<[number, number]> = [[2000, 1140], [1500, 900], [1280, 720]];
 const FOOTER_HEIGHT = 24; // min-h-6 at lg
 /** The boxes of the GEX tab allowed to scroll vertically inside themselves (src/views/GexView.tsx). */
-const INNER_SCROLLERS = ['[data-gex-sidebar]', '[data-cursor-list]', '[data-values-scroll]'];
+const INNER_SCROLLERS = ['[data-gex-sidebar]', '[data-cursor-list]'];
 
 async function main(): Promise<void> {
     const site = await startTestSite();
@@ -152,7 +153,7 @@ async function main(): Promise<void> {
                 // the Chart page may be 1 px over because of the chart library's own rounding, nothing more
                 if (l.scrollHeight > l.inner + 1) {
                     report(size, tab, `THE PAGE SCROLLS, the footer is out of view (${l.scrollHeight - l.inner} px too tall)`,
-                        `the tab fits the window (page height <= ${l.inner} px) on a window this wide, only the Desk and Board tables, the GEX sidebar, the Cursor list and the open Values table scroll inside themselves`,
+                        `the tab fits the window (page height <= ${l.inner} px) on a window this wide, only the Desk and Board tables, the GEX sidebar and the Cursor list scroll inside themselves`,
                         `the page is ${l.scrollHeight} px high in a ${l.inner} px window`, HINTS.scroll[tab]);
                 }
                 if (Math.abs(l.gutters.bar[0] - l.gutters.content[0]) > 1 || Math.abs(l.gutters.bar[1] - l.gutters.content[1]) > 1) {
@@ -201,7 +202,7 @@ async function main(): Promise<void> {
             if (!looks.Chart.text.includes('TradingView')) {
                 report(size, 'Chart', 'THE CHART LIBRARY ATTRIBUTION IS MISSING', 'the TradingView Lightweight Charts notice (a licence requirement)', `"${looks.Chart.text}"`, HINTS.footer.Chart);
             }
-            // ---- GEX with Values open: the table scrolls inside (its own scroller), the page still fits the window ----
+            // ---- GEX with Values open: the page still fits the window, only the sidebar and the Cursor list scroll ----
             await page.evaluate(() => localStorage.setItem('gex.valuesOpen.v1', '1'));
             await page.reload();
             await page.waitForTimeout(2500);
@@ -212,7 +213,7 @@ async function main(): Promise<void> {
                 const l = await look(page);
                 if (l.scrollHeight > l.inner + 1) {
                     report(size, tab, `THE PAGE SCROLLS, the footer is out of view (${l.scrollHeight - l.inner} px too tall)`,
-                        'the open Values table scrolls inside itself (lg:max-h + overflow-y-auto), the page fits the window',
+                        'the open Values box has a max height (lg:max-h) and the chart gives way, the page fits the window',
                         `the page is ${l.scrollHeight} px high in a ${l.inner} px window`, HINTS.scroll.GEX);
                 }
                 if (Math.abs(l.footerBottomGap) > 1 && l.scrollHeight <= l.inner + 1) {
@@ -225,7 +226,7 @@ async function main(): Promise<void> {
                     return (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1 && el.clientHeight > 0 && !allowed.some((sel) => el.matches(sel));
                 }).map((e) => `${e.tagName.toLowerCase()}.${(e.getAttribute('class') ?? '').split(' ').slice(0, 4).join('.')}`), INNER_SCROLLERS);
                 if (stray.length) report(size, tab, 'A BOX SCROLLS THAT MAY NOT', `only ${INNER_SCROLLERS.join(', ')} scroll inside the GEX tab`, stray.join('; '), HINTS.scroll.GEX);
-                if (!(await page.locator('[data-values-scroll]').count())) report(size, tab, 'THE VALUES TABLE IS MISSING', 'the open Values table under the chart', 'none', 'src/views/GexView.tsx');
+                if (!(await page.locator('[data-values-box]').count())) report(size, tab, 'THE VALUES TABLE IS MISSING', 'the open Values table under the chart', 'none', 'src/views/GexView.tsx');
             }
             if (errors.length) report(size, 'any', 'THE PAGE THREW AN ERROR', 'no page errors', errors.join('; '), 'the browser console of the failing tab');
             await page.close();

@@ -9,6 +9,7 @@ import { useFullscreen } from '../use-fullscreen';
 import { Tip } from '../components/Tip';
 import { LevelName, LevelStrike } from '../components/LevelCell';
 import { levelTableRows } from '../level-rows';
+import { useLevelsValuesSync } from '../use-levels-values-sync';
 import { ToolbarRow } from '../components/ToolbarRow';
 import { canPanRange, chartKeyAction, clickStep, panRange, panRangeBy, pinchRange, recordEscape, RESET_ALL_EVENT, strikeTicks, wheelSteps, zoomRange, zoomRangeAt, zoomStep } from '../zoom-pan';
 import { AXIS_NEUTRAL, countAxisColor, netGexAxisColor, ratioAxisColor } from '../axis-colors';
@@ -333,22 +334,16 @@ const Card: React.FC<{ title: string; className?: string; children: React.ReactN
     </section>
 );
 
-/** Height of one row of the Levels table and of the Values table. Both use it, so that on a phone every Values row sits
- *  exactly beside its Levels row (the two read as one table; from `lg` the open Values table has the level columns itself). */
+/** Height of one row of the Levels table and of the Values table. Both use it, so that every Values row sits at the height
+ *  of its Levels row: beside it on a phone, and from `lg` at the same top (src/use-levels-values-sync.ts). */
 const LEVEL_ROW_H = 'h-[26px]';
 
 /** The sidebar tables (Metrics, Cursor, Levels) all use this one row height, so their rows line up and read as one design. */
 const SIDEBAR_ROW_H = LEVEL_ROW_H;
 
-/** Opaque card colour for the sticky cells of the Values table (the card is white, dark: slate-800 at 60% over slate-900,
- *  the same as the .gex-level-halo of index.css), so the columns scrolling under them do not show through. */
-const VALUES_STICKY_BG = 'bg-white dark:bg-[#172033]';
-/** Header cells of the Values table: sticky at the top while its body scrolls (from `lg`, where the body has a max height). */
-const VALUES_HEAD = `border-b border-slate-200 dark:border-slate-700 px-3 font-medium lg:sticky lg:top-0 lg:z-20 ${VALUES_STICKY_BG}`;
-/** The Level column of the Values table (from `lg`, phones show the sidebar Levels card instead): fixed width, sticky left. */
-const VALUES_LEVEL_COL = `max-lg:hidden lg:sticky lg:left-0 lg:z-10 lg:w-[13rem] lg:min-w-[13rem] lg:max-w-[13rem] ${VALUES_STICKY_BG}`;
-/** The Strike column, sticky right after the Level column, with a divider before the metric columns. */
-const VALUES_STRIKE_COL = `max-lg:hidden lg:sticky lg:left-[13rem] lg:z-10 lg:border-r lg:border-r-slate-200 dark:border-r-slate-700 ${VALUES_STICKY_BG}`;
+/** Opaque card colour of the Values header cells (the card is white, dark: slate-800 at 60% over slate-900, the same as the
+ *  .gex-level-halo of index.css): when the table is shifted up the header stays at the top of its box over the rows. */
+const VALUES_HEAD_BG = 'bg-white dark:bg-[#172033]';
 
 const Row: React.FC<{ label: string; value: string; valueClass?: string; dot?: string; dotColor?: string }> = ({ label, value, valueClass, dot, dotColor }) => (
     <div className={`flex ${SIDEBAR_ROW_H} items-center justify-between gap-3 text-sm`}>
@@ -1268,24 +1263,15 @@ export const GexView: React.FC<GexViewProps> = ({
         try { localStorage.setItem(VALUES_OPEN_KEY, next ? '1' : '0'); } catch { /* ignore */ }
         return next;
     });
-    // Rows of the Levels table (sidebar, bottom) and of the Values table beside it: one list (src/level-rows.ts) drives both
-    // tables, so a level sits in the same row of each. On a wide screen with Values open the Values table carries the Level and
-    // Strike columns itself and the sidebar card is hidden (owner 2026-12-07: "these two (Levels and Values) must be in
-    // agreement in this desktop view"): one table, one scroller, rows that can never drift apart.
+    // Rows of the Levels table (sidebar, bottom) and of the Values table under the chart: one list (src/level-rows.ts) drives
+    // both tables, so a level sits in the same row of each. From `lg` the rows also share their tops: the sidebar is the one
+    // scroller and the Values table follows it (src/use-levels-values-sync.ts; owner 2026-12-07: "levels must be scrolled up
+    // if we open values table, so they will be in agreement with values").
     // The user's custom levels are NOT in these tables (owner's decision, to keep the tables simple): they live on the charts
     // and in the Levels panel above.
     const levelRows = levelTableRows(keyLevels, profile);
     const valuesShown = levelRows.some((r) => r.point);
-    /** the strike cell of a row, the same in the sidebar card and in the Values table */
-    const strikeCell = (r: (typeof levelRows)[number]) => (
-        <LevelStrike
-            id={r.rowKey}
-            value={r.value != null ? fmt(r.value) : na}
-            suffix={r.value != null ? r.suffix : undefined}
-            tip={r.tip}
-            unavailable={r.key === 'gammaFlip' && levels?.gammaFlipUnavailable ? gammaFlipUnavailableText(levels, tr) : undefined}
-        />
-    );
+    const sync = useLevelsValuesSync(valuesShown, valuesOpen);
 
     // Cursor table rows: the profile row of the strike under the mouse (or the tapped one on a touch screen),
     // empty while there is none. A ratio with no call side on a real strike still shows the dash.
@@ -1375,10 +1361,35 @@ export const GexView: React.FC<GexViewProps> = ({
                 column. The sidebar and the right column are `display: contents` there, so their
                 children are the grid items and `order` puts Levels and Values after the chart. */}
             <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-0 gap-y-4 lg:flex lg:min-h-0 lg:flex-1 lg:flex-row lg:gap-4">
-                {/* ---- Sidebar: Metrics table + Levels ---- */}
+                {/* ---- Sidebar: Cursor, Metrics, Levels ---- */}
                 {/* From `lg` up the sidebar has the height of the window: the Cursor card gives way first (it scrolls), and when even
-                    that is not enough the sidebar itself scrolls, the page never does */}
-                <aside data-gex-sidebar className="themed-scroll contents lg:flex lg:min-h-0 lg:w-[320px] lg:shrink-0 lg:flex-col lg:gap-4 lg:overflow-y-auto">
+                    that is not enough the sidebar itself scrolls, the page never does. Cursor is on top (owner 2026-12-07: "move
+                    Cursor table above Metrics and Levels", "as it is not so important when I scroll up"): when Values opens and
+                    the sidebar slides to its bottom, Cursor is the card that leaves the view first. On a phone `order` keeps
+                    Metrics, chart, Cursor, Levels */}
+                <aside ref={sync.aside} data-gex-sidebar className="themed-scroll contents lg:flex lg:min-h-0 lg:w-[320px] lg:shrink-0 lg:flex-col lg:gap-4 lg:overflow-y-auto">
+                    {/* Cursor: the data of the strike under the mouse, live while the cursor moves over the chart.
+                        It takes all the space above Metrics and Levels (flex-1), its rows share that height. The card is
+                        ALWAYS there (empty values while the pointer is not over the plot): when it was only rendered with a
+                        cursor, the sidebar changed size every time the pointer crossed the strike axis and Levels jumped. */}
+                    {(
+                        <section className="order-3 col-span-2 flex min-h-[9.5rem] flex-col overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 lg:order-none lg:col-auto lg:flex-1">
+                            <h3 className={'px-3 py-1.5 text-center ' + HEADING_CLASS}>{tr('gex.sidebar.cursor')}</h3>
+                            {/* The rows keep the common height and start at the top, the card takes the space above Metrics and
+                                Levels, and when that space is smaller than the rows the list scrolls instead of growing the page */}
+                            <div data-cursor-list className="themed-scroll flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-slate-200 dark:border-slate-700 px-3 py-1">
+                                {cursorRows.map((r) => (
+                                    <div key={r.label} className={`flex ${SIDEBAR_ROW_H} shrink-0 items-center justify-between gap-3 text-sm`}>
+                                        <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                                            <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: r.color }} aria-hidden="true" />
+                                            {r.label}
+                                        </span>
+                                        <span className={'font-medium tabular-nums ' + (r.valueClass ?? 'text-slate-800 dark:text-slate-100')}>{r.value}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </section>
+                    )}
                     {/* One Metrics table instead of the old OI Volume / GEX Analysis /
                         P/C Ratio cards: every total in one place, each row with the
                         color of the matching chart series (custom colors included). */}
@@ -1411,42 +1422,25 @@ export const GexView: React.FC<GexViewProps> = ({
                         <Row label={tr('gex.sidebar.pcRatioOi')} value={pcr.byOi != null ? fmt(pcr.byOi) : na} dotColor={metricColors.pcRatioOi} />
                         <Row label={tr('gex.sidebar.pcRatioVolume')} value={pcr.byVolume != null ? fmt(pcr.byVolume) : na} dotColor={metricColors.pcRatioVolume} />
                     </Card>
-                    {/* Cursor: the data of the strike under the mouse, live while the cursor moves over the chart.
-                        It takes all the space between Metrics and Levels (flex-1), its rows share that height. The card is
-                        ALWAYS there (empty values while the pointer is not over the plot): when it was only rendered with a
-                        cursor, the sidebar changed size every time the pointer crossed the strike axis and Levels jumped. */}
-                    {(
-                        <section className="order-3 col-span-2 flex min-h-[9.5rem] flex-col overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 lg:order-none lg:col-auto lg:flex-1">
-                            <h3 className={'px-3 py-1.5 text-center ' + HEADING_CLASS}>{tr('gex.sidebar.cursor')}</h3>
-                            {/* The rows keep the common height and start at the top, the card takes the space between Metrics and
-                                Levels, and when that space is smaller than the rows the list scrolls instead of growing the page */}
-                            <div data-cursor-list className="themed-scroll flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-slate-200 dark:border-slate-700 px-3 py-1">
-                                {cursorRows.map((r) => (
-                                    <div key={r.label} className={`flex ${SIDEBAR_ROW_H} shrink-0 items-center justify-between gap-3 text-sm`}>
-                                        <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                                            <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: r.color }} aria-hidden="true" />
-                                            {r.label}
-                                        </span>
-                                        <span className={'font-medium tabular-nums ' + (r.valueClass ?? 'text-slate-800 dark:text-slate-100')}>{r.value}</span>
-                                    </div>
-                                ))}
-                            </div>
-                        </section>
-                    )}
-                    {/* Levels sits at the bottom of the sidebar (mt-auto), level by level beside the Values table under the
-                        chart: the same rows (levelTableRows) and row height. On a wide screen with Values open the Values table
-                        has the Level and Strike columns itself and this card is hidden (lg:hidden), on a phone both stay */}
-                    <section data-levels-card className={'order-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 max-lg:rounded-r-none max-lg:border-r-0 lg:order-none lg:mt-auto' + (valuesOpen && valuesShown ? ' lg:hidden' : '')}>
+                    {/* Levels sits at the bottom of the sidebar (mt-auto), level by level with the Values table under the
+                        chart: the same rows (levelTableRows) and row height, and from `lg` the same tops (useLevelsValuesSync) */}
+                    <section data-levels-card className="order-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 max-lg:rounded-r-none max-lg:border-r-0 lg:order-none lg:mt-auto">
                         <h3 className={'px-3 py-1.5 text-center ' + HEADING_CLASS}>{tr('gex.sidebar.keyLevels')}</h3>
                         <div className="border-t border-slate-200 dark:border-slate-700">
-                            <div className={`flex ${LEVEL_ROW_H} items-center justify-between border-b border-slate-200 dark:border-slate-700 px-3 text-xs text-slate-500 dark:text-slate-400`}>
+                            <div ref={sync.levelsHead} data-levels-head className={`flex ${LEVEL_ROW_H} items-center justify-between border-b border-slate-200 dark:border-slate-700 px-3 text-xs text-slate-500 dark:text-slate-400`}>
                                 <span className="font-medium">{tr('gex.values.level')}</span>
                                 <span className="font-medium">{tr('gex.values.strike')}</span>
                             </div>
                             {levelRows.map((r) => (
                                 <div key={r.rowKey} data-level-row={r.rowKey} className={`flex ${LEVEL_ROW_H} items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/50 px-3 text-sm last:border-0`}>
                                     <LevelName dot={GEX_LEVEL_COLORS[r.key].dot} label={r.label} />
-                                    {strikeCell(r)}
+                                    <LevelStrike
+                                        id={r.rowKey}
+                                        value={r.value != null ? fmt(r.value) : na}
+                                        suffix={r.value != null ? r.suffix : undefined}
+                                        tip={r.tip}
+                                        unavailable={r.key === 'gammaFlip' && levels?.gammaFlipUnavailable ? gammaFlipUnavailableText(levels, tr) : undefined}
+                                    />
                                 </div>
                             ))}
                         </div>
@@ -1948,11 +1942,13 @@ export const GexView: React.FC<GexViewProps> = ({
                     anchored at the bottom whose centered first row "Values" is the
                     toggle: closed, only that row shows; open, the rows slide in below
                     it and the whole table grows upward from the bottom edge. The
-                    state is remembered in localStorage. From `lg` up the open table leads
-                    with the Level and Strike columns (sticky on the left while it scrolls
-                    sideways) and replaces the sidebar Levels card; its body scrolls inside
-                    (at most 45% of the window and never so tall that the chart above it loses its level labels: 100vh - 36rem; sticky header), the page never does. On a
-                    phone those two columns are hidden: the Levels card stands beside it. ---- */}
+                    state is remembered in localStorage. From `lg` up the table is shifted so its header and
+                    rows sit at the tops of the sidebar Levels header and rows, and opening it slides the
+                    sidebar to its bottom (useLevelsValuesSync): the sidebar is the one vertical scroller, a
+                    wheel over Values scrolls it. The box is at most 45% of the window and never so tall that
+                    the chart above it loses its level labels (100vh - 36rem); it scrolls sideways only, and when
+                    it is lower than the Levels card its header stays on top. On a
+                    phone the Levels card stands beside it, row by row. ---- */}
                 {valuesShown && (
                     <section data-values-card className="order-4 min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 max-lg:rounded-l-none lg:order-none">
                         <button
@@ -1966,14 +1962,12 @@ export const GexView: React.FC<GexViewProps> = ({
                         </button>
                         <div className={'grid transition-[grid-template-rows] duration-300 ease-out ' + (valuesOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr] max-lg:grid-rows-[1fr]')}>
                             <div className="overflow-hidden">
-                                <div data-values-scroll className="themed-scroll overflow-x-auto overscroll-x-contain border-t border-slate-200 dark:border-slate-700 lg:max-h-[min(45vh,calc(100vh-36rem))] lg:overflow-y-auto">
-                                    <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-sm tabular-nums">
+                                <div ref={sync.valuesBox} data-values-box className="themed-scroll overflow-x-auto overflow-y-hidden overscroll-x-contain border-t border-slate-200 dark:border-slate-700 lg:max-h-[min(45vh,calc(100vh-36rem))]">
+                                    <table ref={sync.valuesTable} className="w-full border-separate border-spacing-0 whitespace-nowrap text-sm tabular-nums">
                                         <thead>
                                             <tr className={`${LEVEL_ROW_H} text-xs text-slate-500 dark:text-slate-400`}>
-                                                <th className={`${VALUES_HEAD} ${VALUES_LEVEL_COL} lg:z-30 text-left`}>{tr('gex.values.level')}</th>
-                                                <th className={`${VALUES_HEAD} ${VALUES_STRIKE_COL} lg:z-30 text-right`}>{tr('gex.values.strike')}</th>
                                                 {['netGex', 'absoluteGamma', 'callOi', 'putOi', 'callVolume', 'putVolume', 'pcRatioOi', 'pcRatioVolume'].map((m) => (
-                                                    <th key={m} className={`${VALUES_HEAD} text-right`}>{tr('gex.metric.' + m)}</th>
+                                                    <th key={m} className={'border-b border-slate-200 dark:border-slate-700 px-3 text-right font-medium ' + VALUES_HEAD_BG}>{tr('gex.metric.' + m)}</th>
                                                 ))}
                                             </tr>
                                         </thead>
@@ -1983,10 +1977,6 @@ export const GexView: React.FC<GexViewProps> = ({
                                                 const pt = r.point;
                                                 return (
                                                     <tr key={r.rowKey} data-values-row={r.rowKey} className="group text-slate-800 dark:text-slate-100">
-                                                        <td data-cell="level" className={`${cell} ${VALUES_LEVEL_COL} text-left`}>
-                                                            <LevelName dot={GEX_LEVEL_COLORS[r.key].dot} label={r.label} />
-                                                        </td>
-                                                        <td data-cell="strike" className={`${cell} ${VALUES_STRIKE_COL}`}>{strikeCell(r)}</td>
                                                         <td data-cell="net" className={cell + (pt && pt.netGex > 0 ? ' text-[var(--gex-pos)]' : pt && pt.netGex < 0 ? ' text-[var(--gex-neg)]' : '')}>
                                                             {pt && !r.exact
                                                                 ? <Tip text={`${tr('gex.values.nearest')}: ${fmt(pt.strike)}`} wrapperClassName="inline-flex">{`≈ ${fmtSignedCompact(pt.netGex)}`}</Tip>
