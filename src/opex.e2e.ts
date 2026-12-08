@@ -13,7 +13,7 @@ import { freezeClock, noProxy, startTestSite } from './e2e-site';
 // Run: `bun run test:e2e opex`.
 // ============================================================================
 
-const LOW_COLOR = '#65a30d';
+const LOW_COLOR = '#dc2626';
 const HIGH_COLOR = '#0891b2';
 
 /** Hovers the middle of the longest OPEX segment on screen (data-opex-spans: `id x0 x1 y` per drawn segment) and returns the hover text. */
@@ -85,10 +85,11 @@ async function main(): Promise<void> {
         const labels = Number(await data('data-opex-labels'));
         assert.ok(labels <= Math.min(open, 6), `axis labels only on segments not taken, 3 per side at most (${labels})`);
         assert.equal(await data('data-opex-next'), '2026-11-20', 'the next OPEX day');
+        assert.equal(await data('data-opex-dash'), '2,4', 'the OPEX segments are dotted');
 
         // ---- hover: the crosshair on a segment shows its day, price and state ----
         const hover = await findHover(page, chart);
-        assert.match(hover, /^OPEX (low|high) [A-Z][a-z]{2} \d{1,2} · [\d,]+\.\d\d · (not taken, \d+ sessions?|taken [A-Z][a-z]{2} \d{1,2}, \d+ sessions?)$/, `the hover text (${hover})`);
+        assert.match(hover, /^OPEX (low|high) [A-Z][a-z]{2} \d{1,2}\nprice: [\d,]+\.\d\d\nsessions: \d+\ntaken: (no|[A-Z][a-z]{2} \d{1,2})$/, `the hover text, one fact per line (${hover})`);
         assert.equal(await page.locator('[data-opex-hover-text]').innerText(), hover, 'the text is shown by the pointer');
         await page.mouse.move(5, 5);
 
