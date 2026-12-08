@@ -98,7 +98,7 @@ async function main(): Promise<void> {
                 const list = Array.from(document.querySelectorAll('aside section')).find((sec) => sec.querySelector('h3')?.textContent === 'Cursor')?.querySelector('.themed-scroll');
                 return { rows, overflowY: list ? getComputedStyle(list).overflowY : null };
             });
-            assert.deepEqual(sidebar.rows.map((r) => r.title), ['Metrics', 'Cursor', 'Levels']);
+            assert.deepEqual(sidebar.rows.map((r) => r.title), ['Cursor', 'Metrics', 'Levels'], 'sidebar order: Cursor on top (owner 2026-12-07)');
             for (const r of sidebar.rows) assert.deepEqual(r.heights, [26], `${r.title} rows are 26 px high`);
             assert.equal(sidebar.overflowY, 'auto', 'the Cursor list scrolls instead of growing');
 
