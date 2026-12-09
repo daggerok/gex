@@ -4,7 +4,7 @@
   "description": "GEX",
   "source": "src/index.html",
   "scripts": {
-    "clean": "rimraf -rf dist",
+    "clean": "rm -rf dist",
     "ncp": "mkdir -p dist && ncp api dist/api",
     "build-github-pages": "npm run build -- --public-url=/gex/",
     "preserve": "npm run ncp",
@@ -15,11 +15,6 @@
     "app": "bun ./scripts/check-ports.ts app && npm run serve",
     "proxy": "bun ./scripts/check-ports.ts proxy && npm run serve:proxy",
     "all": "bun ./scripts/check-ports.ts all && npm-run-all --parallel serve serve:proxy",
-    "start": "bun ./scripts/check-ports.ts all && pm2 start 'npm run all' --name app",
-    "restart": "pm2 restart app",
-    "ps": "pm2 ps",
-    "logs": "pm2 logs",
-    "stop": "pm2 kill",
     "status": "bun scripts/status.ts",
     "test": "bun test",
     "backtest:backup": "bun scripts/backtest-backup.ts",
@@ -40,10 +35,8 @@
     "npm-run-all",
     "tailwind",
     "parcel",
-    "rimraf",
     "react",
     "html",
-    "pm2",
     "css",
     "ncp",
     "bun"
@@ -70,9 +63,7 @@
     "npm-run-all": "4.1.5",
     "papaparse": "5.7.1",
     "parcel": "2.16.4",
-    "playwright": "1.65.0",
-    "pm2": "7.1.2",
-    "rimraf": "6.1.3"
+    "playwright": "1.65.0"
   },
   "postcss": {
     "plugins": {
