@@ -37,7 +37,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 
 **Board tab**
 - One row per strike: Net GEX, Abs GEX, notional delta, open interest and volume (total, call, put), put/call ratios and the share of Abs GEX
-- A blue dot marks the peak and the runner-up of each column, peak rows are tinted by the Net GEX sign
+- A gold cup marks the peak and a silver cup the runner-up of each column, peak rows are tinted by the Net GEX sign
 - Scroll marks for the tinted rows and the at-the-money row
 
 **GEX tab**
@@ -71,7 +71,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - A banner shows the backtest and one click goes back to the latest data
 
 **Settings, Guide and layout**
-- Light and dark theme, two colour palettes, English and Russian interface
+- Light, dark or system theme, two colour palettes, English and Russian interface
 - Settings: data source, Desk columns, backtest data, clearing the cached data and settings
 - A Guide opens from the top bar with a search over every level, metric and column
 - Full screen for a chart with the F key or its button, pinch zoom and long press on touch screens
@@ -110,7 +110,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 
 **Вкладка Board**
 - Строка на страйк: Net GEX, Abs GEX, номинальная дельта, открытый интерес и объём (всего, колл, пут), отношения put/call и доля Abs GEX
-- Синяя точка отмечает пик и второе место каждой колонки, строки с пиком подкрашены по знаку Net GEX
+- Золотой кубок отмечает пик, серебряный второе место каждой колонки, строки с пиком подкрашены по знаку Net GEX
 - Метки прокрутки для подкрашенных строк и строки at-the-money
 
 **Вкладка GEX**
@@ -144,7 +144,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - Баннер показывает бэктест, один клик возвращает к свежим данным
 
 **Настройки, Гайд и вид**
-- Светлая и тёмная тема, две цветовые палитры, интерфейс на английском и русском
+- Светлая, тёмная или системная тема, две цветовые палитры, интерфейс на английском и русском
 - Settings: источник данных, колонки Desk, данные бэктеста, очистка кэша данных и настроек
 - Гайд открывается из верхней панели с поиском по каждому уровню, метрике и колонке
 - Полный экран графика клавишей F или кнопкой, масштаб щипком и долгое нажатие на сенсорных экранах
