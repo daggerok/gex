@@ -118,7 +118,7 @@ The fetcher settings of each job are the workflow's (see [Automations](automatio
 
 ### TradingView futures and the live mode
 
-The session lives in `~/.config/gex/tradingview.env` (mode 600, outside the repository, never committed). Full guide: [README, Local proxy and TradingView live mode](../README.md#local-proxy-and-tradingview-live-mode)
+The session lives in `~/.config/gex/tradingview.env` (mode 600, outside the repository, never committed). Full guide: [Local proxy and TradingView live mode](proxy-tradingview.md)
 
 | Variable | Used by | Default | Meaning |
 |---|---|---|---|
