@@ -2,6 +2,19 @@
 
 Options GEX board in English and Russian: enter a ticker, pick expirations and see the **Calls | Strike | Puts** chain, a per-strike **Board**, **GEX** (gamma exposure by strike with key levels) and a price **Chart**. Live at https://daggerok.github.io/gex/ - data comes live through a local proxy on your computer, otherwise from the cache published with the site
 
+<!-- toc -->
+<a id="toc"></a>
+
+**Оглавление**
+
+- [Как пользоваться](#kak-polzovatsya)
+- [Features](#features)
+- [Возможности](#vozmozhnosti)
+- [Getting started](#getting-started)
+- [License](#license)
+<!-- /toc -->
+
+<a id="kak-polzovatsya"></a>
 ## Как пользоваться
 
 1. Открой https://daggerok.github.io/gex/ (или `bun run all` локально, тогда данные живые) и введи тикер, Enter
@@ -9,7 +22,9 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 3. Вкладки: Деск (цепочка опционов), Доска (строка на страйк), GEX (гамма-экспозиция по страйкам с уровнями) и График (свечи с теми же уровнями)
 4. 📖 в верхней панели открывает Гайд: как всё устроено и справочник всех уровней, метрик и колонок, с поиском
 
+[к оглавлению](#toc)
 
+<a id="features"></a>
 ## Features
 
 **Ticker and expirations**
@@ -83,6 +98,9 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - Daily archive zips and on-demand backtest backups
 - `bun run status` shows what runs: app, proxy, TradingView live mode, data runner
 
+[к оглавлению](#toc)
+
+<a id="vozmozhnosti"></a>
 ## Возможности
 
 **Тикер и экспирации**
@@ -156,7 +174,10 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - Ежедневные архивы zip и бэкапы для бэктеста по запросу
 - `bun run status` показывает, что запущено: приложение, прокси, живой режим TradingView, раннер данных
 
-## Quick start
+[к оглавлению](#toc)
+
+<a id="getting-started"></a>
+## Getting started
 
 ```bash
 git clone https://github.com/daggerok/gex.git && cd gex
@@ -166,18 +187,18 @@ bun test        # unit tests
 bun run build   # production build
 ```
 
-## More docs
+- Stack: React 19, TypeScript, Tailwind CSS v4, Recharts, lightweight-charts, Parcel 2, Bun; `bun run app` or `bun run proxy` start one part, `bun run status` shows what runs
+- Data: `scripts/options-data.ts` writes `api/options/*.json` from Cboe, Yahoo and NASDAQ; by hand `TICKERS="PLTR HOOD" ./scripts/options-data.ts`
+- Updates: GitHub Actions refresh the cache, `bun run data:setup` starts the same hourly refreshes on a Mac (`bun run data:status`); every push to `main` deploys through `github-pages.yml`
+- Futures live mode: `bun run tv:session` saves your TradingView session outside the repository, `bun run tv:check` tests it
+- Before a PR: `bun test`, `bun run test:e2e`, `bun run build` pass, `api/` has no changes you did not mean, every UI string has `en` and `ru` in `src/i18n.tsx`
+- The data workflow can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
 
-- [docs/usage.md](docs/usage.md) - the four ways to run it, every tab and panel, custom levels, the As of backtest
-- [docs/levels.md](docs/levels.md) - how every number and level is computed
-- [docs/configuration.md](docs/configuration.md) - settings, browser storage, environment variables, ports
-- [docs/running.md](docs/running.md) - every run command, the status screen, the data runner commands
-- [docs/data-sources.md](docs/data-sources.md) - the four providers, ticker suggestions, static-cache greeks, what the proxy serves
-- [docs/proxy-tradingview.md](docs/proxy-tradingview.md) - local proxy, TradingView live mode, source labels, security
-- [docs/updating-data.md](docs/updating-data.md) - running the fetcher by hand, GitHub Pages setup
-- [docs/automations.md](docs/automations.md) - every workflow, the local data runner, the fetcher, archive, tests
-- [docs/development.md](docs/development.md) - tests, pre-PR checks, project structure, squashed main, troubleshooting
+[к оглавлению](#toc)
 
+<a id="license"></a>
 ## License
 
 See [LICENSE](LICENSE)
+
+[к оглавлению](#toc)
