@@ -23,7 +23,8 @@
  * JOBS (the same work as the workflows):
  *   partial  update-partial-data.yml: the default tickers; from 16:30 New York time a FINAL run that writes and commits the
  *            day zip (api/history) and api/cache.json; every run then asks GitHub for a Pages deploy (the deploy refreshes
- *            the default tickers itself, the hourly JSON is never committed). Scheduled by launchd at the old New York slots
+ *            the default tickers itself). A MANUAL run commits and pushes the data it wrote (api/options, api/charts,
+ *            api/cache.json, plus api/history when final); a SCHEDULED one never commits the hourly JSON. Scheduled by launchd at the old New York slots
  *   weekly   update-data.yml: defaults + api/All.txt + ROTATE_STALE=500, commits api/, starts the Pages deploy. Manual here
  *            (GitHub runs it on Saturday)
  *   backup   backtest-backup.yml: one backup zip of the given tickers (default the preset), commits api/history. Manual here
@@ -484,7 +485,7 @@ export interface JobPlan {
 }
 
 /** What a job runs, mirroring its workflow. Pure, for tests. */
-export function planJob(job: Job, o: { final: boolean; dryRun: boolean; tickers: string[]; allTxt: string; env: Env }): JobPlan {
+export function planJob(job: Job, o: { final: boolean; scheduled?: boolean; dryRun: boolean; tickers: string[]; allTxt: string; env: Env }): JobPlan {
     const keep = (k: string) => o.env[k] || "14";
     const dry: Record<string, string> = o.dryRun ? { DRY_RUN: "1" } : {};
     if (job === "partial") {
@@ -500,8 +501,11 @@ export function planJob(job: Job, o: { final: boolean; dryRun: boolean; tickers:
                 HISTORY_KEEP_BACKUP_DAYS: keep("HISTORY_KEEP_BACKUP_DAYS"),
                 ...dry,
             },
-            commit: o.final ? ["api/history", "api/cache.json"] : [],
-            message: "chore(data): archive the trading day [skip ci]",
+            // a MANUAL run commits and pushes everything it wrote; a SCHEDULED one (launchd) only the day archive and cache.json
+            commit: o.scheduled
+                ? o.final ? ["api/history", "api/cache.json"] : []
+                : o.final ? ["api/options", "api/charts", "api/cache.json", "api/history"] : ["api/options", "api/charts", "api/cache.json"],
+            message: o.final ? "chore(data): archive the trading day [skip ci]" : "chore(data): refresh option chains [skip ci]",
             deploy: "always",
         };
     }
@@ -622,7 +626,7 @@ export async function runJob(p: Paths, job: Job, opts: { dryRun: boolean; schedu
         if (!(await online())) return finish("skipped", "offline");
         ensureRunner(p, say);
         const allTxt = readText(join(p.runner, "api", "All.txt")) ?? "";
-        const plan = planJob(job, { final: window.final, dryRun: opts.dryRun, tickers: opts.tickers, allTxt, env: process.env });
+        const plan = planJob(job, { final: window.final, scheduled: opts.scheduled, dryRun: opts.dryRun, tickers: opts.tickers, allTxt, env: process.env });
         say(`start${opts.dryRun ? " (dry run)" : ""}${job === "partial" ? (window.final ? " final run" : " intraday run") : ""}: ${plan.command.join(" ")}`);
         const code = await runLive(plan.command, p.runner, plan.env, tee);
         if (code !== 0) return finish("failed", `${plan.command.join(" ")} exited with ${code}`);
