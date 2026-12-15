@@ -57,7 +57,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 
 **GEX tab**
 - Gamma exposure by strike: Net GEX bars, or call GEX up and put GEX down with the switch in the Net GEX chip
-- Bars are as wide as the regular strike step; an adjusted strike (QQQ 604.78 next to 605) shares the place of its neighbour
+- Each bar is as wide as its own strike step, so bars stay wide where strikes are sparse; an adjusted strike (QQQ 604.78 next to 605) shares the place of its neighbour
 - An absolute gamma line with a ring at every strike, other metrics as lines, levels as labelled vertical lines
 - A sidebar with the Cursor card, the totals (Total Net GEX with its regime, total gamma, open interest, volume, put/call) and the Levels table
 - A Values table under the chart shows each metric at every level
@@ -134,7 +134,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 
 **Вкладка GEX**
 - Гамма-экспозиция по страйкам: столбцы Net GEX или колл GEX вверх и пут GEX вниз переключателем в чипе Net GEX
-- Ширина столбцов равна обычному шагу страйков; скорректированный страйк (QQQ 604.78 рядом с 605) делит место с соседом
+- Ширина каждого столбца равна шагу его собственного страйка, поэтому столбцы остаются широкими там, где страйки редкие; скорректированный страйк (QQQ 604.78 рядом с 605) делит место с соседом
 - Линия абсолютной гаммы с кольцом на каждом страйке, остальные метрики линиями, уровни подписанными вертикальными линиями
 - Боковая панель с карточкой Cursor, итогами (Total Net GEX с режимом, общая гамма, открытый интерес, объём, put/call) и таблицей Levels
 - Таблица Values под графиком показывает каждую метрику на каждом уровне
