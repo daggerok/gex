@@ -17,7 +17,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 <a id="kak-polzovatsya"></a>
 ## Как пользоваться
 
-1. Открой https://daggerok.github.io/gex/ (или `bun run all` локально, тогда данные живые) и введи тикер, Enter
+1. Открой https://daggerok.github.io/gex/ (или `bun run live` локально, тогда данные живые; Ctrl+C останавливает всё) и введи тикер, Enter
 2. Выбери экспирации в панели рядом с вкладками, все вкладки берут один и тот же выбор
 3. Вкладки: Деск (цепочка опционов), Доска (строка на страйк), GEX (гамма-экспозиция по страйкам с уровнями) и График (свечи с теми же уровнями)
 4. 📖 в верхней панели открывает Гайд: как всё устроено и справочник всех уровней, метрик и колонок, с поиском
@@ -193,7 +193,8 @@ bun run build   # production build
 - Data: `scripts/options-data.ts` writes `api/options/*.json` from Cboe, Yahoo and NASDAQ; by hand `TICKERS="PLTR HOOD" ./scripts/options-data.ts`
 - Updates: GitHub Actions refresh the cache, `bun run data:setup` starts the same hourly refreshes on a Mac (`bun run data:status`); every push to `main` deploys through `github-pages.yml`
 - Flags of both data scripts (`-h` for help): `-l N` (`--limit N`, for tests: at most N tickers in the whole run, sets `MAX_FETCHES`, `CHART_MAX_FETCHES` and `ROTATE_STALE=0`) and `-p N` (`--parallel N`, `CONCURRENCY`), e.g. `./scripts/options-data.ts -l 3` or `bun run data:run partial -l 3 -p 2`; a limited `data:run` commits and deploys nothing and discards the data it wrote; `bun run data:run partial --no-push` commits what a manual run commits but does not push, request the Pages deploy or reset the runner, so the commit stays in the runner worktree (push it with `git -C <runner> push origin HEAD:main`; the next run refuses until it is pushed or dropped)
-- Futures live mode: `bun run tv:session` saves your TradingView session outside the repository, `bun run tv:check` tests it
+- Live locally: `bun run live` checks the TradingView session (renews it from Chrome when missing or expired), then starts the app (port 1234, `APP_PORT`) and the proxy (port 8787, `PORT`) together; Ctrl+C stops both, `bun run status` shows what runs
+- Futures live mode by steps: `bun run tv:session` saves your TradingView session outside the repository, `bun run tv:check` tests it
 - Before a PR: `bun test`, `bun run test:e2e`, `bun run build` pass, `api/` has no changes you did not mean, every UI string has `en` and `ru` in `src/i18n.tsx`
 - The data workflow can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
 
