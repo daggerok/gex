@@ -2,16 +2,19 @@
 /// <reference types="bun" />
 import { strict as assert } from 'node:assert';
 import { chromium, type Browser, type Page } from 'playwright';
+import { BAR_GAP_SHARE } from './bar-width';
 import { freezeClock, noProxy, startTestSite, zoomSettled } from './e2e-site';
+import { WHEEL_EXP_PER_PX, ZOOM_STEP_FACTOR } from './zoom-smooth';
 
 // ============================================================================
 // Browser check of the smooth GEX zoom and the bar width. The QQQ fixture has adjusted strikes 0.22 below every 5-point
-// strike (204.78, 209.78, ...), the case where recharts made every bar a sliver. Checks: bars are 0.7 of the regular
-// strike step and change continuously with the zoom, a step multiplies the width by 1.25 and glides, fast clicks build
+// strike (204.78, 209.78, ...), the case where recharts made every bar a sliver. Checks: bars fill 0.9 of the regular
+// strike step and change continuously with the zoom, a step multiplies the width by 1.12 and glides, fast clicks build
 // on the target, the trackpad and a wheel notch zoom around the cursor, the arrows move a tenth of the view, the zoom is
 // saved and the reset glides back, prefers-reduced-motion jumps. Run: `bun run test:e2e zoom-smooth`.
 // ============================================================================
 
+const BAR_SHARE = 1 - BAR_GAP_SHARE; // the share of a strike step a bar fills
 const rel = (x: number, y: number) => Math.abs(x - y) / Math.max(Math.abs(y), 1e-12);
 
 async function openQqq(browser: Browser, url: string, reducedMotion: 'reduce' | 'no-preference'): Promise<{ page: Page; errors: string[] }> {
@@ -70,44 +73,44 @@ async function main(): Promise<void> {
             return { widths, glideMs, count: w.__zoomSeen.length };
         });
 
-        // 1. Bars: 0.7 of the regular strike step (1 for QQQ), not of the 0.22 gap of the adjusted strikes
+        // 1. Bars: 0.9 of the regular strike step (1 for QQQ), not of the 0.22 gap of the adjusted strikes
         for (let i = 0; i < 6; i++) await click('Horizontal Zoom In');
         let [a, b] = await dom();
         let px = await plotPx();
-        const expected = (0.7 * px) / (b - a);
-        assert.ok(Math.abs((await barPx()) - expected) < 0.01, `bar width ${await barPx()} is 0.7 of a strike step (${expected})`);
+        const expected = (BAR_SHARE * px) / (b - a);
+        assert.ok(Math.abs((await barPx()) - expected) < 0.01, `bar width ${await barPx()} is 0.9 of a strike step (${expected})`);
         const widths = (await barWidths()).filter((w) => w > 0).sort((x, y) => x - y);
         assert.ok(widths.length > 10, `bars are drawn (${widths.length})`);
         const median = widths[Math.floor(widths.length / 2)];
         assert.ok(Math.abs(median - expected) < 0.6, `drawn bars are ${median} px wide, expected ${expected}`);
-        assert.ok(median >= 3 * ((0.7 * 0.22 * px) / (b - a)), 'bars are much wider than the old width from the 0.22 gap');
+        assert.ok(median >= 3 * ((BAR_SHARE * 0.22 * px) / (b - a)), 'bars are much wider than the old width from the 0.22 gap');
 
-        // 2. No jump: each zoom step makes the bars 1.25 times wider
+        // 2. No jump: each zoom step makes the bars 1.12 times wider
         let prevBar = await barPx();
         for (let i = 0; i < 3; i++) {
             await click('Horizontal Zoom In');
             await dom();
             const now = await barPx();
-            assert.ok(rel(now / prevBar, 1.25) < 0.01, `step ${i + 1}: bars ${prevBar} -> ${now} px, 1.25 times wider`);
+            assert.ok(rel(now / prevBar, ZOOM_STEP_FACTOR) < 0.01, `step ${i + 1}: bars ${prevBar} -> ${now} px, ${ZOOM_STEP_FACTOR} times wider`);
             prevBar = now;
         }
 
-        // 3. A step glides: the width grows frame by frame to 1.25 times, around the middle
+        // 3. A step glides: the width grows frame by frame to 1.12 times, around the middle
         [a, b] = await dom();
         await record();
         await click('Horizontal Zoom Out');
         let [a2, b2] = await dom();
         let s = await seen();
-        assert.ok(s.glideMs >= 120, `zoom out glides (${Math.round(s.glideMs)} ms, ${s.count} frames)`);
+        assert.ok(s.glideMs >= 150, `zoom out glides (${Math.round(s.glideMs)} ms, ${s.count} frames)`);
         for (let i = 1; i < s.widths.length; i++) assert.ok(s.widths[i] >= s.widths[i - 1] - 1e-9, 'the width never shrinks while zooming out');
-        assert.ok(rel(b2 - a2, 1.25 * (b - a)) < 1e-6, `zoom out is 1.25 x (${b2 - a2} vs ${b - a})`);
+        assert.ok(rel(b2 - a2, ZOOM_STEP_FACTOR * (b - a)) < 1e-6, `zoom out is ${ZOOM_STEP_FACTOR} x (${b2 - a2} vs ${b - a})`);
         assert.ok(Math.abs((a2 + b2) / 2 - (a + b) / 2) < 1e-6 * (b - a), 'around the middle');
 
-        // 4. Three fast clicks build on the target: 0.8^3
+        // 4. Three fast clicks build on the target: (1 / factor)^3
         [a, b] = [a2, b2];
         for (let i = 0; i < 3; i++) await click('Horizontal Zoom In');
         [a2, b2] = await dom();
-        assert.ok(rel(b2 - a2, 0.512 * (b - a)) < 1e-6, `three fast clicks leave 0.512 of the width (${(b2 - a2) / (b - a)})`);
+        assert.ok(rel(b2 - a2, (b - a) / ZOOM_STEP_FACTOR ** 3) < 1e-6, `three fast clicks leave 1/factor^3 of the width (${(b2 - a2) / (b - a)})`);
 
         // 5. Trackpad: a small wheel delta zooms at once around the cursor
         // measured like the app does (getBoundingClientRect): Playwright's boundingBox of the SVG line differs by a fraction of a px
@@ -123,7 +126,7 @@ async function main(): Promise<void> {
         [a, b] = await dom();
         await page.mouse.wheel(0, 10);
         [a2, b2] = await dom();
-        assert.ok(rel(b2 - a2, (b - a) * 0.9862327044933592) < 1e-6, `trackpad zoom factor (${(b2 - a2) / (b - a)})`);
+        assert.ok(rel(b2 - a2, (b - a) * 2 ** (-10 * WHEEL_EXP_PER_PX)) < 1e-6, `trackpad zoom factor (${(b2 - a2) / (b - a)})`);
         const fa = (a2 - a) / ((b - a) - (b2 - a2)); // the share of the range that stayed put
         assert.ok(Math.abs(a2 + f * (b2 - a2) - (a + f * (b - a))) < 1e-6 * (b - a), `the strike under the cursor stays put (anchor at ${fa}, mouse at ${f})`);
 
@@ -133,9 +136,9 @@ async function main(): Promise<void> {
         await page.mouse.wheel(0, 100);
         [a2, b2] = await dom();
         s = await seen();
-        assert.ok(rel(b2 - a2, (b - a) * 0.8705505632961241) < 1e-6, `wheel notch factor (${(b2 - a2) / (b - a)})`);
+        assert.ok(rel(b2 - a2, (b - a) * 2 ** (-100 * WHEEL_EXP_PER_PX)) < 1e-6, `wheel notch factor (${(b2 - a2) / (b - a)})`);
         assert.ok(Math.abs(a2 + f * (b2 - a2) - (a + f * (b - a))) < 1e-6 * (b - a), 'a notch keeps the strike under the cursor');
-        assert.ok(s.glideMs >= 120, `a wheel notch glides (${Math.round(s.glideMs)} ms)`);
+        assert.ok(s.glideMs >= 150, `a wheel notch glides (${Math.round(s.glideMs)} ms)`);
 
         // 7. Move Right: the chart moves right by a tenth of the view, the window to lower strikes
         [a, b] = [a2, b2];
@@ -154,7 +157,7 @@ async function main(): Promise<void> {
         await click('Reset Horizontal Zoom');
         await dom();
         s = await seen();
-        assert.ok(s.glideMs >= 200, `the reset glides (${Math.round(s.glideMs)} ms)`);
+        assert.ok(s.glideMs >= 250, `the reset glides (${Math.round(s.glideMs)} ms)`);
         assert.ok(await page.getByRole('button', { name: 'Reset Horizontal Zoom', exact: true }).isDisabled(), 'reset is disabled at the full range');
         await page.waitForTimeout(400);
         const afterReset = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('gex.chartZoom.v2') ?? '{}') as Record<string, unknown>));

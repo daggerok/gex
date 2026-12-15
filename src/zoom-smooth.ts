@@ -1,26 +1,26 @@
 /// <reference lib="esnext" />
-// Smooth zoom of the GEX chart's strike axis: every step MULTIPLIES the visible width (20% of what is in view at any
+// Smooth zoom of the GEX chart's strike axis: every step MULTIPLIES the visible width (12% of what is in view at any
 // depth, never a share of the whole chain), the wheel and the trackpad zoom continuously around the cursor, and the
 // steps glide with an ease-out tween. Pure, unit-tested in zoom-smooth.test.ts; the tween runner is range-motion.ts.
 import type { ZoomRange } from './chart-zoom-store';
 import { panRangeBy } from './zoom-pan';
 
 /** One zoom click (buttons, keys) multiplies the visible width by this (out) or its inverse (in). */
-export const ZOOM_STEP_FACTOR = 1.25;
+export const ZOOM_STEP_FACTOR = 1.12;
 /** One pan click (arrows, Left / Right keys) moves the view by this share of its own width. */
 export const PAN_VIEW_SHARE = 0.1;
 /** Glide of one zoom or pan step. */
-export const ZOOM_ANIM_MS = 180;
+export const ZOOM_ANIM_MS = 240;
 /** Glide of a reset or a range selection (a bigger change). */
-export const RESET_ANIM_MS = 260;
+export const RESET_ANIM_MS = 340;
 /** Wheel: exponent (base 2) of the width per pixel, line and page of deltaY (d3-zoom's defaults). */
-export const WHEEL_EXP_PER_PX = 0.002;
+export const WHEEL_EXP_PER_PX = 0.001;
 export const WHEEL_EXP_PER_LINE = 0.05;
 export const WHEEL_EXP_PER_PAGE = 1;
 /** A trackpad pinch arrives as a wheel event with Ctrl and small deltas: this much stronger. */
 export const WHEEL_PINCH_GAIN = 10;
 /** One wheel event never changes the width by more than 2^this. */
-export const WHEEL_MAX_EXP = 0.5;
+export const WHEEL_MAX_EXP = 0.25;
 /** A pixel-mode wheel delta this large (without Ctrl) is a mouse wheel notch, not a trackpad. */
 export const WHEEL_NOTCH_MIN_PX = 50;
 

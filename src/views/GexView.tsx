@@ -578,7 +578,7 @@ export const GexView: React.FC<GexViewProps> = ({
     // the dataKey value under the cursor - works regardless of how many Y
     // axes are in play), shown live with a ReferenceArea, and committed to
     // `xZoom` on mouseup (overriding the auto-windowed `chart.domain`).
-    // The +/- buttons and keys multiply the visible width by 1/1.25 or 1.25 (zoomByFactor), the wheel and the trackpad
+    // The +/- buttons and keys multiply the visible width by 1/1.12 or 1.12 (zoomByFactor), the wheel and the trackpad
     // zoom continuously around the cursor (wheelZoomFactor), the arrows move a tenth of the view (panByViewShare); every
     // step glides (range-motion.ts, 180 ms, a reset 260 ms, at once with prefers-reduced-motion). There is no vertical zoom. It resets whenever the loaded
     // ticker or expiration selection changes (UNLESS a persisted zoom for
@@ -682,7 +682,7 @@ export const GexView: React.FC<GexViewProps> = ({
         zoomTo(panByViewShare(cur, base, -dir as -1 | 1, PAN_VIEW_SHARE), ZOOM_ANIM_MS);
     };
     const canPanX = (dir: -1 | 1) => !!xZoom && !!chart && canPanRange(xZoom, chart.domain, -dir as -1 | 1);
-    // Horizontal (strike axis) zoom buttons and keys: one step multiplies the visible width by 1/1.25 (in) or 1.25 (out)
+    // Horizontal (strike axis) zoom buttons and keys: one step multiplies the visible width by 1/1.12 (in) or 1.12 (out)
     // around the middle, built on where a running glide is heading, so three fast clicks give 0.8^3. Zooming out to the
     // full data range returns to the default view (xZoom = null).
     const zoomX = (dir: 'in' | 'out') => {

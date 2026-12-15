@@ -29,9 +29,9 @@ describe('typicalStrikeStep', () => {
 });
 
 describe('barWidthPx', () => {
-    test('0.7 of a strike step at the current zoom', () => {
-        expect(barWidthPx(1, [605, 665], 1200) as number).toBeCloseTo(14, 9);
-        expect(barWidthPx(1, [616, 668], 1200) as number).toBeCloseTo(16.153846154, 6);
+    test('0.9 of a strike step at the current zoom', () => {
+        expect(barWidthPx(1, [605, 665], 1200) as number).toBeCloseTo(18, 9);
+        expect(barWidthPx(1, [616, 668], 1200) as number).toBeCloseTo(20.769230769, 6);
         expect(barWidthPx(1, [605, 665], 1200, 0.15) as number).toBeCloseTo(17, 9);
     });
     test('never thinner than 1 px', () => {

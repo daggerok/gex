@@ -4,8 +4,8 @@
 // 605, gap 0.22) made every bar about 4.5 times thinner, and the bars jumped back to wide as soon as the zoom left it.
 // Pure, unit-tested in bar-width.test.ts.
 
-/** Share of a strike step left empty between two bars (15% on each side, recharts' `barCategoryGap="15%"`). */
-export const BAR_GAP_SHARE = 0.3;
+/** Share of a strike step left empty between two bars (5% on each side): the bars matter more than the gaps. */
+export const BAR_GAP_SHARE = 0.1;
 /** A bar is never thinner than this. */
 export const MIN_BAR_PX = 1;
 
