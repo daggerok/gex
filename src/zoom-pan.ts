@@ -2,55 +2,14 @@
 // Pure helpers for panning the GEX chart while it is zoomed. No React, no DOM,
 // unit-tested in zoom-pan.test.ts.
 
-/** Moves the visible strike range `[a, b]` by `step` price units in `dir`, clamped
- *  so it never leaves the full data range `base`. Returns the same range when it cannot move. */
-export function panRange(range: [number, number], base: [number, number], dir: -1 | 1, step: number): [number, number] {
-    const [a, b] = range;
-    let shift = dir * step;
-    if (a + shift < base[0]) shift = base[0] - a;
-    if (b + shift > base[1]) shift = base[1] - b;
-    return [a + shift, b + shift];
-}
-
-/** Share of the FULL strike range that one arrow click moves the view by (1%). */
-export const STEP_PCT = 0.01;
-
-/** Share of the FULL strike range that one zoom click moves EACH edge by (2%, twice the arrow step). */
-export const ZOOM_STEP_PCT = 0.02;
-
-/** The price step of one arrow click for a full data range `base`: 1% of its width. */
-export function clickStep(base: [number, number]): number {
-    return (base[1] - base[0]) * STEP_PCT;
-}
-
-/** The price step of one zoom click for a full data range `base`: 2% of its width per edge. */
-export function zoomStep(base: [number, number]): number {
-    return (base[1] - base[0]) * ZOOM_STEP_PCT;
-}
-
-/** One zoom click: "in" moves BOTH edges of the visible strike range `[a, b]` toward the middle by
- *  `step`, "out" moves both away from it. The range never leaves the full data range `base`,
- *  zooming in stops once the range would be narrower than `minWidth` (a few strikes), and zooming
- *  out to the whole range returns null (the default view). */
-export function zoomRange(range: [number, number], base: [number, number], dir: 'in' | 'out', step: number, minWidth: number): [number, number] | null {
-    const [a, b] = range;
-    if (dir === 'in') {
-        if (b - a - 2 * step < minWidth) return range;
-        return [a + step, b - step];
-    }
-    const na = Math.max(base[0], a - step);
-    const nb = Math.min(base[1], b + step);
-    return na <= base[0] && nb >= base[1] ? null : [na, nb];
-}
-
 /** True when the view `[a, b]` can still move in `dir` (not already at that edge of `base`). */
 export function canPanRange(range: [number, number], base: [number, number], dir: -1 | 1): boolean {
     return dir < 0 ? range[0] > base[0] + 1e-9 : range[1] < base[1] - 1e-9;
 }
 
 /** Moves the visible strike range `[a, b]` by `shift` price units (negative = toward lower strikes),
- *  clamped so it never leaves the full data range `base` and keeps its width. Used by the mouse
- *  drag, where the shift is not a whole click step. */
+ *  clamped so it never leaves the full data range `base` and keeps its width. Used by the mouse and
+ *  touch drag and by the pan steps (zoom-smooth.ts panByViewShare). */
 export function panRangeBy(range: [number, number], base: [number, number], shift: number): [number, number] {
     const [a, b] = range;
     let s = shift;
@@ -93,34 +52,6 @@ export function recordEscape(history: readonly number[], now: number): number[] 
 /** Name of the app-wide event the triple Escape fires after resetting the expirations: every panel
  *  that has a Reset button listens and resets itself. */
 export const RESET_ALL_EVENT = 'app:reset-all';
-
-/** Like zoomRange, but anchored at a point of the visible range instead of its middle: `frac` is where
- *  the cursor is inside the plot, 0 = left edge, 1 = right edge. The strike under the cursor stays put,
- *  so the edge nearer to the cursor moves less. `step` is the TOTAL width change of one zoom step
- *  (twice the per-edge step of zoomRange), shared between the two edges by `frac`. */
-export function zoomRangeAt(range: [number, number], base: [number, number], dir: 'in' | 'out', step: number, minWidth: number, frac: number): [number, number] | null {
-    const [a, b] = range;
-    const f = Math.min(1, Math.max(0, frac));
-    const total = 2 * step;
-    if (dir === 'in') {
-        if (b - a - total < minWidth) return range;
-        return [a + total * f, b - total * (1 - f)];
-    }
-    const na = Math.max(base[0], a - total * f);
-    const nb = Math.min(base[1], b + total * (1 - f));
-    return na <= base[0] && nb >= base[1] ? null : [na, nb];
-}
-
-/** Wheel and two-finger scroll over the chart: scrolling DOWN (positive deltaY) zooms in, scrolling UP
- *  zooms out. A trackpad pinch arrives as a wheel event with Ctrl held and the opposite sign (pinch
- *  out = negative deltaY): that zooms in. `acc` collects the small deltas of a smooth scroll; once it
- *  passes `threshold` pixels, whole steps are returned and the remainder is kept. Pure. */
-export function wheelSteps(acc: number, deltaY: number, ctrl: boolean, threshold: number): { steps: number; acc: number } {
-    const d = ctrl ? -deltaY : deltaY;
-    const total = acc + d;
-    const steps = Math.trunc(total / threshold);
-    return { steps, acc: total - steps * threshold };
-}
 
 /**
  * Two-finger pinch on the GEX chart. `start` is the visible strike range when the fingers touched down (the full range

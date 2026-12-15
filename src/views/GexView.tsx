@@ -11,7 +11,12 @@ import { LevelName, LevelStrike } from '../components/LevelCell';
 import { levelTableRows } from '../level-rows';
 import { useLevelsValuesSync } from '../use-levels-values-sync';
 import { ToolbarRow } from '../components/ToolbarRow';
-import { canPanRange, chartKeyAction, clickStep, panRange, panRangeBy, pinchRange, recordEscape, RESET_ALL_EVENT, strikeTicks, wheelSteps, zoomRange, zoomRangeAt, zoomStep } from '../zoom-pan';
+import { canPanRange, chartKeyAction, panRangeBy, pinchRange, recordEscape, RESET_ALL_EVENT, strikeTicks } from '../zoom-pan';
+import { isWheelNotch, panByViewShare, PAN_VIEW_SHARE, RESET_ANIM_MS, wheelZoomFactor, ZOOM_ANIM_MS, ZOOM_STEP_FACTOR, zoomAround, zoomByFactor } from '../zoom-smooth';
+import { useRangeMotion } from '../use-range-motion';
+import { prefersReducedMotion } from '../reduced-motion';
+import { barWidthPx, typicalStrikeStep } from '../bar-width';
+import { netGexBarShape } from '../components/NetGexBar';
 import { AXIS_NEUTRAL, countAxisColor, netGexAxisColor, ratioAxisColor } from '../axis-colors';
 import { FadePresence } from '../components/FadePresence';
 import { CustomLevelEditor, type LevelDraft } from '../components/CustomLevelEditor';
@@ -316,9 +321,6 @@ const RATIO_AXIS_WIDTH = 1;
 /** A phone's chart card around the box: the 4 px row gap under the buttons, 4 px padding top and bottom, 1 px borders. */
 const PHONE_CARD_CHROME_PX = 4 + 8 + 2;
 
-/** Scroll distance (pixels) that makes one wheel zoom step. */
-const WHEEL_STEP_PX = 60;
-
 /** Small borderless zoom button holding a ZoomIcon. */
 const ZOOM_BTN = 'shrink-0 select-none rounded-md px-1.5 py-0.5 font-medium leading-none hover:bg-slate-200/70 dark:hover:bg-slate-700/70 disabled:cursor-default';
 
@@ -423,9 +425,8 @@ export const GexView: React.FC<GexViewProps> = ({
         // trims by its absolute gamma there
         const visible = trimZeroBoundaries(profile, metrics.map((m) => (m === 'netGex' && split ? 'absGamma' : metricDataKey(m))));
         if (!visible.length) return null; // pathological: all-zero across the current selection
-        let gap = Infinity;
-        for (let i = 1; i < visible.length; i++) gap = Math.min(gap, visible[i].strike - visible[i - 1].strike);
-        const pad = Number.isFinite(gap) && gap > 0 ? gap : Math.max(1, visible[0].strike * 0.01);
+        const step = typicalStrikeStep(visible.map((p) => p.strike));
+        const pad = step !== null ? step : Math.max(1, visible[0].strike * 0.01);
         const minK = Math.min(visible[0].strike, effSpot ?? Infinity);
         const maxK = Math.max(visible[visible.length - 1].strike, effSpot ?? -Infinity);
         // Every GexPoint field is carried through (not just the selected
@@ -450,7 +451,8 @@ export const GexView: React.FC<GexViewProps> = ({
             pcRatioOiPlot: (() => { const r = pcRatioByStrike(p).byOi; return r == null ? null : Math.min(r, RATIO_PLOT_CAP); })(),
             pcRatioVolumePlot: (() => { const r = pcRatioByStrike(p).byVolume; return r == null ? null : Math.min(r, RATIO_PLOT_CAP); })(),
         }));
-        // strikeStep: the smallest gap between two visible strikes = "one strike", the zoom-in floor is 4 of them
+        // strikeStep: the regular gap between strikes (typicalStrikeStep, an adjusted strike like QQQ 604.78 does not count):
+        // the bar width, the domain padding, the Zero GEX band, and 4 of them are the zoom-in floor
         return { rows, domain: [minK - pad, maxK + pad] as [number, number], strikeStep: pad };
     }, [profile, effSpot, metrics, gexView]);
 
@@ -576,12 +578,15 @@ export const GexView: React.FC<GexViewProps> = ({
     // the dataKey value under the cursor - works regardless of how many Y
     // axes are in play), shown live with a ReferenceArea, and committed to
     // `xZoom` on mouseup (overriding the auto-windowed `chart.domain`).
-    // The +/- buttons zoom the strike range by 2% of the full range per side per click
-    // (zoomRange, zoomStep), the arrows move it by 1% (clickStep). There is no vertical zoom. It resets whenever the loaded
+    // The +/- buttons and keys multiply the visible width by 1/1.12 or 1.12 (zoomByFactor), the wheel and the trackpad
+    // zoom continuously around the cursor (wheelZoomFactor), the arrows move a tenth of the view (panByViewShare); every
+    // step glides (range-motion.ts, 180 ms, a reset 260 ms, at once with prefers-reduced-motion). There is no vertical zoom. It resets whenever the loaded
     // ticker or expiration selection changes (UNLESS a persisted zoom for
     // THIS symbol is restored instead - see the effect below), so a stale
     // window never outlives the data it was drawn against.
     const [xZoom, setXZoom] = useState<[number, number] | null>(null);
+    // Every write of the strike range goes through `motion` (glides, gesture frames, instant jumps), never setXZoom directly
+    const motion = useRangeMotion(setXZoom);
     // Last row the chart tooltip showed, kept so the tooltip can fade out on it (see the Tooltip below).
     const lastTooltipRow = useRef<Record<string, number | null> | null>(null);
     const [dragStart, setDragStart] = useState<number | null>(null);
@@ -596,7 +601,7 @@ export const GexView: React.FC<GexViewProps> = ({
         // or in-session switch to a DIFFERENT ticker falls through to the
         // same plain reset this effect always did.
         // Every ticker has its own remembered zoom (chart-zoom-store.ts), the one of THIS symbol comes back
-        setXZoom(zoomFor(loadChartZooms(), symbol));
+        motion.flush(zoomFor(loadChartZooms(), symbol));
         setDragStart(null);
         setDragEnd(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -609,7 +614,7 @@ export const GexView: React.FC<GexViewProps> = ({
         autoWindowKeyRef.current = zoomResetKey;
         if (zoomFor(loadChartZooms(), symbol)) return;
         const win = spotWindow(chart.rows.map((r) => r.strike), effSpot, layout.defaultStrikes);
-        if (win) setXZoom(win);
+        if (win) motion.flush(win);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [zoomResetKey, chart, layout.compact]);
 
@@ -656,34 +661,38 @@ export const GexView: React.FC<GexViewProps> = ({
     // strike range, vertical the value axis (dir 1 = the chart moves up). They only matter once
     // zoomed, the buttons are disabled otherwise, and an arrow is disabled when the chart cannot
     // move any further in its direction.
+    /** The range the next step builds on: where a running tween is heading, else what is shown. */
+    const goalZoom = (): [number, number] | null => { const t = motion.target(); return t === undefined ? motion.shown() : t; };
+    const minZoomWidth = () => 4 * (chart?.strikeStep ?? 1);
+    /** Glides to `next` (null = the full range) and saves it; at once for prefers-reduced-motion. */
+    const zoomTo = (next: [number, number] | null, ms: number) => {
+        const base = chart?.domain;
+        if (!base) return;
+        motion.to(next, base, prefersReducedMotion() ? 0 : ms);
+        persistZoom({ xZoom: next });
+    };
+    const resetZoom = () => {
+        if (!chart) { motion.flush(null); persistZoom({ xZoom: null }); return; }
+        if (goalZoom() !== null) zoomTo(null, RESET_ANIM_MS);
+    };
     const panX = (dir: -1 | 1) => {
         const base = chart?.domain;
-        if (!base || !xZoom) return;
-        setXZoomAndPersist(panRange(xZoom, base, -dir as -1 | 1, clickStep(base)));
+        const cur = goalZoom();
+        if (!base || !cur) return;
+        zoomTo(panByViewShare(cur, base, -dir as -1 | 1, PAN_VIEW_SHARE), ZOOM_ANIM_MS);
     };
     const canPanX = (dir: -1 | 1) => !!xZoom && !!chart && canPanRange(xZoom, chart.domain, -dir as -1 | 1);
-    // Horizontal (strike axis) zoom buttons: zoom in/out around the middle of the
-    // current range by the same 0.7 step as the vertical ones. Zooming out past
-    // the full data range returns to the default view (xZoom = null).
-    const setXZoomAndPersist = (next: [number, number] | null) => { setXZoom(next); persistZoom({ xZoom: next }); };
-    // A drag or a pinch fires touchmove / mousemove far more often than the screen redraws: one zoom update per frame.
-    // Only refs and the state setter are used, so the stale closures of the native listeners stay correct.
-    const zoomFrameRef = useRef<number | null>(null);
-    const pendingZoomRef = useRef<[number, number] | null>(null);
-    const setXZoomFrame = (next: [number, number] | null) => {
-        pendingZoomRef.current = next;
-        if (zoomFrameRef.current !== null) return;
-        zoomFrameRef.current = requestAnimationFrame(() => { zoomFrameRef.current = null; setXZoom(pendingZoomRef.current); });
-    };
-    /** Drops a frame not drawn yet: the gesture ended (its final value is set directly) or was cancelled. */
-    const cancelZoomFrame = () => {
-        if (zoomFrameRef.current !== null) { cancelAnimationFrame(zoomFrameRef.current); zoomFrameRef.current = null; }
-    };
-    useEffect(() => () => cancelZoomFrame(), []);
+    // Horizontal (strike axis) zoom buttons and keys: one step multiplies the visible width by 1/1.12 (in) or 1.12 (out)
+    // around the middle, built on where a running glide is heading, so three fast clicks give 0.8^3. Zooming out to the
+    // full data range returns to the default view (xZoom = null).
     const zoomX = (dir: 'in' | 'out') => {
         const base = chart?.domain;
         if (!base) return;
-        setXZoomAndPersist(zoomRange(xZoom ?? base, base, dir, zoomStep(base), 4 * (chart?.strikeStep ?? 1)));
+        const goal = goalZoom();
+        const cur = goal ?? base;
+        const next = zoomByFactor(cur, base, dir === 'in' ? 1 / ZOOM_STEP_FACTOR : ZOOM_STEP_FACTOR, minZoomWidth(), 0.5);
+        if (next === cur || (next === null && goal === null)) return;
+        zoomTo(next, ZOOM_ANIM_MS);
     };
 
     // Keyboard on the GEX tab (not while typing in an input): Left / Right move the chart like the
@@ -709,7 +718,7 @@ export const GexView: React.FC<GexViewProps> = ({
             const el = e.target as HTMLElement | null;
             if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
             escapeRunRef.current = recordEscape(escapeRunRef.current, performance.now());
-            if (escapeRunRef.current.length === 2 && xZoom) { e.preventDefault(); setXZoomAndPersist(null); }
+            if (escapeRunRef.current.length === 2 && goalZoom() !== null) { e.preventDefault(); resetZoom(); }
             return;
         }
         if (e.defaultPrevented || !chart) return;
@@ -718,7 +727,7 @@ export const GexView: React.FC<GexViewProps> = ({
         const action = chartKeyAction(e);
         if (!action) return;
         if (action === 'panLeft' || action === 'panRight') {
-            if (!xZoom) return; // nothing to move at the full range, leave the key alone
+            if (!goalZoom()) return; // nothing to move at the full range, leave the key alone
             e.preventDefault();
             panX(action === 'panLeft' ? -1 : 1);
         } else {
@@ -789,27 +798,25 @@ export const GexView: React.FC<GexViewProps> = ({
         mo.observe(box, { subtree: true, childList: true, characterData: true, attributes: true });
         return () => mo.disconnect();
     }, [chartBox, layout]);
-    const wheelAccRef = useRef(0);
     const wheelHandlerRef = useRef<(e: WheelEvent) => void>(() => {});
     wheelHandlerRef.current = (e: WheelEvent) => {
         if (!chart) return;
         e.preventDefault();
-        // lines and pages (a classic mouse wheel on some systems) to pixels
-        const px = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-        const r = wheelSteps(wheelAccRef.current, px, e.ctrlKey, WHEEL_STEP_PX);
-        wheelAccRef.current = r.acc;
-        if (r.steps === 0) return;
+        // continuous: the width is multiplied by 2^(deltaY x 0.002), anchored at the cursor; a mouse wheel notch glides, a
+        // trackpad scroll or pinch is applied on the next frame, and while a glide runs every event retargets it
+        const factor = wheelZoomFactor(e.deltaY, e.deltaMode, e.ctrlKey);
+        if (factor === 1) return;
         const axisLine = chartBoxRef.current?.querySelector('.recharts-xAxis .recharts-cartesian-axis-line');
         const rect = axisLine?.getBoundingClientRect();
         const frac = rect && rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
         const base = chart.domain;
-        let range: [number, number] | null = xZoom;
-        const dir = r.steps > 0 ? 'in' : 'out';
-        for (let i = 0; i < Math.min(Math.abs(r.steps), 3); i++) {
-            range = zoomRangeAt(range ?? base, base, dir, clickStep(base), 4 * (chart.strikeStep ?? 1), frac);
-            if (range === null) break;
-        }
-        setXZoomAndPersist(range);
+        const tweening = motion.target() !== undefined;
+        const goalRaw = goalZoom();
+        const goal = goalRaw ?? base;
+        const next = zoomAround(motion.shown() ?? base, goal, base, factor, minZoomWidth(), frac);
+        if (next === goal || (next === null && goalRaw === null)) return;
+        if (tweening || isWheelNotch(e.deltaY, e.deltaMode, e.ctrlKey)) zoomTo(next, ZOOM_ANIM_MS);
+        else { motion.set(next); persistZoom({ xZoom: next }); }
     };
     useEffect(() => {
         const el = chartBoxRef.current;
@@ -830,7 +837,7 @@ export const GexView: React.FC<GexViewProps> = ({
 
     // Triple Escape (main.tsx) resets every reset button: this view resets Metrics, Levels and the zoom.
     const resetAllRef = useRef<() => void>(() => {});
-    resetAllRef.current = () => { resetMetricsPanel(); resetLevelsPanel(); setXZoomAndPersist(null); };
+    resetAllRef.current = () => { resetMetricsPanel(); resetLevelsPanel(); resetZoom(); };
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => keyHandlerRef.current(e);
         const onResetAll = () => resetAllRef.current();
@@ -873,8 +880,8 @@ export const GexView: React.FC<GexViewProps> = ({
     // ---- Touch screen: long press opens the level editor, two fingers pinch to zoom, one finger drags the zoomed chart ----
     // (the mouse has right click, the wheel and the drag above). The handlers are native so they can stop the page from scrolling
     // or zooming while the fingers are on the plot; a vertical drag is left to the browser (touch-action: pan-y on the box).
-    const touchRef = useRef<{ chart: typeof chart; xZoom: typeof xZoom; open: (p: { clientX: number; clientY: number }) => boolean; finish: (next: [number, number] | null) => void }>(null as never);
-    touchRef.current = { chart, xZoom, open: openLevelEditor, finish: (next) => { cancelZoomFrame(); setXZoom(next); persistZoom({ xZoom: next }); } };
+    const touchRef = useRef<{ chart: typeof chart; open: (p: { clientX: number; clientY: number }) => boolean; finish: (next: [number, number] | null) => void }>(null as never);
+    touchRef.current = { chart, open: openLevelEditor, finish: (next) => { motion.flush(next); persistZoom({ xZoom: next }); } };
     useEffect(() => {
         const el = chartBoxRef.current;
         if (!el) return;
@@ -887,7 +894,10 @@ export const GexView: React.FC<GexViewProps> = ({
         let g: Gesture | null = null;
         const dist = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
         const begin = (e: TouchEvent) => {
-            const { chart: c, xZoom: z } = touchRef.current;
+            const { chart: c } = touchRef.current;
+            // a touch during a glide stops it where it is (and saves that)
+            if (motion.target() !== undefined) touchRef.current.finish(motion.shown());
+            const z = motion.shown();
             const r = plot();
             if (!c || !r) { g = null; return; }
             if (e.touches.length === 2) {
@@ -904,7 +914,7 @@ export const GexView: React.FC<GexViewProps> = ({
             if (g.kind === 'pinch' && e.touches.length === 2) {
                 const next = pinchRange(g.start, c.domain, g.dist, dist(e), g.frac, 4 * (c.strikeStep ?? 1));
                 g.last = next;
-                setXZoomFrame(next);
+                motion.set(next);
                 if (e.cancelable) e.preventDefault();
             } else if (g.kind === 'pan' && e.touches.length === 1) {
                 const dx = e.touches[0].clientX - g.x;
@@ -912,7 +922,7 @@ export const GexView: React.FC<GexViewProps> = ({
                 g.moved = true;
                 const perPx = (g.range[1] - g.range[0]) / r.width;
                 g.last = panRangeBy(g.range, c.domain, -dx * perPx);
-                setXZoomFrame(g.last);
+                motion.set(g.last);
                 if (e.cancelable) e.preventDefault();
             }
         };
@@ -961,13 +971,15 @@ export const GexView: React.FC<GexViewProps> = ({
         if (e.metaKey || e.shiftKey) return; // Cmd / Shift: let recharts select a range
         // a plain press never starts the selection, whether or not there is anything to move
         e.stopPropagation();
-        if (!xZoom || !chart) return;
+        const startRange = motion.shown();
+        if (!startRange || !chart) return;
         const axisLine = e.currentTarget.querySelector('.recharts-xAxis .recharts-cartesian-axis-line');
         const plotWidth = axisLine ? axisLine.getBoundingClientRect().width : 0;
         if (plotWidth <= 0) return;
         e.preventDefault();
+        // a press during a glide stops it where it is
+        if (motion.target() !== undefined) { motion.flush(startRange); persistZoom({ xZoom: startRange }); }
         const startX = e.clientX;
-        const startRange = xZoom;
         const base = chart.domain;
         const perPx = (startRange[1] - startRange[0]) / plotWidth;
         let last: [number, number] = startRange;
@@ -975,7 +987,7 @@ export const GexView: React.FC<GexViewProps> = ({
         const onMove = (m: MouseEvent) => {
             // the chart follows the cursor: dragging right shows lower strikes
             last = panRangeBy(startRange, base, -(m.clientX - startX) * perPx);
-            setXZoomFrame(last);
+            motion.set(last);
         };
         const end = () => {
             window.removeEventListener('mousemove', onMove);
@@ -985,15 +997,13 @@ export const GexView: React.FC<GexViewProps> = ({
         };
         const onUp = () => {
             end();
-            cancelZoomFrame();
-            setXZoom(last);
+            motion.flush(last);
             persistZoom({ xZoom: last });
         };
         // Escape: back to where the drag started, nothing is saved
         cancelPanRef.current = () => {
             end();
-            cancelZoomFrame(); // a frame still queued would move the chart off the restored range
-            setXZoom(startRange);
+            motion.flush(startRange); // drops a frame still queued, which would move the chart off the restored range
         };
         window.addEventListener('mousemove', onMove);
         window.addEventListener('mouseup', onUp);
@@ -1047,8 +1057,7 @@ export const GexView: React.FC<GexViewProps> = ({
     const onChartMouseUp = () => {
         if (dragStart != null && dragEnd != null && dragStart !== dragEnd) {
             const next: [number, number] = [Math.min(dragStart, dragEnd), Math.max(dragStart, dragEnd)];
-            setXZoom(next);
-            persistZoom({ xZoom: next });
+            zoomTo(next, RESET_ANIM_MS);
         }
         setDragStart(null);
         setDragEnd(null);
@@ -1144,6 +1153,10 @@ export const GexView: React.FC<GexViewProps> = ({
     }, [chart, yBase[0], yBase[1], chartBoxH, layout]);
     // Two level labels closer than this many px print over each other (wide: rotated 45 degrees, 12 px between text
     // lines; phone: vertical text one font size wide)
+    // Net GEX bars: 0.7 of the REGULAR strike step at the current zoom (bar-width.ts), drawn by our own shape, so an adjusted
+    // strike in view no longer thins every bar and the width follows the zoom continuously
+    const barPx = chart ? barWidthPx(chart.strikeStep, xDomain, plotPx) : null;
+    const barShape = useMemo(() => netGexBarShape(barPx), [barPx]);
     const labelGap = plotPx > 0 ? (layout.levelLabelMinGapPx * (xDomain[1] - xDomain[0])) / plotPx : 0;
     // X axis labels: real strikes of the chain only (SPX 7810, 7815, never the 7805.4 of a nice-number axis), as many as fit
     // at about 70 px each (a "7,645" label is ~40 px wide), at most 20
@@ -1483,7 +1496,7 @@ export const GexView: React.FC<GexViewProps> = ({
                             <Tip text={tr('gex.zoom.resetH')}>
                                 <button
                                     type="button"
-                                    onClick={() => setXZoomAndPersist(null)}
+                                    onClick={resetZoom}
                                     disabled={xZoom == null}
                                                                     aria-label={tr('gex.zoom.resetH')}
                                     className={ZOOM_BTN + (xZoom == null ? ' opacity-40' : '')}
@@ -1529,13 +1542,16 @@ export const GexView: React.FC<GexViewProps> = ({
                         values, etc.) stays normally selectable. */}
                     <div
                         ref={chartBoxCallbackRef}
+                        // browser checks read the drawn strike range and the bar width (zoom-smooth.e2e.ts)
+                        data-x-domain={chart ? xDomain[0] + ',' + xDomain[1] : undefined}
+                        data-bar-px={barPx ?? undefined}
                         className={'relative select-none touch-pan-y ' + (layout.compact ? '' : 'h-[420px] sm:h-[360px] lg:h-auto lg:min-h-[240px] lg:flex-1') + (fs.full ? ' !h-auto flex-1' : '') + (panning ? ' cursor-grabbing' : xZoom ? ' cursor-grab' : '')}
                         // A phone: the box fills the screen under the sticky bar and the button row (phoneChartHeight)
                         style={layout.compact && !fs.full ? { height: phoneChartHeight(topBarH, headerH + PHONE_CARD_CHROME_PX) } : undefined}
                         onPointerDownCapture={(e) => { pointerTypeRef.current = e.pointerType; }}
                         onMouseDownCapture={onChartPointerDownCapture}
                         onContextMenu={(e) => { if (openLevelEditor(e)) e.preventDefault(); }}
-                        onDoubleClick={() => { if (xZoom) setXZoomAndPersist(null); }}
+                        onDoubleClick={resetZoom}
                     >
                         <FadePresence value={levelDraft}>
                             {(d) => (
@@ -1624,6 +1640,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                     // hands the AG ring holes mask to the AG area layer (index.css .gex-ag-area)
                                     style={agHolesStyle(agIds)}
                                     stackOffset="sign"
+                                    // recharts' own bar width is only the fallback until the plot is measured (barShape)
                                     barCategoryGap="15%"
                                     onMouseDown={onChartMouseDown}
                                     onMouseMove={onChartMouseMove}
@@ -1796,8 +1813,8 @@ export const GexView: React.FC<GexViewProps> = ({
                                     {hasNetGex && (
                                         <>
                                             {/* "Net GEX (+)" / "Net GEX (−)", or "Abs GEX (+)" / "Abs GEX (−)" in the split view (metricLabel) */}
-                                            <Bar dataKey="pos" stackId="net" name={`${metricLabel('netGex')} (+)`} fill={metricColors.netGexPos} isAnimationActive={false} />
-                                            <Bar dataKey="neg" stackId="net" name={`${metricLabel('netGex')} (−)`} fill={metricColors.netGexNeg} isAnimationActive={false} />
+                                            <Bar dataKey="pos" stackId="net" name={`${metricLabel('netGex')} (+)`} fill={metricColors.netGexPos} shape={barShape} isAnimationActive={false} />
+                                            <Bar dataKey="neg" stackId="net" name={`${metricLabel('netGex')} (−)`} fill={metricColors.netGexNeg} shape={barShape} isAnimationActive={false} />
                                         </>
                                     )}
                                     {/* OI / Volume: translucent areas like AG, each in its own

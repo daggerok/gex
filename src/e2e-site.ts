@@ -157,6 +157,26 @@ export async function eventually(check: () => Promise<boolean>, timeoutMs = 5000
     }
 }
 
+/**
+ * The strike range the GEX chart shows (`data-x-domain` of the chart box) once it stopped changing: two equal reads 120 ms
+ * apart. A zoom step glides for 180 ms (a reset 260 ms), so a fixed sleep could read it mid-glide.
+ */
+export async function zoomSettled(page: Page, timeoutMs = 5000): Promise<[number, number]> {
+    const read = async () => (await page.locator('[data-x-domain]').first().getAttribute('data-x-domain')) ?? '';
+    const end = Date.now() + timeoutMs;
+    let last = await read();
+    for (;;) {
+        await new Promise((r) => setTimeout(r, 120));
+        const now = await read();
+        if (now !== '' && now === last) {
+            const [a, b] = now.split(',').map(Number);
+            return [a, b];
+        }
+        if (Date.now() > end) throw new Error(`zoomSettled: the chart range still changes after ${timeoutMs} ms (${now})`);
+        last = now;
+    }
+}
+
 export interface FakeProxy {
     /** http://localhost:<port> */
     base: string;

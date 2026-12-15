@@ -57,10 +57,11 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 
 **GEX tab**
 - Gamma exposure by strike: Net GEX bars, or call GEX up and put GEX down with the switch in the Net GEX chip
+- Bars are as wide as the regular strike step; an adjusted strike (QQQ 604.78 next to 605) shares the place of its neighbour
 - An absolute gamma line with a ring at every strike, other metrics as lines, levels as labelled vertical lines
 - A sidebar with the Cursor card, the totals (Total Net GEX with its regime, total gamma, open interest, volume, put/call) and the Levels table
 - A Values table under the chart shows each metric at every level
-- Zoom and pan on the strike axis with buttons, wheel, drag and keys, remembered per ticker
+- Smooth zoom and pan on the strike axis with buttons, wheel, trackpad pinch, drag and keys: every step is a share of what is in view and glides, the zoom follows the cursor, remembered per ticker
 
 **Chart tab**
 - Daily candles with the same levels as price lines
@@ -133,10 +134,11 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 
 **Вкладка GEX**
 - Гамма-экспозиция по страйкам: столбцы Net GEX или колл GEX вверх и пут GEX вниз переключателем в чипе Net GEX
+- Ширина столбцов равна обычному шагу страйков; скорректированный страйк (QQQ 604.78 рядом с 605) делит место с соседом
 - Линия абсолютной гаммы с кольцом на каждом страйке, остальные метрики линиями, уровни подписанными вертикальными линиями
 - Боковая панель с карточкой Cursor, итогами (Total Net GEX с режимом, общая гамма, открытый интерес, объём, put/call) и таблицей Levels
 - Таблица Values под графиком показывает каждую метрику на каждом уровне
-- Масштаб и сдвиг по оси страйков кнопками, колесом, перетаскиванием и клавишами, запоминается по тикеру
+- Плавный масштаб и сдвиг по оси страйков кнопками, колесом, щипком на трекпаде, перетаскиванием и клавишами: каждый шаг это доля видимого диапазона с плавным переходом, масштаб идёт за курсором, запоминается по тикеру
 
 **Вкладка Chart**
 - Дневные свечи с теми же уровнями линиями цены

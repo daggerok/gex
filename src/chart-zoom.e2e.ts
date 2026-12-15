@@ -2,7 +2,7 @@
 /// <reference types="bun" />
 import { strict as assert } from 'node:assert';
 import { chromium, type Page } from 'playwright';
-import { noProxy, startTestSite } from './e2e-site';
+import { noProxy, startTestSite, zoomSettled } from './e2e-site';
 
 // ============================================================================
 // Browser check that the GEX chart remembers its zoom and position PER TICKER: zoom SPY, zoom QQQ
@@ -20,7 +20,7 @@ async function main(): Promise<void> {
     const zoomInUntilTicksChange = async (page: Page, full: string[]) => {
         for (let i = 0; i < 6; i++) {
             await page.getByRole('button', { name: 'Horizontal Zoom In' }).click();
-            await page.waitForTimeout(250);
+            await zoomSettled(page);
             const now = await ticks(page);
             if (JSON.stringify(now) !== JSON.stringify(full)) return now;
         }
@@ -50,7 +50,8 @@ async function main(): Promise<void> {
     }
 
     try {
-        const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+        // reduced motion: this check is about remembering the zoom, and it also proves that a step is then instant
+        const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, reducedMotion: 'reduce' });
         const errors: string[] = [];
         page.on('pageerror', (e) => errors.push(String(e)));
         await noProxy(page); // no local proxy: the app uses the CACHE provider by itself
