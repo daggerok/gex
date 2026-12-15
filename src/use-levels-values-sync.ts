@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { atBottom, headerStick, valuesShift, wheelPixels } from './levels-values-sync';
+import { prefersReducedMotion } from './reduced-motion';
 
 // ============================================================================
 // Keeps the GEX sidebar Levels card and the Values table under the chart in agreement from `lg` up (rules and the owner's
@@ -117,7 +118,7 @@ export function useLevelsValuesSync(shown: boolean, open: boolean): LevelsValues
         if (open) {
             stickBottom.current = true;
             userScrolls.current = false;
-            const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            const reduce = prefersReducedMotion();
             a.scrollTo({ top: a.scrollHeight - a.clientHeight, behavior: first || reduce ? 'auto' : 'smooth' });
         }
         return () => { until = 0; if (frame) cancelAnimationFrame(frame); };
