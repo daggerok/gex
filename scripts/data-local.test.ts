@@ -122,13 +122,25 @@ describe('jobs mirror their workflows', () => {
   test('partial: the hourly env, the archive and cache.json committed only on a final run, a Pages deploy every run', () => {
     const intraday = planJob('partial', { ...base, final: false });
     expect(intraday.env).toEqual({ MAX_EXPIRATIONS: '15', KEEP_EXPIRATIONS: '1', CONCURRENCY: '4', REQUEST_SLEEP: '0.1', HISTORY: '0', HISTORY_KEEP_DAYS: '14', HISTORY_KEEP_BACKUP_DAYS: '14' });
-    expect(intraday.commit).toEqual([]);
+    expect(intraday.commit).toEqual(['api/options', 'api/charts', 'api/cache.json']);
     expect(intraday.deploy).toBe('always');
     const final = planJob('partial', { ...base, final: true, env: { HISTORY_KEEP_DAYS: '30' } });
     expect(final.env.HISTORY).toBe('1');
     expect(final.env.HISTORY_KEEP_DAYS).toBe('30');
-    expect(final.commit).toEqual(['api/history', 'api/cache.json']);
+    expect(final.commit).toEqual(['api/options', 'api/charts', 'api/cache.json', 'api/history']);
     expect(final.message).toBe('chore(data): archive the trading day [skip ci]');
+    expect(planJob('partial', { ...base, final: false, scheduled: true }).commit).toEqual([]);
+    expect(planJob('partial', { ...base, final: true, scheduled: true }).commit).toEqual(['api/history', 'api/cache.json']);
+  });
+
+  test('partial, manual: commits and pushes what it wrote, the day archive too when final', () => {
+    const m = planJob('partial', { ...base, final: false, scheduled: false });
+    expect(m.commit).toEqual(['api/options', 'api/charts', 'api/cache.json']);
+    expect(m.message).toBe('chore(data): refresh option chains [skip ci]');
+    expect(m.deploy).toBe('always');
+    const mf = planJob('partial', { ...base, final: true, scheduled: false });
+    expect(mf.commit).toEqual(['api/options', 'api/charts', 'api/cache.json', 'api/history']);
+    expect(mf.message).toBe('chore(data): archive the trading day [skip ci]');
   });
 
   test('weekly: api/All.txt + ROTATE_STALE=500, all of api/ committed, deploy only after a push', () => {
