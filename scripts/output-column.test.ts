@@ -10,12 +10,12 @@ describe("repo column", () => {
 
     test("every line gets the column once, an empty line the bare column", () => {
         expect(outputWithColumn("[ done      ] ok\n\nnext")).toBe("[gex           ] [           ]        done      ok\n[gex           ]\n[gex           ] [           ]                  next");
-        expect(outputWithColumn("[gex           ] [  3/25     ] SPY    updated")).toBe("[gex           ] [  3/25     ] SPY    updated");
+        expect(outputWithColumn("[gex           ] [    3/25   ] SPY    updated")).toBe("[gex           ] [    3/25   ] SPY    updated");
         expect(outputWithColumn("plain", "")).toBe("plain");
     });
 
     test("outputColumns: counter and blank tag pass, word tag becomes status, plain text gets a blank tag", () => {
-        expect(outputColumns("[ 25/51     ] TROW   updated   cap")).toBe("[ 25/51     ] TROW   updated   cap");
+        expect(outputColumns("[   25/51   ] TROW   updated   cap")).toBe("[   25/51   ] TROW   updated   cap");
         expect(outputColumns("[           ]        done      x")).toBe("[           ]        done      x");
         expect(outputColumns("[ done      ] 10 funds")).toBe("[           ]        done      10 funds");
         expect(outputColumns("hello")).toBe("[           ]                  hello");
@@ -26,13 +26,13 @@ describe("repo column", () => {
     test("a child's chunks are written as whole lines with the column", () => {
         const out: string[] = [];
         const w = columnWriter((t) => out.push(t));
-        w.write("[  1/2      ] SPY  ");
+        w.write("[    1/2    ] SPY  ");
         expect(out).toEqual([]);
-        w.write("  updated\n[  2/2  ");
-        w.write("    ] QQQ    unchanged\ntail");
+        w.write("  updated\n[    2/2  ");
+        w.write("  ] QQQ    unchanged\ntail");
         w.end();
         expect(out.join("")).toBe(
-            "[gex           ] [  1/2      ] SPY    updated\n[gex           ] [  2/2      ] QQQ    unchanged\n[gex           ] [           ]                  tail\n",
+            "[gex           ] [    1/2    ] SPY    updated\n[gex           ] [    2/2    ] QQQ    unchanged\n[gex           ] [           ]                  tail\n",
         );
     });
 

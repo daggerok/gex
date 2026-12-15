@@ -1,14 +1,14 @@
 /// <reference types="node" />
 // The repo column of the console output (owner 2026-12-14): a gex run alone prints the same columns as the workspace
 // scripts/update-data.sh, where only `[gex         ]` comes in front, and the same as the ETF brands and Stocks:
-// `[gex           ] [ 11/27     ] GOOG   updated   expirations=12 ...`. Presentation only.
+// `[gex           ] [   11/27   ] GOOG   updated   expirations=12 ...`. Presentation only.
 import { format } from "node:util";
 
 /** The longest repo name of the hub updaters (Northern-Trust), the width the ETF brands and Stocks use. */
 export const OUTPUT_REPO_WIDTH = 14;
 export const OUTPUT_REPO_COLUMN = `[${"gex".padEnd(OUTPUT_REPO_WIDTH)}] `;
 
-/** Every line has the same columns after the repo column (owner 2026-12-14): a 13-wide tag (`[ 25/51     ]`, blank when the line
+/** Every line has the same columns after the repo column (owner 2026-12-14): a 13-wide tag (`[   25/51   ]`, blank when the line
  *  has none), TICKER (7), status (10), then the text. A word tag (`[ done      ]`) is a status and moves into the status
  *  column; counter lines and blank-tagged lines pass unchanged. Same rules as outputColumns of the ETF brands and repo_column of the hub scripts. */
 export function outputColumns(line: string): string {
