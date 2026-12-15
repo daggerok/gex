@@ -14,6 +14,9 @@
  * Not part of the app bundle, never imported by src/ (tests import its helpers).
  *
  * CHANGELOG (newest first)
+ *   t23 - The flags of every update-data script (owner, 2026-12-15): -h prints the help, -l N / --limit N is MAX_FETCHES=N (for
+ *        tests), -p N / --parallel N is CONCURRENCY=N, a flag beats its env var, a wrong value exits 2. The cli-flags block
+ *        of etf-std is pasted between its markers (gex cannot import etf-std); runArgs drops the flags before `all` is read.
  *   t22 - G12: Cloudflare in front of Cboe answers 403 since 2026-11-19. The first ticker whose every Cboe candidate gets
  *        a 403 before Cboe answered once stops every later Cboe request of that run: one error line instead of one per
  *        ticker. Once Cboe answered 200 a 403 still only means an unknown symbol (`BRK-B` before `BRK.B`), as before.
@@ -137,6 +140,9 @@
  *   TICKERS="AAPL MSFT" ./scripts/options-data.ts   # the default list plus these
  *   DEFAULT_TICKERS="AAPL" TICKERS= ./scripts/options-data.ts   # only AAPL (the default list replaced)
  *   MAX_FETCHES=50 MAX_EXPIRATIONS=8 ./scripts/options-data.ts
+ *   ./scripts/options-data.ts -h                    # help: the shared flags, then this usage
+ *   ./scripts/options-data.ts -l 3 -p 2             # for tests: -l N, --limit N = MAX_FETCHES=N; -p N, --parallel N = CONCURRENCY=N
+ *                                                   # (the cli-flags block of etf-std, a flag beats its env var; wrong value -> exit 2)
  *
  * TUNABLES (env, identical to the Python script)
  *   MAX_FETCHES        default 500       successful writes per run
@@ -181,6 +187,43 @@ import { outputPrefixConsole, wantsColumn } from "./output-column";
 import { US_MARKET_HOLIDAYS } from "../src/market-holidays";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+
+// The shared flags (-h, -l N, -p N) run here, before `cfg` below reads MAX_FETCHES and CONCURRENCY, so a flag beats its env var.
+// gex cannot import etf-std, so the block is pasted; keep it byte-identical to the template.
+// <cli-flags> shared block of .claude/tools/etfs/etf-std/cli-flags.block.ts, applied by apply-block.ts: never edit it in one repo
+/** Flags of every updater (owner 2026-12-15): each flag is a short way to its env var and beats it */
+export const CLI_FLAGS_HELP = [
+  'Flags (each one sets its env var, a flag beats the env var):',
+  '  -h, --help            this help',
+  '  -l N, --limit N       for tests: at most N funds or stocks per run (MAX_FETCHES=N)',
+  '  -p N, --parallel N    N funds or stocks at the same time (CONCURRENCY=N)',
+].join('\n');
+/** Pure: -l N, --limit N, --limit=N, -lN -> MAX_FETCHES; -p N, --parallel N, --parallel=N, -pN -> CONCURRENCY; -h, --help,
+ *  help -> help. Every other argument is left to the updater. A missing or non-positive value is an error */
+export function cliFlags(argv: readonly string[]): { env: Record<string, string>; help: boolean; error: string | null } {
+  const env: Record<string, string> = {};
+  const names: Record<string, [string, string]> = { l: ['-l', 'MAX_FETCHES'], limit: ['-l', 'MAX_FETCHES'], p: ['-p', 'CONCURRENCY'], parallel: ['-p', 'CONCURRENCY'] };
+  let help = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '-h' || arg === '--help' || arg === 'help') { help = true; continue; }
+    const m = /^(?:-(l|p)(.*)|--(limit|parallel)(?:=(.*))?)$/.exec(arg);
+    if (!m) continue;
+    const name = names[m[1] ?? m[3] ?? ''];
+    const inline = m[1] ? m[2] : m[4];
+    const value = inline !== undefined && inline !== '' ? inline : m[3] !== undefined && m[4] !== undefined ? '' : argv[++i] ?? '';
+    if (!/^[1-9][0-9]*$/.test(value)) return { env, help, error: `${name[0]} needs a positive number, got '${value}'` };
+    env[name[1]] = value;
+  }
+  return { env, help, error: null };
+}
+if (typeof require !== 'undefined' && require.main === module) {
+  const cliFlagsRun = cliFlags(process.argv.slice(2));
+  if (cliFlagsRun.error) { console.error(`update-data: ${cliFlagsRun.error}`); process.exit(2); }
+  Object.assign(process.env, cliFlagsRun.env);
+  if (cliFlagsRun.help) console.log(CLI_FLAGS_HELP);
+}
+// </cli-flags>
 
 // ---- Python-compatible number and JSON formatting ---------------------------
 
@@ -1483,7 +1526,7 @@ export function defaultSymbols(env: Record<string, string | undefined> = process
  * What a run covers (pure, for tests): the default list first, then the TICKERS added on top of it, no duplicates.
  * `discover` (the `all` argument) appends the discovered auto-universe after them.
  */
-export function universeRequest(env: Record<string, string | undefined> = process.env, argv: string[] = process.argv.slice(2)): { fixed: string[]; discover: boolean; source: string } {
+export function universeRequest(env: Record<string, string | undefined> = process.env, argv: string[] = runArgs(process.argv.slice(2))): { fixed: string[]; discover: boolean; source: string } {
     const defaults = defaultSymbols(env);
     const extra = extraTickers(env);
     const fixed = dedupe([...defaults, ...extra]);
@@ -1494,8 +1537,35 @@ export function universeRequest(env: Record<string, string | undefined> = proces
     return { fixed, discover, source };
 }
 
+/** The arguments left after the shared flags (pure): drops -h, --help, help and every -l, --limit, -p, --parallel with its
+ *  value (`-l 3`, `-l3`, `--limit 3`, `--limit=3`), the same forms `cliFlags` reads, so `all` is all that stays. */
+export function runArgs(argv: readonly string[]): string[] {
+    const out: string[] = [];
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === "-h" || arg === "--help" || arg === "help") continue;
+        if (arg === "-l" || arg === "-p" || arg === "--limit" || arg === "--parallel") {
+            i++;
+            continue;
+        }
+        if (/^(?:-[lp].|--(?:limit|parallel)=)/.test(arg)) continue;
+        out.push(arg);
+    }
+    return out;
+}
+
+/** Help of a direct run, printed after the shared flags help (`-h`). */
+export const OPTIONS_DATA_HELP = `gex options data fetcher (scripts/options-data.ts)
+
+  bun scripts/options-data.ts              the default list (indices, ETFs, mega caps)
+  bun scripts/options-data.ts all          the default list plus the discovered auto-universe
+  bun scripts/options-data.ts -l 3 -p 2    for tests: at most 3 tickers written (MAX_FETCHES=3), 2 at a time (CONCURRENCY=2)
+  TICKERS="AAPL MSFT" bun scripts/options-data.ts   the default list plus these
+
+Every other setting is an env var, listed under TUNABLES in the header of scripts/options-data.ts`;
+
 /** True when the CLI asks for the full auto-universe (`all`, any case). Anything else is rejected. */
-export function wantsAll(argv: string[] = process.argv.slice(2)): boolean {
+export function wantsAll(argv: string[] = runArgs(process.argv.slice(2))): boolean {
     const unknown = argv.filter((a) => a.toLowerCase() !== "all");
     if (unknown.length) throw new Error(`unknown argument: ${unknown.join(" ")} (only "all" is supported)`);
     return argv.length > 0;
@@ -2520,8 +2590,11 @@ export async function main(): Promise<void> {
 
 // `require.main === module` and the `.catch` instead of `import.meta.main` and a top-level await: the owner's
 // IDE checks files without a tsconfig as module commonjs (TS1343, TS1378), see .claude/rules/ts-ide-errors.md
-if (require.main === module) {
-    if (wantsColumn()) outputPrefixConsole();
+if (require.main === module && !wantsColumn()) {
+    // -h: the shared flags help is already printed by the cli-flags block above
+    console.log(`\n${OPTIONS_DATA_HELP}`);
+} else if (require.main === module) {
+    outputPrefixConsole();
     main().catch((err: unknown) => {
         console.error(err);
         process.exitCode = 1;

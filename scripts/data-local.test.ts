@@ -8,6 +8,7 @@ import {
   buildPlist,
   defaultRunnerPath,
   defaultStateDir,
+  discardData,
   legacyPaths,
   migrateLegacy,
   migrationPlan,
@@ -21,6 +22,7 @@ import {
   partialWindow,
   planJob,
   resolvePaths,
+  runFlags,
   tzOffsetMinutes,
   unpushedCommits,
   zonedInstant,
@@ -157,6 +159,48 @@ describe('jobs mirror their workflows', () => {
     expect(planJob('backup', { ...base, final: false, tickers: ['SPY', 'NDX'] }).command).toEqual(['bun', 'scripts/backtest-backup.ts', 'SPY', 'NDX']);
     expect(planJob('deps', { ...base, final: false }).commit).toEqual([]);
   });
+
+  test('-l N (for tests): MAX_FETCHES beats the job value, nothing committed or deployed, the written paths are discarded', () => {
+    const limited = planJob('partial', { ...base, final: false, limit: 3 });
+    expect(limited.env.MAX_FETCHES).toBe('3');
+    expect(limited.commit).toEqual([]);
+    expect(limited.deploy).toBe('never');
+    expect(limited.discard).toEqual(['api/options', 'api/charts', 'api/cache.json']);
+    // a scheduled final run commits only the archive, but a limit run throws away everything a manual run would commit
+    expect(planJob('partial', { ...base, final: true, scheduled: true, limit: 3 }).discard).toEqual(['api/options', 'api/charts', 'api/cache.json', 'api/history']);
+    const weekly = planJob('weekly', { ...base, final: false, limit: 2 });
+    expect(weekly.env.MAX_FETCHES).toBe('2');
+    expect(weekly.commit).toEqual([]);
+    expect(weekly.discard).toEqual(['api']);
+    // without a limit nothing is discarded and the workflow values stay
+    expect(planJob('weekly', { ...base, final: false }).discard).toEqual([]);
+    expect(planJob('weekly', { ...base, final: false }).env.MAX_FETCHES).toBe('500');
+  });
+
+  test('-p N: CONCURRENCY beats the job value, commits stay as they are', () => {
+    const p = planJob('partial', { ...base, final: false, parallel: 2 });
+    expect(p.env.CONCURRENCY).toBe('2');
+    expect(p.commit).toEqual(['api/options', 'api/charts', 'api/cache.json']);
+    expect(planJob('weekly', { ...base, final: false, parallel: 2 }).env.CONCURRENCY).toBe('2');
+  });
+});
+
+describe('flags: -h, -l N, -p N (the same contract as every update-data script)', () => {
+  test('every form of -l and -p, -h anywhere, other arguments kept in order', () => {
+    expect(runFlags(['run', 'partial', '-l', '3', '-p', '2'])).toEqual({ limit: 3, parallel: 2, help: false, rest: ['run', 'partial'], error: null });
+    expect(runFlags(['run', 'weekly', '--limit=4', '--parallel', '5'])).toMatchObject({ limit: 4, parallel: 5, rest: ['run', 'weekly'] });
+    expect(runFlags(['run', 'backup', '-l7', 'SPY', '-p8', '--dry-run'])).toMatchObject({ limit: 7, parallel: 8, rest: ['run', 'backup', 'SPY', '--dry-run'] });
+    expect(runFlags(['status', '-h']).help).toBe(true);
+    expect(runFlags(['--help']).help).toBe(true);
+    expect(runFlags(['logs', '-n', '200'])).toMatchObject({ help: false, rest: ['logs', '-n', '200'], error: null });
+  });
+
+  test('a wrong value is an error in the words of the shared block', () => {
+    expect(runFlags(['run', 'partial', '-l', 'x']).error).toBe("-l needs a positive number, got 'x'");
+    expect(runFlags(['run', 'partial', '-l', '0']).error).toBe("-l needs a positive number, got '0'");
+    expect(runFlags(['run', 'partial', '-l']).error).toBe("-l needs a positive number, got ''");
+    expect(runFlags(['run', 'partial', '--parallel=']).error).toBe("-p needs a positive number, got ''");
+  });
 });
 
 describe('paths and help', () => {
@@ -184,6 +228,14 @@ describe('paths and help', () => {
     const cmds = Object.keys(pkg.scripts).filter((k) => k.startsWith('data:'));
     expect(cmds.length).toBe(8);
     for (const c of cmds) expect(HELP).toContain(`bun run ${c}`);
+  });
+
+  test('help lists -l and -p with their env vars, -l says for tests', () => {
+    expect(HELP).toContain('-l N, --limit N');
+    expect(HELP).toContain('for tests');
+    expect(HELP).toContain('MAX_FETCHES=N');
+    expect(HELP).toContain('-p N, --parallel N');
+    expect(HELP).toContain('CONCURRENCY=N');
   });
 });
 
@@ -307,6 +359,36 @@ describe('unpushedCommits (the runner after a squash of main)', () => {
       expect(left.list).toContain('not pushed');
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('discardData after a limit run: listed paths back as committed, new files there gone, other paths untouched', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'gex-discard-'));
+    try {
+      git(repo, 'init', '-q', '-b', 'main');
+      mkdirSync(join(repo, 'api', 'options'), { recursive: true });
+      writeFileSync(join(repo, 'api', 'options', 'SPY.json'), 'old');
+      writeFileSync(join(repo, 'api', 'cache.json'), 'old');
+      writeFileSync(join(repo, 'notes.txt'), 'old');
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-q', '-m', 'feat: data');
+      // what a limit run writes, plus a change outside the job's paths
+      writeFileSync(join(repo, 'api', 'options', 'SPY.json'), 'new');
+      writeFileSync(join(repo, 'api', 'options', 'NEW.json'), 'new');
+      mkdirSync(join(repo, 'api', 'charts'), { recursive: true });
+      writeFileSync(join(repo, 'api', 'charts', 'SPY.json'), 'new');
+      writeFileSync(join(repo, 'notes.txt'), 'mine');
+
+      discardData(repo, ['api/options', 'api/charts', 'api/cache.json']);
+
+      expect(readFileSync(join(repo, 'api', 'options', 'SPY.json'), 'utf8')).toBe('old');
+      expect(existsSync(join(repo, 'api', 'options', 'NEW.json'))).toBe(false);
+      expect(existsSync(join(repo, 'api', 'charts'))).toBe(false);
+      expect(readFileSync(join(repo, 'api', 'cache.json'), 'utf8')).toBe('old');
+      expect(readFileSync(join(repo, 'notes.txt'), 'utf8')).toBe('mine');
+      expect(git(repo, 'status', '--porcelain')).toBe('M notes.txt');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 });
