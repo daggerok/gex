@@ -78,6 +78,8 @@ import {
   runArgs,
   cliFlags,
   CLI_FLAGS_HELP,
+  limitCaps,
+  OPTIONS_DATA_HELP,
 } from './options-data';
 
 const NY = 'America/New_York';
@@ -275,6 +277,16 @@ describe('which tickers a run covers (default list, DEFAULT_TICKERS, TICKERS, al
     expect(cliFlags(['-l', '3', '--parallel=2'])).toEqual({ env: { MAX_FETCHES: '3', CONCURRENCY: '2' }, help: false, error: null });
     expect(cliFlags(['-l', 'x']).error).toBe("-l needs a positive number, got 'x'");
     expect(CLI_FLAGS_HELP).toContain('MAX_FETCHES=N');
+  });
+
+  test('-l N caps the whole run in gex: CHART_MAX_FETCHES=N unless the env sets less, ROTATE_STALE=0 beats the env', () => {
+    expect(limitCaps(['-l', '3'], {})).toEqual({ CHART_MAX_FETCHES: '3', ROTATE_STALE: '0' });
+    expect(limitCaps(['--limit=3'], { CHART_MAX_FETCHES: '500', ROTATE_STALE: '500' })).toEqual({ CHART_MAX_FETCHES: '3', ROTATE_STALE: '0' });
+    expect(limitCaps(['-l3'], { CHART_MAX_FETCHES: '1' })).toEqual({ CHART_MAX_FETCHES: '1', ROTATE_STALE: '0' });
+    expect(limitCaps(['-l', '3'], { CHART_MAX_FETCHES: '0' }).CHART_MAX_FETCHES).toBe('0');
+    // no limit flag: nothing changes, even with MAX_FETCHES in the env
+    expect(limitCaps(['-p', '2', 'all'], { MAX_FETCHES: '3', ROTATE_STALE: '500' })).toEqual({});
+    expect(OPTIONS_DATA_HELP.split('\n')[0]).toBe('  in gex -l and -p count tickers (options and charts)');
   });
 
   test('the returned default list is a copy: changing it never changes DEFAULT_SYMBOLS', () => {

@@ -166,12 +166,17 @@ describe('jobs mirror their workflows', () => {
     expect(limited.commit).toEqual([]);
     expect(limited.deploy).toBe('never');
     expect(limited.discard).toEqual(['api/options', 'api/charts', 'api/cache.json']);
+    // in gex the limit caps the whole run: the chart pass and the rotation too, for every job
+    expect(limited.env.CHART_MAX_FETCHES).toBe('3');
+    expect(limited.env.ROTATE_STALE).toBe('0');
     // a scheduled final run commits only the archive, but a limit run throws away everything a manual run would commit
     expect(planJob('partial', { ...base, final: true, scheduled: true, limit: 3 }).discard).toEqual(['api/options', 'api/charts', 'api/cache.json', 'api/history']);
     const weekly = planJob('weekly', { ...base, final: false, limit: 2 });
     expect(weekly.env.MAX_FETCHES).toBe('2');
     expect(weekly.commit).toEqual([]);
     expect(weekly.discard).toEqual(['api']);
+    const weekly3 = planJob('weekly', { ...base, final: false, limit: 3 }).env;
+    expect([weekly3.MAX_FETCHES, weekly3.CHART_MAX_FETCHES, weekly3.ROTATE_STALE]).toEqual(['3', '3', '0']);
     // without a limit nothing is discarded and the workflow values stay
     expect(planJob('weekly', { ...base, final: false }).discard).toEqual([]);
     expect(planJob('weekly', { ...base, final: false }).env.MAX_FETCHES).toBe('500');
@@ -236,6 +241,7 @@ describe('paths and help', () => {
     expect(HELP).toContain('MAX_FETCHES=N');
     expect(HELP).toContain('-p N, --parallel N');
     expect(HELP).toContain('CONCURRENCY=N');
+    expect(HELP).toContain('in gex -l and -p count tickers (options and charts)');
   });
 });
 
