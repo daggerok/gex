@@ -52,6 +52,7 @@ import { lookup } from "node:dns/promises";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { columnWriter, OUTPUT_REPO_COLUMN, outputPrefixConsole, outputWithColumn, wantsColumn } from "./output-column";
 
 export const NY_TZ = "America/New_York";
 export type Job = "partial" | "weekly" | "backup" | "deps";
@@ -533,21 +534,32 @@ function nowNy(): ReturnType<typeof wallClock> {
     return wallClock(new Date(), NY_TZ);
 }
 
+/** The repo column on the console lines of `run` (owner 2026-12-14, scripts/output-column.ts); empty for the other commands. */
+let consoleColumn = "";
+
 /** Runs a command in the runner with live output; also appends it to the log when not started by launchd. */
 function runLive(cmd: string[], cwd: string, env: Record<string, string>, tee: string | null): Promise<number> {
     return new Promise((resolve) => {
         const child = spawn(cmd[0], cmd.slice(1), { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
-        const out = (chunk: Buffer, to: NodeJS.WriteStream) => {
-            to.write(chunk);
+        const outs = {
+            stdout: columnWriter((t) => process.stdout.write(t), consoleColumn),
+            stderr: columnWriter((t) => process.stderr.write(t), consoleColumn),
+        };
+        const out = (chunk: Buffer, to: "stdout" | "stderr") => {
+            outs[to].write(chunk.toString("utf8"));
             if (tee) appendFileSync(tee, chunk);
         };
-        child.stdout.on("data", (c: Buffer) => out(c, process.stdout));
-        child.stderr.on("data", (c: Buffer) => out(c, process.stderr));
+        child.stdout.on("data", (c: Buffer) => out(c, "stdout"));
+        child.stderr.on("data", (c: Buffer) => out(c, "stderr"));
         child.on("error", (e) => {
-            process.stderr.write(`${e.message}\n`);
+            process.stderr.write(`${outputWithColumn(e.message, consoleColumn)}\n`);
             resolve(127);
         });
-        child.on("close", (code) => resolve(code ?? 1));
+        child.on("close", (code) => {
+            outs.stdout.end();
+            outs.stderr.end();
+            resolve(code ?? 1);
+        });
     });
 }
 
@@ -582,7 +594,7 @@ export async function runJob(p: Paths, job: Job, opts: { dryRun: boolean; schedu
     const tee = opts.scheduled ? null : p.log;
     const say = (s: string) => {
         const line = `[ ${new Date().toISOString()} ] ${job}: ${s}\n`;
-        process.stdout.write(line);
+        process.stdout.write(consoleColumn ? `${outputWithColumn(line.slice(0, -1), consoleColumn)}\n` : line);
         if (tee) {
             mkdirSync(dirname(tee), { recursive: true });
             appendFileSync(tee, line);
@@ -779,6 +791,10 @@ async function main(argv: string[]): Promise<void> {
         const n = rest.indexOf("-n") >= 0 ? rest[rest.indexOf("-n") + 1] : null;
         spawnSync("tail", n ? ["-n", n, p.log] : ["-n", "50", "-f", p.log], { stdio: "inherit" });
     } else if (cmd === "run") {
+        if (wantsColumn(argv)) {
+            consoleColumn = OUTPUT_REPO_COLUMN;
+            outputPrefixConsole();
+        }
         const job = args[0] as Job;
         if (!JOBS.includes(job)) return fail(`unknown job '${args[0] ?? ""}'; one of ${JOBS.join(", ")} (bun run data:help)`);
         const r = await runJob(p, job, { dryRun: has("--dry-run"), scheduled: has("--scheduled"), tickers: args.slice(1) });

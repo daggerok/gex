@@ -177,6 +177,7 @@
 /// <reference types="node" />
 import { archiveDay, pruneArchives, writeFileAtomic } from "./history-archive";
 import { marketDay as sharedMarketDay } from "../src/backtest/snapshot";
+import { outputPrefixConsole, wantsColumn } from "./output-column";
 import { US_MARKET_HOLIDAYS } from "../src/market-holidays";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -1907,8 +1908,8 @@ function writeIndex(skip: Record<string, string> | null): boolean {
 
 const outputClean = (value: unknown): string => String(value ?? "null").replace(/[\r\n\t]+/g, " ");
 
-/** Bracketed label, 9 characters wide like the sibling updaters: "[ config   ]". */
-export const outputLabel = (label: string): string => `[ ${label.padEnd(9)}]`;
+/** Bracketed label, 13 characters with the brackets like the ETF brands and Stocks: "[ config    ]". */
+export const outputLabel = (label: string): string => `[ ${label.padEnd(9)} ]`;
 
 /** Effective env knobs, canonical names, one per entry. */
 export function outputConfigEntries(
@@ -1948,7 +1949,7 @@ const SECRET_KEY_RE = /TOKEN|PASSWORD|SECRET|COOKIE|API_?KEY|^SEC_UA$/i;
 
 /** The `[ config   ]` block; values of secret-looking knobs are replaced by <redacted>. */
 export function outputConfigBlock(entries: Array<[string, string]>, brand = "GEX"): string {
-    const rows = entries.map(([k, v]) => `              ${k}=${SECRET_KEY_RE.test(k) ? "<redacted>" : outputClean(v) || "(unset)"}`);
+    const rows = entries.map(([k, v]) => `${" ".repeat(15)}${k}=${SECRET_KEY_RE.test(k) ? "<redacted>" : outputClean(v) || "(unset)"}`);
     return `${outputLabel("config")} ${brand} updater:\n${rows.join("\n")}`;
 }
 
@@ -1981,7 +1982,8 @@ export function classifyPayload(previousText: string | null, nextText: string): 
     }
 }
 
-/** `[ 03/25  ] SPY   updated   expirations=32 quotes=10307 cboe=9800/10307 spot=589.12 in=2.1s` */
+/** `[  3/25     ] SPY    updated   expirations=32 quotes=10307 cboe=9800/10307 spot=589.12 in=2.1s`: the columns of the
+ * ETF brands and Stocks, n right-aligned to the width of N, the pair padded to 9, ticker 6, status 9 */
 export function outputTickerLine(
     position: number,
     total: number,
@@ -1989,7 +1991,7 @@ export function outputTickerLine(
     status: TickerStatus,
     detail: { payload?: Payload | null; elapsed?: number; reason?: string } = {},
 ): string {
-    const width = Math.max(2, String(total).length);
+    const width = String(total).length;
     const p = detail.payload;
     const parts: string[] = [];
     if (p) {
@@ -1998,7 +2000,7 @@ export function outputTickerLine(
     }
     if (detail.elapsed !== undefined) parts.push(`in=${pyFixed1(detail.elapsed)}s`);
     if (detail.reason) parts.push(`reason=${outputClean(detail.reason)}`);
-    return `[ ${String(position).padStart(width)}/${String(total).padEnd(width)}  ] ${outputClean(sym).padEnd(5)} ${status.padEnd(9)}${parts.length ? ` ${parts.join(" ")}` : ""}`;
+    return `[ ${`${String(position).padStart(width)}/${total}`.padEnd(9)} ] ${outputClean(sym).padEnd(6)} ${status.padEnd(9)}${parts.length ? ` ${parts.join(" ")}` : ""}`;
 }
 
 export interface RunCounts {
@@ -2309,14 +2311,14 @@ async function runChartPass(queue: string[], budget: number): Promise<{ written:
                 writeFileAtomic(join(CHARTS_DIR, `${sym}.json`), JSON.stringify(file));
                 written++;
                 streak = 0;
-                console.log(`${outputLabel("chart")} ${pos} ${sym.padEnd(5)} written    bars=${file.timestamp.length} in=${secs}s`);
+                console.log(`${outputLabel("chart")} ${pos} ${sym.padEnd(6)} written    bars=${file.timestamp.length} in=${secs}s`);
                 await sleep(cfg.REQUEST_SLEEP * 1000);
             } else {
                 reserved--;
                 failed++;
                 // a definitive "no data" answer means Yahoo is reachable: it ends an error streak instead of extending it
                 streak = error ? streak + 1 : 0;
-                console.log(`${outputLabel("chart")} ${pos} ${sym.padEnd(5)} failed     ${reason} in=${secs}s`);
+                console.log(`${outputLabel("chart")} ${pos} ${sym.padEnd(6)} failed     ${reason} in=${secs}s`);
                 if (streak >= cfg.RATE_LIMIT_HITS) stopped = true;
             }
         }
@@ -2520,6 +2522,7 @@ export async function main(): Promise<void> {
 // `require.main === module` and the `.catch` instead of `import.meta.main` and a top-level await: the owner's
 // IDE checks files without a tsconfig as module commonjs (TS1343, TS1378), see .claude/rules/ts-ide-errors.md
 if (require.main === module) {
+    if (wantsColumn()) outputPrefixConsole();
     main().catch((err: unknown) => {
         console.error(err);
         process.exitCode = 1;

@@ -697,19 +697,20 @@ describe('console output', () => {
     const names = entries.map(([k]) => k);
     for (const k of ['MAX_FETCHES', 'REQUEST_SLEEP', 'CONCURRENCY', 'SOFT_DEADLINE_SECONDS', 'RATE_LIMIT_HITS', 'DEFAULT_TICKERS', 'TICKERS', 'VERBOSE']) expect(names).toContain(k);
     const block = outputConfigBlock([...entries, ['API_TOKEN', 'hunter2'], ['SEC_UA', 'me me@x.y'], ['COOKIE', 'abc']]);
-    expect(block.startsWith('[ config   ] GEX updater:\n')).toBe(true);
-    expect(block).toContain('              API_TOKEN=<redacted>');
-    expect(block).toContain('              SEC_UA=<redacted>');
-    expect(block).toContain('              COOKIE=<redacted>');
+    expect(block.startsWith('[ config    ] GEX updater:\n')).toBe(true);
+    expect(block).toContain('               API_TOKEN=<redacted>');
+    expect(block).toContain('               SEC_UA=<redacted>');
+    expect(block).toContain('               COOKIE=<redacted>');
     expect(block).not.toContain('hunter2');
-    expect(block).toContain('              CONCURRENCY=1');
+    expect(block).toContain('               CONCURRENCY=1');
   });
 
   test('ticker and done lines follow the sibling layout', () => {
-    expect(outputTickerLine(3, 25, 'SPY', 'unchanged')).toBe('[  3/25  ] SPY   unchanged');
-    expect(outputTickerLine(3, 25, 'XYZ', 'failed', { reason: 'boom\nline', elapsed: 1.26 })).toBe('[  3/25  ] XYZ   failed    in=1.3s reason=boom line');
+    expect(outputTickerLine(3, 25, 'SPY', 'unchanged')).toBe('[  3/25     ] SPY    unchanged');
+    expect(outputTickerLine(46, 7118, 'DUOL', 'updated')).toBe('[   46/7118 ] DUOL   updated  ');
+    expect(outputTickerLine(3, 25, 'XYZ', 'failed', { reason: 'boom\nline', elapsed: 1.26 })).toBe('[  3/25     ] XYZ    failed    in=1.3s reason=boom line');
     const counts = { new: 1, updated: 2, unchanged: 3, 'no-options': 4, failed: 5 };
-    expect(outputDoneLine(counts, 12.34, null)).toBe('[ done     ] new=1 updated=2 unchanged=3 no-options=4 failed=5 elapsed=12.3s');
+    expect(outputDoneLine(counts, 12.34, null)).toBe('[ done      ] new=1 updated=2 unchanged=3 no-options=4 failed=5 elapsed=12.3s');
     expect(outputDoneLine(counts, 1, 'rate-limit')).toContain(' stopped=rate-limit');
   });
 });
