@@ -157,6 +157,9 @@ describe('paths and help', () => {
 
   test('log, state and lock default to gex-data-state next to the main checkout (../gex-data-state from gex)', () => {
     expect(defaultStateDir('/ws/gex')).toBe('/ws/gex-data-state');
+    // a workspace with a .claude setup keeps it in .claude/tmp-gex-data-state, nothing at its root
+    expect(defaultStateDir('/ws/gex', (p) => p === '/ws/.claude')).toBe('/ws/.claude/tmp-gex-data-state');
+    expect(defaultStateDir('/ws/gex', (p) => p === '/other/.claude')).toBe('/ws/gex-data-state');
     const p = resolvePaths({}, '/ws/gex');
     expect(p).toMatchObject({ home: '/ws/gex-data-state', log: '/ws/gex-data-state/gex-data.log', state: '/ws/gex-data-state/state.json', lock: '/ws/gex-data-state/run.lock' });
     // GEX_DATA_HOME alone moves the log with it; GEX_DATA_LOG still overrides the log alone

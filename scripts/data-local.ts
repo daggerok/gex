@@ -34,12 +34,13 @@
  * failure marks the run failed in the status and leaves the commit in the runner (the next run stops and says so).
  *
  * STATE (owner, 2026-10-26): log, state and lock live in `gex-data-state/` next to the main checkout, outside every repo:
- * if the checkout is `<workspace>/gex`, then `<workspace>/gex-data-state` (`../gex-data-state` from the gex folder), with
+ * if the checkout is `<workspace>/gex`, then `<workspace>/gex-data-state` (`../gex-data-state` from the gex folder), or
+ * `<workspace>/.claude/tmp-gex-data-state` when the workspace has a `.claude` folder (owner 2026-12-14), with
  * `gex-data.log`, `state.json` and `run.lock` inside. It is resolved from the main checkout (`git rev-parse --git-common-dir`),
  * never from the runner worktree, which is reset every run. `data:status` prints the resolved absolute path. `data:setup`
  * moves the files of the first version (~/Library/Logs/gex-data.log, ~/Library/Application Support/gex-data/) there once.
  *
- * ENV: GEX_DATA_RUNNER (worktree path), GEX_DATA_HOME (lock and state, default `../gex-data-state` next to the checkout),
+ * ENV: GEX_DATA_RUNNER (worktree path), GEX_DATA_HOME (lock and state, default `../.claude/tmp-gex-data-state` or `../gex-data-state` next to the checkout),
  * GEX_DATA_LOG (default `<GEX_DATA_HOME>/gex-data.log`), GEX_DATA_PLIST (default ~/Library/LaunchAgents/<label>.plist),
  * GEX_DATA_LABEL (default com.daggerok.gex-data), HISTORY_KEEP_DAYS / HISTORY_KEEP_BACKUP_DAYS (passed to the fetcher).
  */
@@ -252,12 +253,16 @@ export function mainCheckout(): string {
     return common.ok ? dirname(common.out) : here;
 }
 
-/** Log, state and lock next to the main checkout, outside every repo: <workspace>/gex -> <workspace>/gex-data-state. */
+/** Log, state and lock next to the main checkout, outside every repo: <workspace>/gex -> <workspace>/gex-data-state, or
+ * <workspace>/.claude/tmp-gex-data-state when the workspace has a `.claude` setup (owner 2026-12-14: nothing but repo
+ * clones at the workspace root, scratch only in `.claude/tmp-*`). */
 export const STATE_DIR = "gex-data-state";
+export const SETUP_STATE_DIR = join(".claude", "tmp-gex-data-state");
 export const LOG_NAME = "gex-data.log";
 
-export function defaultStateDir(checkout: string): string {
-    return join(dirname(checkout), STATE_DIR);
+export function defaultStateDir(checkout: string, isDir: (path: string) => boolean = (p) => existsSync(p) && statSync(p).isDirectory()): string {
+    const parent = dirname(checkout);
+    return isDir(join(parent, ".claude")) ? join(parent, SETUP_STATE_DIR) : join(parent, STATE_DIR);
 }
 
 export function resolvePaths(env: Env, checkout: string): Paths {
