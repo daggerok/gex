@@ -15,7 +15,9 @@
  *                         writes and loads the launchd agent, runs a dry check of the partial job, prints the status
  *   status                schedule, next and last run per job, last pushed data commit, lock, log size
  *   logs [-n N]           follow the log (with -n N: print the last N lines and stop)
- *   run <job> [--dry-run] run a job now in the foreground (jobs: partial, weekly, backup [tickers], deps)
+ *   run <job> [--dry-run] run a job now in the foreground (jobs: partial, weekly, backup [tickers], deps); -l N / --limit N
+ *                         (for tests, MAX_FETCHES=N) commits and deploys nothing and discards the data it wrote, -p N /
+ *                         --parallel N sets CONCURRENCY=N; a flag beats the job's own value, a wrong value exits 2
  *   pause | resume        unload or load the launchd agent, the plist stays
  *   uninstall             unload the agent and delete its plist
  *   advanced: install, unlock, runner, migrate (each also part of setup or of a run); --no-load and --dry-run never touch launchd
@@ -482,10 +484,64 @@ export interface JobPlan {
     message: string;
     /** Ask GitHub for a Pages deploy after the run (only when not a dry run). */
     deploy: "always" | "pushed" | "never";
+    /** A limit run (-l N, for tests): the paths it writes, thrown away after the run instead of committed. */
+    discard: string[];
 }
 
-/** What a job runs, mirroring its workflow. Pure, for tests. */
-export function planJob(job: Job, o: { final: boolean; scheduled?: boolean; dryRun: boolean; tickers: string[]; allTxt: string; env: Env }): JobPlan {
+export interface PlanOptions {
+    final: boolean;
+    scheduled?: boolean;
+    dryRun: boolean;
+    tickers: string[];
+    allTxt: string;
+    env: Env;
+    /** -l N: MAX_FETCHES=N for the job (beats the plan's own value); the run then commits and deploys nothing. */
+    limit?: number;
+    /** -p N: CONCURRENCY=N for the job (beats the plan's own value). */
+    parallel?: number;
+}
+
+/**
+ * What a job runs, mirroring its workflow, with the -l and -p flags on top. Pure, for tests. A limit run is for tests: it
+ * commits nothing, deploys nothing, and `discard` holds every path a manual run of the job would commit.
+ */
+export function planJob(job: Job, o: PlanOptions): JobPlan {
+    const plan = workflowPlan(job, o);
+    if (o.parallel) plan.env = { ...plan.env, CONCURRENCY: String(o.parallel) };
+    if (!o.limit) return plan;
+    const written = workflowPlan(job, { ...o, scheduled: false }).commit;
+    return { ...plan, env: { ...plan.env, MAX_FETCHES: String(o.limit) }, commit: [], deploy: "never", discard: written };
+}
+
+/** The flags of every update-data script, read the same way as the cli-flags block in scripts/options-data.ts (not imported
+ *  from there: loading options-data reads and checks its env at import). -h, --help: help; -l N, --limit N, --limit=N, -lN:
+ *  the limit (MAX_FETCHES); -p N, --parallel N, --parallel=N, -pN: the parallel (CONCURRENCY). Pure; `rest` keeps every other
+ *  argument in order. A missing or non-positive value is an error in the words of the block. */
+export function runFlags(argv: readonly string[]): { limit?: number; parallel?: number; help: boolean; rest: string[]; error: string | null } {
+    const out: { limit?: number; parallel?: number; help: boolean; rest: string[]; error: string | null } = { help: false, rest: [], error: null };
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === "-h" || arg === "--help") {
+            out.help = true;
+            continue;
+        }
+        const m = /^(?:-(l|p)(.*)|--(limit|parallel)(?:=(.*))?)$/.exec(arg);
+        if (!m) {
+            out.rest.push(arg);
+            continue;
+        }
+        const flag = m[1] === "l" || m[3] === "limit" ? "-l" : "-p";
+        const inline = m[1] ? m[2] : m[4];
+        const value = inline !== undefined && inline !== "" ? inline : m[3] !== undefined && m[4] !== undefined ? "" : argv[++i] ?? "";
+        if (!/^[1-9][0-9]*$/.test(value)) return { ...out, error: `${flag} needs a positive number, got '${value}'` };
+        if (flag === "-l") out.limit = Number(value);
+        else out.parallel = Number(value);
+    }
+    return out;
+}
+
+/** What a job runs, mirroring its workflow. Pure. */
+function workflowPlan(job: Job, o: PlanOptions): JobPlan {
     const keep = (k: string) => o.env[k] || "14";
     const dry: Record<string, string> = o.dryRun ? { DRY_RUN: "1" } : {};
     if (job === "partial") {
@@ -507,6 +563,7 @@ export function planJob(job: Job, o: { final: boolean; scheduled?: boolean; dryR
                 : o.final ? ["api/options", "api/charts", "api/cache.json", "api/history"] : ["api/options", "api/charts", "api/cache.json"],
             message: o.final ? "chore(data): archive the trading day [skip ci]" : "chore(data): refresh option chains [skip ci]",
             deploy: "always",
+            discard: [],
         };
     }
     if (job === "weekly") {
@@ -516,6 +573,7 @@ export function planJob(job: Job, o: { final: boolean; scheduled?: boolean; dryR
             commit: ["api"],
             message: "chore(data): refresh option chains [skip ci]",
             deploy: "pushed",
+            discard: [],
         };
     }
     if (job === "backup") {
@@ -525,9 +583,10 @@ export function planJob(job: Job, o: { final: boolean; scheduled?: boolean; dryR
             commit: ["api/history"],
             message: "chore(data): backtest backup [skip ci]",
             deploy: "never",
+            discard: [],
         };
     }
-    return { command: ["bunx", "npm-check-updates"], env: {}, commit: [], message: "", deploy: "never" };
+    return { command: ["bunx", "npm-check-updates"], env: {}, commit: [], message: "", deploy: "never", discard: [] };
 }
 
 async function online(): Promise<boolean> {
@@ -598,7 +657,22 @@ function requestDeploy(p: Paths, log: (s: string) => void): void {
     else log(`pages: WARNING the deploy request failed (${(r.stderr || r.error?.message || "").trim()}); check \`gh auth status\``);
 }
 
-export async function runJob(p: Paths, job: Job, opts: { dryRun: boolean; scheduled: boolean; tickers: string[] }): Promise<Result> {
+/**
+ * Throws away what a limit run wrote in the runner checkout (`repo`): `git checkout` of each path that git knows, then
+ * `git clean -fd` on the paths, so the tracked files are back as committed and the new ones are gone. Paths outside the list
+ * stay as they are.
+ */
+export function discardData(repo: string, paths: string[]): void {
+    if (!paths.length) return;
+    for (const path of paths) git(repo, ["checkout", "-q", "--", path]);
+    git(repo, ["clean", "-fdq", "--", ...paths]);
+}
+
+export async function runJob(
+    p: Paths,
+    job: Job,
+    opts: { dryRun: boolean; scheduled: boolean; tickers: string[]; limit?: number; parallel?: number },
+): Promise<Result> {
     const started = new Date();
     const tee = opts.scheduled ? null : p.log;
     const say = (s: string) => {
@@ -626,11 +700,23 @@ export async function runJob(p: Paths, job: Job, opts: { dryRun: boolean; schedu
         if (!(await online())) return finish("skipped", "offline");
         ensureRunner(p, say);
         const allTxt = readText(join(p.runner, "api", "All.txt")) ?? "";
-        const plan = planJob(job, { final: window.final, scheduled: opts.scheduled, dryRun: opts.dryRun, tickers: opts.tickers, allTxt, env: process.env });
-        say(`start${opts.dryRun ? " (dry run)" : ""}${job === "partial" ? (window.final ? " final run" : " intraday run") : ""}: ${plan.command.join(" ")}`);
+        const plan = planJob(job, {
+            final: window.final,
+            scheduled: opts.scheduled,
+            dryRun: opts.dryRun,
+            tickers: opts.tickers,
+            allTxt,
+            env: process.env,
+            limit: opts.limit,
+            parallel: opts.parallel,
+        });
+        const kind = `${opts.dryRun ? " (dry run)" : ""}${opts.limit ? ` (limit run: MAX_FETCHES=${opts.limit}, nothing committed)` : ""}`;
+        say(`start${kind}${job === "partial" ? (window.final ? " final run" : " intraday run") : ""}: ${plan.command.join(" ")}`);
         const code = await runLive(plan.command, p.runner, plan.env, tee);
+        if (opts.limit) discardData(p.runner, plan.discard);
         if (code !== 0) return finish("failed", `${plan.command.join(" ")} exited with ${code}`);
         if (opts.dryRun) return finish("ok", "dry run, nothing committed or pushed");
+        if (opts.limit) return finish("ok", "limit run: data discarded");
         const pushed = commitAndPush(p, plan, say);
         if (plan.deploy === "always" || (plan.deploy === "pushed" && pushed.pushed)) requestDeploy(p, say);
         git(p.runner, ["reset", "-q", "--hard", "origin/main"]);
@@ -772,17 +858,25 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
   bun run data:status             schedule, next and last run per job, last data commit, lock, log size
   bun run data:logs [-n 200]      follow the log (-n N: the last N lines)
   bun run data:run <job>          run a job now with live output: partial | weekly | backup [tickers] | deps  (--dry-run: fetch nothing, commit nothing)
+      -l N, --limit N             for tests: at most N tickers (MAX_FETCHES=N, beats the job's own value); commits and deploys nothing, then discards the data it wrote
+      -p N, --parallel N          N tickers at the same time (CONCURRENCY=N, beats the job's own value)
   bun run data:pause              stop the schedule, keep it installed (data:resume starts it again)
   bun run data:resume             load the schedule again
   bun run data:uninstall          remove the schedule
-  bun run data:help               this list
+  bun run data:help               this list (-h or --help anywhere does the same)
   bun run status                  the whole local stack on one screen (app, proxy, TradingView, pm2, this runner)
 
   advanced: bun scripts/data-local.ts install [--no-load] | unlock | runner | migrate   (setup does all four)
 `;
 
 async function main(argv: string[]): Promise<void> {
-    const [cmd = "help", ...rest] = argv;
+    const shared = runFlags(argv);
+    if (shared.error) {
+        console.error(`update-data: ${shared.error}`);
+        process.exitCode = 2;
+        return;
+    }
+    const [cmd = "help", ...rest] = shared.rest;
     const flags = rest.filter((a) => a.startsWith("--"));
     const args = rest.filter((a) => !a.startsWith("--"));
     const has = (f: string) => flags.includes(f);
@@ -791,7 +885,7 @@ async function main(argv: string[]): Promise<void> {
         console.error(`error: ${msg}`);
         process.exitCode = 1;
     };
-    if (cmd === "help" || cmd === "--help") {
+    if (shared.help || cmd === "help") {
         console.log(HELP);
     } else if (cmd === "status") {
         status(p);
@@ -806,7 +900,13 @@ async function main(argv: string[]): Promise<void> {
         }
         const job = args[0] as Job;
         if (!JOBS.includes(job)) return fail(`unknown job '${args[0] ?? ""}'; one of ${JOBS.join(", ")} (bun run data:help)`);
-        const r = await runJob(p, job, { dryRun: has("--dry-run"), scheduled: has("--scheduled"), tickers: args.slice(1) });
+        const r = await runJob(p, job, {
+            dryRun: has("--dry-run"),
+            scheduled: has("--scheduled"),
+            tickers: args.slice(1),
+            limit: shared.limit,
+            parallel: shared.parallel,
+        });
         if (r === "failed") {
             console.error(`next: see the lines above or bun run data:logs -n 200; bun run data:status shows the reason`);
             process.exitCode = 1;

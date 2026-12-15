@@ -75,6 +75,9 @@ import {
   fetchTicker,
   YahooRateLimitError,
   universeRequest,
+  runArgs,
+  cliFlags,
+  CLI_FLAGS_HELP,
 } from './options-data';
 
 const NY = 'America/New_York';
@@ -264,6 +267,14 @@ describe('which tickers a run covers (default list, DEFAULT_TICKERS, TICKERS, al
     expect(r.source).toBe(`default set (${DEFAULT_SYMBOLS.length}) + 1 from TICKERS + auto-universe (all)`);
     expect(universeRequest({}, ['ALL']).discover).toBe(true);
     expect(() => universeRequest({}, ['SPY'])).toThrow('unknown argument: SPY');
+  });
+
+  test('the shared flags (-h, -l N, -p N) are dropped before `all` is read; the pasted block maps them to their env vars', () => {
+    expect(runArgs(['-l', '3', 'all', '--parallel=2', '-p4', '--limit', '5', '-h'])).toEqual(['all']);
+    expect(universeRequest({}, runArgs(['-l', '3'])).discover).toBe(false);
+    expect(cliFlags(['-l', '3', '--parallel=2'])).toEqual({ env: { MAX_FETCHES: '3', CONCURRENCY: '2' }, help: false, error: null });
+    expect(cliFlags(['-l', 'x']).error).toBe("-l needs a positive number, got 'x'");
+    expect(CLI_FLAGS_HELP).toContain('MAX_FETCHES=N');
   });
 
   test('the returned default list is a copy: changing it never changes DEFAULT_SYMBOLS', () => {
