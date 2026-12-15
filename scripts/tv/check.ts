@@ -44,6 +44,7 @@ async function main(): Promise<void> {
     let wsError = '';
     const sock = new TvSocket({
         session,
+        pro: auth.isPro === true,
         onMessage: (m) => {
             if (m.m === 'qsd') {
                 const p = m.p[1] as { n: string; s: string; v?: QuoteValues };

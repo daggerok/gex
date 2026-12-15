@@ -246,6 +246,8 @@ export class FuturesWatcher {
     private sock: TvSocket | null = null;
     private session: TvSession | null = null;
     private token: string | null = null;
+    /** the account has a paid plan: its websocket goes to the pro cluster */
+    private pro = false;
     private tokenExpiresAt = 0;
     /** when the next token renewal is due (renewDueAt) */
     private renewAt = 0;
@@ -501,6 +503,7 @@ export class FuturesWatcher {
         this.requestOk();
         const changed = auth.token !== this.token;
         this.token = auth.token;
+        this.pro = auth.isPro === true;
         this.tokenExpiresAt = jwtExpiresAt(auth.token) ?? Date.now() + AUTH_FALLBACK_LIFETIME_MS;
         this.renewAt = renewDueAt(this.tokenExpiresAt, Date.now());
         const sent = changed && this.sock != null && !this.sock.closed;
@@ -592,6 +595,7 @@ export class FuturesWatcher {
     private newSocket(): TvSocket {
         const sock = new TvSocket({
             session: this.session,
+            pro: this.pro,
             onMessage: (m) => this.onMessage(m),
             onClose: (reason) => {
                 if (this.sock !== sock || this.stopping) return;
