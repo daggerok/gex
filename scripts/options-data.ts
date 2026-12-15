@@ -1982,8 +1982,8 @@ export function classifyPayload(previousText: string | null, nextText: string): 
     }
 }
 
-/** `[  3/25     ] SPY    updated   expirations=32 quotes=10307 cboe=9800/10307 spot=589.12 in=2.1s`: the columns of the
- * ETF brands and Stocks, n right-aligned to the width of N, the pair padded to 9, ticker 6, status 9 */
+/** `[    3/25   ] SPY    updated   expirations=32 quotes=10307 cboe=9800/10307 spot=589.12 in=2.1s`: the columns of the
+ * ETF brands and Stocks, n right-aligned to 4 and N left-aligned to 4 so the slash stays in one column, ticker 6, status 9 */
 export function outputTickerLine(
     position: number,
     total: number,
@@ -1991,7 +1991,6 @@ export function outputTickerLine(
     status: TickerStatus,
     detail: { payload?: Payload | null; elapsed?: number; reason?: string } = {},
 ): string {
-    const width = String(total).length;
     const p = detail.payload;
     const parts: string[] = [];
     if (p) {
@@ -2000,7 +1999,7 @@ export function outputTickerLine(
     }
     if (detail.elapsed !== undefined) parts.push(`in=${pyFixed1(detail.elapsed)}s`);
     if (detail.reason) parts.push(`reason=${outputClean(detail.reason)}`);
-    return `[ ${`${String(position).padStart(width)}/${total}`.padEnd(9)} ] ${outputClean(sym).padEnd(6)} ${status.padEnd(9)}${parts.length ? ` ${parts.join(" ")}` : ""}`;
+    return `[ ${String(position).padStart(4)}/${String(total).padEnd(4)} ] ${outputClean(sym).padEnd(6)} ${status.padEnd(9)}${parts.length ? ` ${parts.join(" ")}` : ""}`;
 }
 
 export interface RunCounts {

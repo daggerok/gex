@@ -706,9 +706,9 @@ describe('console output', () => {
   });
 
   test('ticker and done lines follow the sibling layout', () => {
-    expect(outputTickerLine(3, 25, 'SPY', 'unchanged')).toBe('[  3/25     ] SPY    unchanged');
+    expect(outputTickerLine(3, 25, 'SPY', 'unchanged')).toBe('[    3/25   ] SPY    unchanged');
     expect(outputTickerLine(46, 7118, 'DUOL', 'updated')).toBe('[   46/7118 ] DUOL   updated  ');
-    expect(outputTickerLine(3, 25, 'XYZ', 'failed', { reason: 'boom\nline', elapsed: 1.26 })).toBe('[  3/25     ] XYZ    failed    in=1.3s reason=boom line');
+    expect(outputTickerLine(3, 25, 'XYZ', 'failed', { reason: 'boom\nline', elapsed: 1.26 })).toBe('[    3/25   ] XYZ    failed    in=1.3s reason=boom line');
     const counts = { new: 1, updated: 2, unchanged: 3, 'no-options': 4, failed: 5 };
     expect(outputDoneLine(counts, 12.34, null)).toBe('[ done      ] new=1 updated=2 unchanged=3 no-options=4 failed=5 elapsed=12.3s');
     expect(outputDoneLine(counts, 1, 'rate-limit')).toContain(' stopped=rate-limit');
