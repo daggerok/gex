@@ -408,6 +408,9 @@ describe('unpushedCommits (the runner after a squash of main)', () => {
       git(root, 'init', '-q', '--bare', '-b', 'main', remote);
       git(root, 'init', '-q', '-b', 'main', repo);
       git(repo, 'remote', 'add', 'origin', remote);
+      // commitAndPush runs git without the helper's env, so the identity must be in the repo config
+      git(repo, 'config', 'user.name', 'Demo');
+      git(repo, 'config', 'user.email', 'demo@example.invalid');
       commit(repo, '0', 'feat: code');
       git(repo, 'push', '-q', 'origin', 'HEAD:main');
       mkdirSync(join(repo, 'api'), { recursive: true });
