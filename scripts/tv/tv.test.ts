@@ -14,7 +14,7 @@ import {
 } from './chain';
 import { cookieHeader, jwtExpiresAt, parseEnv, redact } from './env';
 import { AUTH_REFRESH_BEFORE_MS, DEFAULT_REFRESH_MS, DEFAULT_WATCH_MS, FuturesWatcher, parseArgs, parseDuration, RATE_LIMIT_BACKOFF_MS, RATE_LIMIT_MAX_MS, rateLimitPauseMs, renewDueAt } from './futures';
-import { authTokenFromPage, decodeFrames, encodeFrame, fetchAuthToken, TV_HTTP, type TvMessage } from './ws';
+import { authTokenFromPage, decodeFrames, encodeFrame, fetchAuthToken, TV_HTTP, tvWsUrl, type TvMessage } from './ws';
 
 const fx = (name: string) => readFileSync(join(__dirname, 'fixtures', name), 'utf8');
 
@@ -495,5 +495,12 @@ describe('fast start: scanner snapshot merge (mergeOption, fileRowsOf, buildPayl
         expect(q.map((x) => [x.side, x.bid, x.ask, x.openInterest, x.oiDate])).toEqual([['call', 10, 10.5, 321, '2026-10-22'], ['put', 9, 9.5, 7, '1970-01-01']]);
         expect(q[0].mid).toBe(10.25);
         expect(stats.withOi).toBe(2);
+    });
+});
+
+describe('tvWsUrl', () => {
+    test('a paid plan goes to the pro cluster, others to the free one', () => {
+        expect(tvWsUrl(true)).toBe('wss://prodata.tradingview.com/socket.io/websocket');
+        expect(tvWsUrl(false)).toBe('wss://data.tradingview.com/socket.io/websocket');
     });
 });

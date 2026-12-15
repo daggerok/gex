@@ -107,6 +107,8 @@ export class HybridFeed {
     private sock: TvSocket | null = null;
     private session: TvSession | null = null;
     private token: string | null = null;
+    /** the account has a paid plan: its websocket goes to the pro cluster */
+    private pro = false;
     private renewAt = 0;
     private families: Family[] = [];
     wanted: WantedOption[] = [];
@@ -185,6 +187,7 @@ export class HybridFeed {
         }
         const changed = auth.token !== this.token;
         this.token = auth.token;
+        this.pro = auth.isPro === true;
         this.renewAt = renewDueAt(jwtExpiresAt(auth.token) ?? Date.now() + AUTH_FALLBACK_LIFETIME_MS, Date.now());
         if (changed && this.sock && !this.sock.closed) this.sock.send('set_auth_token', [auth.token]);
     }
@@ -229,6 +232,7 @@ export class HybridFeed {
     private async connect(): Promise<void> {
         const sock = new TvSocket({
             session: this.session,
+            pro: this.pro,
             onMessage: (m) => this.onMessage(m),
             onClose: (reason) => {
                 if (this.stopped || this.sock !== sock) return;

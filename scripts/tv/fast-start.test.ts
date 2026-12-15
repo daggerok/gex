@@ -15,7 +15,7 @@ import { TvLiveEngine } from './live';
 import { TV_HTTP } from './ws';
 
 const DIR = join(__dirname, '..', '..', '.temp', `fast-start-test-${process.pid}`);
-const saved = { chart: TV_HTTP.chartUrl, ws: TV_HTTP.wsUrl, scan: TV_SCAN.url, sessionid: process.env.TV_SESSIONID };
+const saved = { chart: TV_HTTP.chartUrl, ws: TV_HTTP.wsUrl, proWs: TV_HTTP.proWsUrl, scan: TV_SCAN.url, sessionid: process.env.TV_SESSIONID };
 let fake: FakeTv;
 
 beforeAll(() => {
@@ -26,6 +26,7 @@ beforeAll(() => {
     }, { answerMs: 30 });
     TV_HTTP.chartUrl = fake.chartUrl;
     TV_HTTP.wsUrl = fake.wsUrl;
+    TV_HTTP.proWsUrl = fake.wsUrl; // the fake answers is_pro true
     TV_SCAN.url = fake.scanUrl;
     process.env.TV_SESSIONID = 'fake-session-for-tests';
     mkdirSync(DIR, { recursive: true });
@@ -35,6 +36,7 @@ afterAll(() => {
     fake.close();
     TV_HTTP.chartUrl = saved.chart;
     TV_HTTP.wsUrl = saved.ws;
+    TV_HTTP.proWsUrl = saved.proWs;
     TV_SCAN.url = saved.scan;
     if (saved.sessionid === undefined) delete process.env.TV_SESSIONID; else process.env.TV_SESSIONID = saved.sessionid;
     rmSync(DIR, { recursive: true, force: true });

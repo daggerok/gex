@@ -47,7 +47,12 @@ export interface AuthAnswer {
 }
 
 /** The logged-in chart page that holds the auth token and the realtime websocket. Mutable for tests only (a local fake server). */
-export const TV_HTTP = { chartUrl: 'https://www.tradingview.com/chart/', wsUrl: 'wss://data.tradingview.com/socket.io/websocket' };
+export const TV_HTTP = {
+    chartUrl: 'https://www.tradingview.com/chart/',
+    wsUrl: 'wss://data.tradingview.com/socket.io/websocket',
+    /** the cluster of paid plans: on `wsUrl` a paid account gets `redirect_to_pro` and `protocol_error "pro on free cluster"` (checked 2026-12-15) */
+    proWsUrl: 'wss://prodata.tradingview.com/socket.io/websocket',
+};
 
 /** GET tradingview.com/chart/ with the session cookie; the token is null when the session was rejected. */
 export async function fetchAuthToken(s: TvSession): Promise<AuthAnswer> {
@@ -63,8 +68,15 @@ export async function fetchAuthToken(s: TvSession): Promise<AuthAnswer> {
 /** The token TradingView accepts for an anonymous (10 minutes delayed) session. */
 export const ANONYMOUS_TOKEN = 'unauthorized_user_token';
 
+/** The websocket address: paid plans use the pro cluster, everyone else (and the anonymous session) the free one. */
+export function tvWsUrl(pro: boolean): string {
+    return pro ? TV_HTTP.proWsUrl : TV_HTTP.wsUrl;
+}
+
 export interface WsOptions {
     session: TvSession | null;
+    /** the account has a paid plan (`AuthAnswer.isPro`): connect to the pro cluster */
+    pro?: boolean;
     onMessage: (msg: TvMessage) => void;
     /** called once when the socket closes (by either side) */
     onClose?: (reason: string) => void;
@@ -80,7 +92,7 @@ export class TvSocket {
     lastFrameAt = Date.now();
 
     constructor(private readonly opts: WsOptions) {
-        const url = `${TV_HTTP.wsUrl}?from=chart%2F&date=${new Date().toISOString().slice(0, 19)}&type=chart`;
+        const url = `${tvWsUrl(opts.pro === true)}?from=chart%2F&date=${new Date().toISOString().slice(0, 19)}&type=chart`;
         const headers: Record<string, string> = { Origin: 'https://www.tradingview.com', 'User-Agent': UA };
         if (opts.session) headers.Cookie = cookieHeader(opts.session);
         // Bun accepts headers in the second argument of the WebSocket constructor
