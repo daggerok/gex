@@ -17,6 +17,8 @@
  *   t23 - The flags of every update-data script (owner, 2026-12-15): -h prints the help, -l N / --limit N is MAX_FETCHES=N (for
  *        tests), -p N / --parallel N is CONCURRENCY=N, a flag beats its env var, a wrong value exits 2. The cli-flags block
  *        of etf-std is pasted between its markers (gex cannot import etf-std); runArgs drops the flags before `all` is read.
+ *        -l N caps the whole run (owner, 2026-12-15, limitCaps): also CHART_MAX_FETCHES=N (a smaller env value stays) and
+ *        ROTATE_STALE=0, so a limit run fetches at most N option chains and N charts.
  *   t22 - G12: Cloudflare in front of Cboe answers 403 since 2026-11-19. The first ticker whose every Cboe candidate gets
  *        a 403 before Cboe answered once stops every later Cboe request of that run: one error line instead of one per
  *        ticker. Once Cboe answered 200 a 403 still only means an unknown symbol (`BRK-B` before `BRK.B`), as before.
@@ -224,6 +226,20 @@ if (typeof require !== 'undefined' && require.main === module) {
   if (cliFlagsRun.help) console.log(CLI_FLAGS_HELP);
 }
 // </cli-flags>
+
+/**
+ * In gex `-l N` caps the whole run at N tickers (pure, owner decision 2026-12-15): the block above sets MAX_FETCHES, this adds
+ * CHART_MAX_FETCHES=N (a smaller CHART_MAX_FETCHES from the env stays) and ROTATE_STALE=0 (the limit beats the env, no
+ * rotation and its own budget on top). Nothing without a limit flag.
+ */
+export function limitCaps(argv: readonly string[], env: Record<string, string | undefined>): Record<string, string> {
+    const limit = cliFlags(argv).env.MAX_FETCHES;
+    if (!limit) return {};
+    const chart = env.CHART_MAX_FETCHES ?? "";
+    const smaller = /^[0-9]+$/.test(chart) && Number(chart) < Number(limit);
+    return { CHART_MAX_FETCHES: smaller ? chart : limit, ROTATE_STALE: "0" };
+}
+if (require.main === module) Object.assign(process.env, limitCaps(process.argv.slice(2), process.env));
 
 // ---- Python-compatible number and JSON formatting ---------------------------
 
@@ -1555,11 +1571,13 @@ export function runArgs(argv: readonly string[]): string[] {
 }
 
 /** Help of a direct run, printed after the shared flags help (`-h`). */
-export const OPTIONS_DATA_HELP = `gex options data fetcher (scripts/options-data.ts)
+export const OPTIONS_DATA_HELP = `  in gex -l and -p count tickers (options and charts)
+
+gex options data fetcher (scripts/options-data.ts)
 
   bun scripts/options-data.ts              the default list (indices, ETFs, mega caps)
   bun scripts/options-data.ts all          the default list plus the discovered auto-universe
-  bun scripts/options-data.ts -l 3 -p 2    for tests: at most 3 tickers written (MAX_FETCHES=3), 2 at a time (CONCURRENCY=2)
+  bun scripts/options-data.ts -l 3 -p 2    for tests: at most 3 tickers (MAX_FETCHES=3, CHART_MAX_FETCHES=3, ROTATE_STALE=0), 2 at a time (CONCURRENCY=2)
   TICKERS="AAPL MSFT" bun scripts/options-data.ts   the default list plus these
 
 Every other setting is an env var, listed under TUNABLES in the header of scripts/options-data.ts`;
@@ -2592,7 +2610,7 @@ export async function main(): Promise<void> {
 // IDE checks files without a tsconfig as module commonjs (TS1343, TS1378), see .claude/rules/ts-ide-errors.md
 if (require.main === module && !wantsColumn()) {
     // -h: the shared flags help is already printed by the cli-flags block above
-    console.log(`\n${OPTIONS_DATA_HELP}`);
+    console.log(OPTIONS_DATA_HELP);
 } else if (require.main === module) {
     outputPrefixConsole();
     main().catch((err: unknown) => {

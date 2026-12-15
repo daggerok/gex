@@ -16,7 +16,7 @@
  *   status                schedule, next and last run per job, last pushed data commit, lock, log size
  *   logs [-n N]           follow the log (with -n N: print the last N lines and stop)
  *   run <job> [--dry-run] run a job now in the foreground (jobs: partial, weekly, backup [tickers], deps); -l N / --limit N
- *                         (for tests, MAX_FETCHES=N) commits and deploys nothing and discards the data it wrote, -p N /
+ *                         (for tests: MAX_FETCHES, CHART_MAX_FETCHES = N, ROTATE_STALE=0) commits and deploys nothing and discards the data it wrote, -p N /
  *                         --parallel N sets CONCURRENCY=N; a flag beats the job's own value, a wrong value exits 2
  *   pause | resume        unload or load the launchd agent, the plist stays
  *   uninstall             unload the agent and delete its plist
@@ -510,7 +510,12 @@ export function planJob(job: Job, o: PlanOptions): JobPlan {
     if (o.parallel) plan.env = { ...plan.env, CONCURRENCY: String(o.parallel) };
     if (!o.limit) return plan;
     const written = workflowPlan(job, { ...o, scheduled: false }).commit;
-    return { ...plan, env: { ...plan.env, MAX_FETCHES: String(o.limit) }, commit: [], deploy: "never", discard: written };
+    return { ...plan, env: { ...plan.env, ...limitEnv(o.limit) }, commit: [], deploy: "never", discard: written };
+}
+
+/** In gex -l N caps the whole run at N tickers (owner 2026-12-15): N option chains, N charts and no rotation, for every job. */
+export function limitEnv(limit: number): Record<string, string> {
+    return { MAX_FETCHES: String(limit), CHART_MAX_FETCHES: String(limit), ROTATE_STALE: "0" };
 }
 
 /** The flags of every update-data script, read the same way as the cli-flags block in scripts/options-data.ts (not imported
@@ -858,8 +863,9 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
   bun run data:status             schedule, next and last run per job, last data commit, lock, log size
   bun run data:logs [-n 200]      follow the log (-n N: the last N lines)
   bun run data:run <job>          run a job now with live output: partial | weekly | backup [tickers] | deps  (--dry-run: fetch nothing, commit nothing)
-      -l N, --limit N             for tests: at most N tickers (MAX_FETCHES=N, beats the job's own value); commits and deploys nothing, then discards the data it wrote
+      -l N, --limit N             for tests: at most N tickers (MAX_FETCHES=N, CHART_MAX_FETCHES=N, ROTATE_STALE=0, beat the job's own values); commits and deploys nothing, then discards the data it wrote
       -p N, --parallel N          N tickers at the same time (CONCURRENCY=N, beats the job's own value)
+      in gex -l and -p count tickers (options and charts)
   bun run data:pause              stop the schedule, keep it installed (data:resume starts it again)
   bun run data:resume             load the schedule again
   bun run data:uninstall          remove the schedule

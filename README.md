@@ -192,7 +192,7 @@ bun run build   # production build
 - Stack: React 19, TypeScript, Tailwind CSS v4, Recharts, lightweight-charts, Parcel 2, Bun; `bun run app` or `bun run proxy` start one part, `bun run status` shows what runs
 - Data: `scripts/options-data.ts` writes `api/options/*.json` from Cboe, Yahoo and NASDAQ; by hand `TICKERS="PLTR HOOD" ./scripts/options-data.ts`
 - Updates: GitHub Actions refresh the cache, `bun run data:setup` starts the same hourly refreshes on a Mac (`bun run data:status`); every push to `main` deploys through `github-pages.yml`
-- Flags of both data scripts (`-h` for help): `-l N` (`--limit N`, `MAX_FETCHES`, for tests) and `-p N` (`--parallel N`, `CONCURRENCY`), e.g. `./scripts/options-data.ts -l 3` or `bun run data:run partial -l 3 -p 2`; a limited `data:run` commits and deploys nothing and discards the data it wrote
+- Flags of both data scripts (`-h` for help): `-l N` (`--limit N`, for tests: at most N tickers in the whole run, sets `MAX_FETCHES`, `CHART_MAX_FETCHES` and `ROTATE_STALE=0`) and `-p N` (`--parallel N`, `CONCURRENCY`), e.g. `./scripts/options-data.ts -l 3` or `bun run data:run partial -l 3 -p 2`; a limited `data:run` commits and deploys nothing and discards the data it wrote
 - Futures live mode: `bun run tv:session` saves your TradingView session outside the repository, `bun run tv:check` tests it
 - Before a PR: `bun test`, `bun run test:e2e`, `bun run build` pass, `api/` has no changes you did not mean, every UI string has `en` and `ru` in `src/i18n.tsx`
 - The data workflow can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
