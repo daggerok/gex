@@ -5,7 +5,9 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  afterCommit,
   buildPlist,
+  commitAndPush,
   defaultRunnerPath,
   defaultStateDir,
   discardData,
@@ -396,5 +398,44 @@ describe('unpushedCommits (the runner after a squash of main)', () => {
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+
+  test('--no-push: commitAndPush commits but does not push, and says how to push', () => {
+    const root = mkdtempSync(join(tmpdir(), 'gex-nopush-'));
+    try {
+      const remote = join(root, 'remote.git');
+      const repo = join(root, 'repo');
+      git(root, 'init', '-q', '--bare', '-b', 'main', remote);
+      git(root, 'init', '-q', '-b', 'main', repo);
+      git(repo, 'remote', 'add', 'origin', remote);
+      commit(repo, '0', 'feat: code');
+      git(repo, 'push', '-q', 'origin', 'HEAD:main');
+      mkdirSync(join(repo, 'api'), { recursive: true });
+      writeFileSync(join(repo, 'api', 'cache.json'), 'new');
+      const plan = { commit: ['api/cache.json'], message: 'chore(data): test' } as unknown as Parameters<typeof commitAndPush>[1];
+      const paths = { runner: repo } as unknown as Parameters<typeof commitAndPush>[0];
+      const logs: string[] = [];
+      const r = commitAndPush(paths, plan, (s) => logs.push(s), { noPush: true });
+      expect(r.pushed).toBe(false);
+      expect(r.why).toContain('--no-push');
+      expect(r.why).toContain(`git -C ${repo} push origin HEAD:main`);
+      expect(git(repo, 'log', '-1', '--format=%s')).toBe('chore(data): test');
+      expect(git(repo, 'rev-list', '--count', 'origin/main..HEAD')).toBe('1');
+      expect(git(root, '--git-dir', remote, 'log', '-1', '--format=%s', 'main')).toBe('feat: code'); // the remote did not move
+      expect(logs).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('--no-push: no deploy and no reset (the commit stays); without it the old behaviour', () => {
+    for (const deploy of ['always', 'pushed', 'never'] as const) {
+      expect(afterCommit(true, deploy, true)).toEqual({ deploy: false, reset: false });
+      expect(afterCommit(true, deploy, false)).toEqual({ deploy: false, reset: false });
+    }
+    expect(afterCommit(false, 'always', false)).toEqual({ deploy: true, reset: true });
+    expect(afterCommit(false, 'pushed', true)).toEqual({ deploy: true, reset: true });
+    expect(afterCommit(false, 'pushed', false)).toEqual({ deploy: false, reset: true });
+    expect(afterCommit(false, 'never', true)).toEqual({ deploy: false, reset: true });
   });
 });

@@ -15,7 +15,8 @@
  *                         writes and loads the launchd agent, runs a dry check of the partial job, prints the status
  *   status                schedule, next and last run per job, last pushed data commit, lock, log size
  *   logs [-n N]           follow the log (with -n N: print the last N lines and stop)
- *   run <job> [--dry-run] run a job now in the foreground (jobs: partial, weekly, backup [tickers], deps); -l N / --limit N
+ *   run <job> [--dry-run] run a job now in the foreground (jobs: partial, weekly, backup [tickers], deps); --no-push commits what a
+ *                         manual run commits but pushes nothing, requests no deploy and keeps the commit in the runner; -l N / --limit N
  *                         (for tests: MAX_FETCHES, CHART_MAX_FETCHES = N, ROTATE_STALE=0) commits and deploys nothing and discards the data it wrote, -p N /
  *                         --parallel N sets CONCURRENCY=N; a flag beats the job's own value, a wrong value exits 2
  *   pause | resume        unload or load the launchd agent, the plist stays
@@ -636,14 +637,24 @@ function runLive(cmd: string[], cwd: string, env: Record<string, string>, tee: s
     });
 }
 
+/**
+ * What follows the commit of a manual run: a --no-push run keeps the commit in the runner, so it requests no deploy and
+ * does not reset the runner to origin/main (the reset would drop the commit).
+ */
+export function afterCommit(noPush: boolean, deploy: JobPlan["deploy"], pushed: boolean): { deploy: boolean; reset: boolean } {
+    if (noPush) return { deploy: false, reset: false };
+    return { deploy: deploy === "always" || (deploy === "pushed" && pushed), reset: true };
+}
+
 /** Commit and push with one retry after a rebase on origin/main (-X theirs: the commit being replayed, the fresh data, wins). */
-function commitAndPush(p: Paths, plan: JobPlan, log: (s: string) => void): { pushed: boolean; why: string } {
+export function commitAndPush(p: Paths, plan: JobPlan, log: (s: string) => void, opts: { noPush?: boolean } = {}): { pushed: boolean; why: string } {
     const paths = plan.commit.filter((x) => existsSync(join(p.runner, x)));
     if (!paths.length) return { pushed: false, why: "nothing to commit" };
     git(p.runner, ["add", "--", ...paths]);
     if (git(p.runner, ["diff", "--staged", "--quiet"]).ok) return { pushed: false, why: "nothing changed" };
     const commit = git(p.runner, ["commit", "-q", "-m", plan.message]);
     if (!commit.ok) throw new Error(`git commit failed: ${commit.err}`);
+    if (opts.noPush) return { pushed: false, why: `committed, not pushed (--no-push); push it with: git -C ${p.runner} push origin HEAD:main` };
     if (git(p.runner, ["push", "-q", "origin", "HEAD:main"]).ok) return { pushed: true, why: "pushed" };
     log("push rejected, rebasing on origin/main and retrying once");
     git(p.runner, ["fetch", "-q", "origin", "main"]);
@@ -676,7 +687,7 @@ export function discardData(repo: string, paths: string[]): void {
 export async function runJob(
     p: Paths,
     job: Job,
-    opts: { dryRun: boolean; scheduled: boolean; tickers: string[]; limit?: number; parallel?: number },
+    opts: { dryRun: boolean; scheduled: boolean; tickers: string[]; limit?: number; parallel?: number; noPush?: boolean },
 ): Promise<Result> {
     const started = new Date();
     const tee = opts.scheduled ? null : p.log;
@@ -722,10 +733,13 @@ export async function runJob(
         if (code !== 0) return finish("failed", `${plan.command.join(" ")} exited with ${code}`);
         if (opts.dryRun) return finish("ok", "dry run, nothing committed or pushed");
         if (opts.limit) return finish("ok", "limit run: data discarded");
-        const pushed = commitAndPush(p, plan, say);
-        if (plan.deploy === "always" || (plan.deploy === "pushed" && pushed.pushed)) requestDeploy(p, say);
-        git(p.runner, ["reset", "-q", "--hard", "origin/main"]);
-        git(p.runner, ["clean", "-fdq", "--", "api"]);
+        const pushed = commitAndPush(p, plan, say, { noPush: opts.noPush });
+        const after = afterCommit(!!opts.noPush, plan.deploy, pushed.pushed);
+        if (after.deploy) requestDeploy(p, say);
+        if (after.reset) {
+            git(p.runner, ["reset", "-q", "--hard", "origin/main"]);
+            git(p.runner, ["clean", "-fdq", "--", "api"]);
+        }
         return finish("ok", pushed.why);
     } catch (e) {
         return finish("failed", e instanceof Error ? e.message : String(e));
@@ -864,6 +878,7 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
   bun run data:logs [-n 200]      follow the log (-n N: the last N lines)
   bun run data:run <job>          run a job now with live output: partial | weekly | backup [tickers] | deps  (--dry-run: fetch nothing, commit nothing)
       -l N, --limit N             for tests: at most N tickers (MAX_FETCHES=N, CHART_MAX_FETCHES=N, ROTATE_STALE=0, beat the job's own values); commits and deploys nothing, then discards the data it wrote
+      --no-push                   a manual run commits what it commits but pushes nothing, requests no deploy and keeps the commit in the runner (push it: git -C <runner> push origin HEAD:main); the next run refuses until it is pushed or dropped
       -p N, --parallel N          N tickers at the same time (CONCURRENCY=N, beats the job's own value)
       in gex -l and -p count tickers (options and charts)
   bun run data:pause              stop the schedule, keep it installed (data:resume starts it again)
@@ -912,6 +927,7 @@ async function main(argv: string[]): Promise<void> {
             tickers: args.slice(1),
             limit: shared.limit,
             parallel: shared.parallel,
+            noPush: has("--no-push"),
         });
         if (r === "failed") {
             console.error(`next: see the lines above or bun run data:logs -n 200; bun run data:status shows the reason`);
