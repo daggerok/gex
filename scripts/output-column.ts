@@ -8,12 +8,24 @@ import { format } from "node:util";
 export const OUTPUT_REPO_WIDTH = 14;
 export const OUTPUT_REPO_COLUMN = `[${"gex".padEnd(OUTPUT_REPO_WIDTH)}] `;
 
-/** The column in front of every line that does not start with it yet; an empty line gets the bare column. */
+/** Every line has the same columns after the repo column (owner 2026-12-14): a 13-wide tag (`[ 25/51     ]`, blank when the line
+ *  has none), TICKER (7), status (10), then the text. A word tag (`[ done      ]`) is a status and moves into the status
+ *  column; counter lines and blank-tagged lines pass unchanged. Same rules as outputColumns of the ETF brands and repo_column of the hub scripts. */
+export function outputColumns(line: string): string {
+    const tag = /^\[[^\]]*\]/.exec(line);
+    if (tag && tag[0].length === 13) {
+        if (/^\[ *\d+\/\d+ *\]$/.test(tag[0]) || /^\[ +\]$/.test(tag[0])) return line;
+        return `[${" ".repeat(11)}] ${" ".repeat(7)}${tag[0].slice(1, -1).trim().padEnd(10)}${line.slice(13).replace(/^ /, "")}`;
+    }
+    return `[${" ".repeat(11)}] ${" ".repeat(17)}${line}`;
+}
+
+/** The column in front of every line that does not start with it yet, the other columns normalized; an empty line gets the bare column. */
 export function outputWithColumn(text: string, column = OUTPUT_REPO_COLUMN): string {
     if (!column) return text;
     return text
         .split("\n")
-        .map((line) => (line.startsWith(column) ? line : line ? column + line : column.trimEnd()))
+        .map((line) => (line.startsWith(column) ? line : line ? column + outputColumns(line) : column.trimEnd()))
         .join("\n");
 }
 
