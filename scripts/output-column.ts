@@ -1,23 +1,28 @@
 /// <reference types="node" />
-// The repo column of the console output (owner 2026-12-14): a gex run alone prints the same columns as the workspace
-// scripts/update-data.sh, where only `[gex         ]` comes in front, and the same as the ETF brands and Stocks:
-// `[gex           ] [   11/27   ] GOOG   updated   expirations=12 ...`. Presentation only.
+// The repo column of the console output (owner 2026-12-14), without brackets (owner 2026-12-15): a gex run alone prints the
+// same columns as the workspace scripts/update-data.sh, where only the aggregator columns come in front, and the same as
+// the ETF brands and Stocks: `gex               11/27   GOOG   updated   expirations=12 ...`. Presentation only.
 import { format } from "node:util";
 
 /** The longest repo name of the hub updaters (Northern-Trust), the width the ETF brands and Stocks use. */
 export const OUTPUT_REPO_WIDTH = 14;
-export const OUTPUT_REPO_COLUMN = `[${"gex".padEnd(OUTPUT_REPO_WIDTH)}] `;
+export const OUTPUT_REPO_COLUMN = `${"gex".padEnd(OUTPUT_REPO_WIDTH)}  `;
 
-/** Every line has the same columns after the repo column (owner 2026-12-14): a 13-wide tag (`[   25/51   ]`, blank when the line
- *  has none), TICKER (7), status (10), then the text. A word tag (`[ done      ]`) is a status and moves into the status
- *  column; counter lines and blank-tagged lines pass unchanged. Same rules as outputColumns of the ETF brands and repo_column of the hub scripts. */
+/** Every line has the same columns after the repo column (owner 2026-12-14), printed without brackets (owner 2026-12-15): the
+ *  progress `n/N` (n right-aligned to 4, N left-aligned to 4, so the slash keeps its column; blank when the line has none) and
+ *  two spaces, TICKER (7), status (10), then the text. The fetcher keeps its 13-wide tags (`[   25/51   ]`, `[ done      ]`);
+ *  only here the brackets go: a word tag is a status and moves into the status column, a line without a tag gets blank
+ *  columns. Same rules as outputColumns of the ETF brands (etf-std output-block.ts) and repo_column of the hub scripts. */
 export function outputColumns(line: string): string {
     const tag = /^\[[^\]]*\]/.exec(line);
     if (tag && tag[0].length === 13) {
-        if (/^\[ *\d+\/\d+ *\]$/.test(tag[0]) || /^\[ +\]$/.test(tag[0])) return line;
-        return `[${" ".repeat(11)}] ${" ".repeat(7)}${tag[0].slice(1, -1).trim().padEnd(10)}${line.slice(13).replace(/^ /, "")}`;
+        const inner = tag[0].slice(1, -1).trim();
+        const rest = line.slice(13).replace(/^ /, "");
+        const count = /^(\d+)\/(\d+)$/.exec(inner);
+        if (count) return `${count[1].padStart(4)}/${count[2].padEnd(4)}  ${rest}`;
+        return `${" ".repeat(11)}${inner ? `${" ".repeat(7)}${inner.padEnd(10)}` : ""}${rest}`;
     }
-    return `[${" ".repeat(11)}] ${" ".repeat(17)}${line}`;
+    return `${" ".repeat(28)}${line}`;
 }
 
 /** The column in front of every line that does not start with it yet, the other columns normalized; an empty line gets the bare column. */
