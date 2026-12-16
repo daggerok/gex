@@ -11,6 +11,8 @@ import { Y_ZOOM_STEP } from './y-zoom';
 // default height back. Run: `bun run test:e2e y-zoom`.
 // ============================================================================
 
+// bars taller than this after a zoom in can touch the plot edge (the plot above the zero line is about 60 px at 1400 x 900)
+const MAX_FITS_PX = 45;
 const rel = (x: number, y: number) => Math.abs(x - y) / Math.max(Math.abs(y), 1e-12);
 
 async function main(): Promise<void> {
@@ -50,6 +52,9 @@ async function main(): Promise<void> {
             for (const [x, h] of big) {
                 const n = now.get(x);
                 if (n === undefined) continue; // this bar left the plot
+                // the tallest bars reach the edge of the plot when zoomed in and are cut there (the 5% headroom of the
+                // axis: 56.2 px -> 59.0 px), so only bars that still fit are compared
+                if (factor > 1 && h * factor > MAX_FITS_PX) continue;
                 seen++;
                 assert.ok(rel(n, h * factor) < 0.03, `${what}: bar at x=${x} ${h} -> ${n}, expected x${factor}`);
             }
