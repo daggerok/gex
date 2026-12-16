@@ -31,9 +31,20 @@ async function main(): Promise<void> {
         await page.waitForTimeout(2500);
         await page.getByRole('button', { name: 'GEX' }).first().click();
         await page.locator('.recharts-bar-rectangle path').first().waitFor({ timeout: 15000 });
-        const heights = () => page.locator('.recharts-bar-rectangle path').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+        const read = () => page.locator('.recharts-bar-rectangle path').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+        // recharts animates the bars after a domain change: read again until two reads 150 ms apart agree
+        const heights = async () => {
+            let prev = await read();
+            for (let i = 0; i < 40; i++) {
+                await page.waitForTimeout(150);
+                const cur = await read();
+                if (cur.length === prev.length && cur.every((h, j) => Math.abs(h - prev[j]) < 0.5)) return cur;
+                prev = cur;
+            }
+            throw new Error('the bars never stopped moving');
+        };
         const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
-        const settle = () => page.waitForTimeout(250);
+        const settle = () => page.waitForTimeout(50);
 
         const base = await heights();
         assert.ok(base.length > 10, 'the chart has bars');
