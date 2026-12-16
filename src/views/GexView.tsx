@@ -30,6 +30,7 @@ import { DEFAULT_GEX_METRICS, GEX_METRICS, netGexView, resetMetricColors, useMet
 import { isApplePlatform, levelColorOf, nearestStrike, defaultLevelName, proposeLevelColor } from '../custom-levels';
 import { loadChartZooms, saveChartZooms, withZoom, zoomFor } from '../chart-zoom-store';
 import { chartLayout, fmtAxisShort, phoneChartHeight, spotWindow, type ChartLayout } from '../chart-layout';
+import { fitRows, sameRange, SPOT_VIEW_HALF_PCT, spotViewWindow } from '../spot-view';
 import { usePhoneScreen } from '../use-phone-screen';
 import { customLevelsLocked, useCustomLevels } from '../use-custom-levels';
 import { groupLevelLabels, groupNearLevelLabels, labelLayout, LEVEL_LABEL_SEPARATOR, type LevelLabelGroup, type LevelLabelItem } from '../level-labels';
@@ -610,17 +611,24 @@ export const GexView: React.FC<GexViewProps> = ({
         setDragEnd(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [zoomResetKey]);
-    // A narrow chart with no saved zoom opens on the strikes around the spot (spotWindow): the whole chain in 250 px
-    // is one spike. Once per ticker and expiration choice and never saved, so the reset button still shows everything
+    // The default view and the Reset target (owner 2026-12-16): the spot in the middle of the plot, +-2.3% of it around
+    // (spot-view.ts); a narrow chart takes the strikes around the spot instead (spotWindow, the whole chain in 250 px is one
+    // spike). null = the whole data range (no spot, or the window covers all data)
+    const defaultView = useMemo((): [number, number] | null => {
+        if (!chart) return null;
+        if (layout.compact) return spotWindow(chart.rows.map((r) => r.strike), effSpot, layout.defaultStrikes);
+        return spotViewWindow(chart.domain, effSpot, SPOT_VIEW_HALF_PCT);
+    }, [chart, effSpot, layout.compact, layout.defaultStrikes]);
+    // A chart with no saved zoom opens on the default view. Once per ticker and expiration choice and never saved
+    // (a saved view of a past spot would be stale), so Reset brings the same view back
     const autoWindowKeyRef = useRef<string | null>(null);
     useEffect(() => {
-        if (!chart || !layout.compact || autoWindowKeyRef.current === zoomResetKey) return;
+        if (!chart || autoWindowKeyRef.current === zoomResetKey) return;
         autoWindowKeyRef.current = zoomResetKey;
         if (zoomFor(loadChartZooms(), symbol)) return;
-        const win = spotWindow(chart.rows.map((r) => r.strike), effSpot, layout.defaultStrikes);
-        if (win) motion.flush(win);
+        if (defaultView) motion.flush(defaultView);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [zoomResetKey, chart, layout.compact]);
+    }, [zoomResetKey, chart]);
 
     // Persist is called EXPLICITLY from each user-driven mutation below
     // (zoomX/panX/the reset button/onChartMouseUp), NOT from a generic
@@ -673,12 +681,13 @@ export const GexView: React.FC<GexViewProps> = ({
         const base = chart?.domain;
         if (!base) return;
         motion.to(next, base, prefersReducedMotion() ? 0 : ms);
-        persistZoom({ xZoom: next });
+        // The default view is not saved (no entry = the default view); the full range is saved as the data range itself
+        persistZoom({ xZoom: sameRange(next, defaultView) ? null : next ?? base });
     };
     const resetZoom = () => {
         setYZoom(1);
         if (!chart) { motion.flush(null); persistZoom({ xZoom: null }); return; }
-        if (goalZoom() !== null) zoomTo(null, RESET_ANIM_MS);
+        if (!sameRange(goalZoom(), defaultView)) zoomTo(defaultView, RESET_ANIM_MS);
     };
     const panX = (dir: -1 | 1) => {
         const base = chart?.domain;
@@ -936,16 +945,45 @@ export const GexView: React.FC<GexViewProps> = ({
             if (done && done.kind === 'pinch' && e.touches.length < 2) { touchRef.current.finish(done.last); g = null; }
             else if (done && done.kind === 'pan' && e.touches.length === 0) { if (done.moved) touchRef.current.finish(done.last); g = null; }
         };
-        el.addEventListener('touchstart', begin, { passive: true });
-        el.addEventListener('touchmove', move, { passive: false });
-        el.addEventListener('touchend', end, { passive: true });
-        el.addEventListener('touchcancel', end, { passive: true });
+        // A touch keeps sending its move and end events to the element it started on. The chart redraws while the fingers move,
+        // and when that element is replaced the events go to the detached node and never bubble up to the box. So the
+        // handlers are also put on every touched element for the length of the gesture; `seen` drops the second delivery
+        // when the element is still in the box.
+        const seen = new WeakSet<Event>();
+        const bound: EventTarget[] = [];
+        const onMove = (e: TouchEvent) => { if (seen.has(e)) return; seen.add(e); move(e); };
+        const unbindTouched = () => {
+            bound.forEach((t) => { t.removeEventListener('touchmove', onMove as EventListener); t.removeEventListener('touchend', onEnd as EventListener); t.removeEventListener('touchcancel', onEnd as EventListener); });
+            bound.length = 0;
+        };
+        const onEnd = (e: TouchEvent) => {
+            if (seen.has(e)) return;
+            seen.add(e);
+            end(e);
+            if (e.touches.length === 0) unbindTouched();
+        };
+        const onStart = (e: TouchEvent) => {
+            begin(e);
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const t = e.changedTouches[i].target;
+                if (t === el || bound.indexOf(t) >= 0) continue;
+                bound.push(t);
+                t.addEventListener('touchmove', onMove as EventListener, { passive: false });
+                t.addEventListener('touchend', onEnd as EventListener, { passive: true });
+                t.addEventListener('touchcancel', onEnd as EventListener, { passive: true });
+            }
+        };
+        el.addEventListener('touchstart', onStart, { passive: true });
+        el.addEventListener('touchmove', onMove, { passive: false });
+        el.addEventListener('touchend', onEnd, { passive: true });
+        el.addEventListener('touchcancel', onEnd, { passive: true });
         return () => {
             stopLong();
-            el.removeEventListener('touchstart', begin);
-            el.removeEventListener('touchmove', move);
-            el.removeEventListener('touchend', end);
-            el.removeEventListener('touchcancel', end);
+            unbindTouched();
+            el.removeEventListener('touchstart', onStart);
+            el.removeEventListener('touchmove', onMove);
+            el.removeEventListener('touchend', onEnd);
+            el.removeEventListener('touchcancel', onEnd);
         };
     }, [chartBox]);
 
@@ -1089,11 +1127,14 @@ export const GexView: React.FC<GexViewProps> = ({
     // put bar of equal magnitude still draw with equal height whenever both
     // sides are in play - independent sizing only moves where the zero line
     // sits, it never distorts the relative bar heights.
+    // The rows the Y axes are fitted to: the bars inside the default view while the view is not wider than it, all rows
+    // when zoomed out further (spot-view.ts fitRows). Panning at the view width keeps the scale steady
+    const yFitRows = useMemo(() => (chart ? fitRows(chart.rows, chart.domain, xZoom, defaultView) : []), [chart, xZoom, defaultView]);
     const yBase = useMemo((): [number, number] => {
         if (!chart) return [0, 1];
         let posMax = 0;
         let negMax = 0;
-        for (const row of chart.rows) {
+        for (const row of yFitRows) {
             if (hasNetGex) {
                 posMax = Math.max(posMax, row.pos);
                 negMax = Math.max(negMax, Math.abs(row.neg));
@@ -1112,7 +1153,7 @@ export const GexView: React.FC<GexViewProps> = ({
         const padNeg = negMax > 0 ? negMax * 0.05 : 0;
         return [-(negMax + padNeg), posMax + padPos];
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [chart, hasNetGex]);
+    }, [chart, yFitRows, hasNetGex]);
 
     // The lowest negative bar must not reach the "Strikes" caption inside the plot: extend the bottom of the domain so
     // the caption strip (plus a small gap) is empty plot. Only when the domain goes negative, a positive-only
@@ -1187,10 +1228,10 @@ export const GexView: React.FC<GexViewProps> = ({
     const agBase = useMemo((): [number, number] => {
         if (!chart) return [0, 1];
         let max = 0;
-        for (const row of chart.rows) max = Math.max(max, row.absGamma ?? 0);
+        for (const row of yFitRows) max = Math.max(max, row.absGamma ?? 0);
         if (max === 0) return [0, 1];
         return [0, max * 1.05];
-    }, [chart]);
+    }, [chart, yFitRows]);
     const agDomain = useMemo(() => scaleDomain(agBase, yZoom), [agBase, yZoom]);
     const agTickFormatter = (v: number) => (layout.compact ? fmtAxisShort(v) : fmtCompact(v));
 
@@ -1203,7 +1244,7 @@ export const GexView: React.FC<GexViewProps> = ({
         if (!chart || countMetrics.length === 0) return [0, 1];
         let posMax = 0;
         let negMax = 0;
-        for (const row of chart.rows) {
+        for (const row of yFitRows) {
             for (const m of countMetrics) {
                 const v = (row as Record<string, number>)[m] ?? 0;
                 if (isPutMetric(m)) negMax = Math.max(negMax, v);
@@ -1213,7 +1254,7 @@ export const GexView: React.FC<GexViewProps> = ({
         if (posMax === 0 && negMax === 0) return [0, 1];
         return [-(negMax * 1.05), posMax * 1.05];
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [chart, countMetrics.join(',')]);
+    }, [chart, yFitRows, countMetrics.join(',')]);
     const cntDomain = useMemo(() => scaleDomain(cntBase, yZoom), [cntBase, yZoom]);
     const cntTickFormatter = (v: number) => (layout.compact ? fmtAxisShort(v, cntBase[0] < 0) : cntBase[0] < 0 ? fmtSignedCompact(v) : fmtCompact(v));
 
@@ -1221,12 +1262,12 @@ export const GexView: React.FC<GexViewProps> = ({
     const ratioBase = useMemo((): [number, number] => {
         if (!chart || ratioMetrics.length === 0) return [0, 1];
         let max = 0;
-        for (const row of chart.rows) {
+        for (const row of yFitRows) {
             for (const m of ratioMetrics) max = Math.max(max, ((row as Record<string, number | null>)[`${m}Plot`] ?? 0));
         }
         return max === 0 ? [0, 1] : [0, max * 1.05];
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [chart, ratioMetrics.join(',')]);
+    }, [chart, yFitRows, ratioMetrics.join(',')]);
     const ratioDomain = useMemo(() => scaleDomain(ratioBase, yZoom), [ratioBase, yZoom]);
 
     // Sidebar Key Levels card: one plain "Gamma Flip" row, same as every
@@ -1504,9 +1545,9 @@ export const GexView: React.FC<GexViewProps> = ({
                                 <button
                                     type="button"
                                     onClick={resetZoom}
-                                    disabled={xZoom == null && yZoom === 1}
+                                    disabled={sameRange(xZoom, defaultView) && yZoom === 1}
                                                                     aria-label={tr('gex.zoom.resetH')}
-                                    className={ZOOM_BTN + (xZoom == null && yZoom === 1 ? ' opacity-40' : '')}
+                                    className={ZOOM_BTN + (sameRange(xZoom, defaultView) && yZoom === 1 ? ' opacity-40' : '')}
                                 >
                                     <ZoomIcon kind="reset" />
                                 </button>

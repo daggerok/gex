@@ -64,7 +64,7 @@ async function main(): Promise<void> {
 
         // two fingers apart zoom in around the middle, together zoom out again
         const mid = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.45 };
-        assert.equal(await zoom(), null, 'the chart starts at the full range');
+        assert.ok(await zoom(), 'the chart starts at the spot view (the default view), not at the full range');
         await touch('touchStart', [{ x: mid.x - 40, y: mid.y, id: 0 }, { x: mid.x + 40, y: mid.y, id: 1 }]);
         for (const d of [60, 90, 120, 150]) await touch('touchMove', [{ x: mid.x - d, y: mid.y, id: 0 }, { x: mid.x + d, y: mid.y, id: 1 }]);
         await touch('touchEnd', []);
@@ -90,7 +90,7 @@ async function main(): Promise<void> {
         await touch('touchEnd', []);
         await page.waitForTimeout(500);
         const panned = (await zoom())!;
-        assert.ok(panned[0] > before[0] && Math.abs(panned[1] - panned[0] - (before[1] - before[0])) < 1e-6, 'one finger drags the zoomed chart, the width stays');
+        assert.ok(panned[0] > before[0] && Math.abs(panned[1] - panned[0] - (before[1] - before[0])) < 1e-6, `one finger drags the zoomed chart, the width stays (before ${before}, after ${panned}, first pinch ${zoomed}, wider ${wider})`);
 
         // ---- Chart tab ----
         await page.getByRole('button', { name: 'Chart' }).first().click();

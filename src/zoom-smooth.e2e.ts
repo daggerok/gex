@@ -42,7 +42,8 @@ async function main(): Promise<void> {
     try {
         const { page, errors } = await openQqq(browser, site.url, 'no-preference');
         const dom = () => zoomSettled(page);
-        const plotPx = async () => (await page.locator('.recharts-xAxis .recharts-cartesian-axis-line').first().boundingBox())?.width ?? 0;
+        // the same measure as the app (getBoundingClientRect); Playwright's boundingBox of this SVG line reads 1 px wider (837 against 836)
+        const plotPx = () => page.locator('.recharts-xAxis .recharts-cartesian-axis-line').first().evaluate((el) => el.getBoundingClientRect().width);
         const barPx = async () => Number(await page.locator('[data-bar-px]').first().getAttribute('data-bar-px'));
         const barWidths = () => page.locator('.recharts-bar-rectangle path').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
         const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
