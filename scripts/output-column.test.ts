@@ -3,24 +3,27 @@
 import { describe, expect, test } from "bun:test";
 import { columnWriter, OUTPUT_REPO_COLUMN, outputColumns, outputWithColumn, wantsColumn } from "./output-column";
 
+const sp = (n: number) => " ".repeat(n);
+const C = `gex${sp(13)}`;
+
 describe("repo column", () => {
-    test("the column is [gex] padded to 14, like the ETF brands and Stocks", () => {
-        expect(OUTPUT_REPO_COLUMN).toBe("[gex           ] ");
+    test("the column is gex padded to 14 and two spaces, no brackets, like the ETF brands and Stocks", () => {
+        expect(OUTPUT_REPO_COLUMN).toBe(C);
     });
 
     test("every line gets the column once, an empty line the bare column", () => {
-        expect(outputWithColumn("[ done      ] ok\n\nnext")).toBe("[gex           ] [           ]        done      ok\n[gex           ]\n[gex           ] [           ]                  next");
-        expect(outputWithColumn("[gex           ] [    3/25   ] SPY    updated")).toBe("[gex           ] [    3/25   ] SPY    updated");
+        expect(outputWithColumn("[ done      ] ok\n\nnext")).toBe(`${C}${sp(18)}done      ok\ngex\n${C}${sp(28)}next`);
+        expect(outputWithColumn(`${C}   3/25    SPY    updated`)).toBe(`${C}   3/25    SPY    updated`);
         expect(outputWithColumn("plain", "")).toBe("plain");
     });
 
-    test("outputColumns: counter and blank tag pass, word tag becomes status, plain text gets a blank tag", () => {
-        expect(outputColumns("[   25/51   ] TROW   updated   cap")).toBe("[   25/51   ] TROW   updated   cap");
-        expect(outputColumns("[           ]        done      x")).toBe("[           ]        done      x");
-        expect(outputColumns("[ done      ] 10 funds")).toBe("[           ]        done      10 funds");
-        expect(outputColumns("hello")).toBe("[           ]                  hello");
-        const once = outputColumns("[ catalog   ] a");
-        expect(outputColumns(once)).toBe(once);
+    test("outputColumns: brackets go, counter keeps its slash column, word tags become status, no tag gets blank columns", () => {
+        expect(outputColumns("[   25/51   ] TROW   updated   cap")).toBe("  25/51    TROW   updated   cap");
+        expect(outputColumns("[ 3053/7118 ] X")).toBe("3053/7118  X");
+        expect(outputColumns("[           ]        x")).toBe(`${sp(18)}x`);
+        expect(outputColumns("[ done      ] 10 funds")).toBe(`${sp(18)}done      10 funds`);
+        expect(outputColumns("hello")).toBe(`${sp(28)}hello`);
+        expect(outputColumns("[main 1a2b3c4] msg")).toBe(`${sp(28)}[main 1a2b3c4] msg`);
     });
 
     test("a child's chunks are written as whole lines with the column", () => {
@@ -31,9 +34,7 @@ describe("repo column", () => {
         w.write("  updated\n[    2/2  ");
         w.write("  ] QQQ    unchanged\ntail");
         w.end();
-        expect(out.join("")).toBe(
-            "[gex           ] [    1/2    ] SPY    updated\n[gex           ] [    2/2    ] QQQ    unchanged\n[gex           ] [           ]                  tail\n",
-        );
+        expect(out.join("")).toBe(`${C}   1/2     SPY    updated\n${C}   2/2     QQQ    unchanged\n${C}${sp(28)}tail\n`);
     });
 
     test("no column: chunks pass through untouched", () => {
