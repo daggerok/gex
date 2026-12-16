@@ -62,6 +62,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - A sidebar with the Cursor card, the totals (Total Net GEX with its regime, total gamma, open interest, volume, put/call) and the Levels table
 - A Values table under the chart shows each metric at every level
 - Smooth zoom and pan on the strike axis with buttons, wheel, trackpad pinch, drag and keys: every step is a share of what is in view and glides, the zoom follows the cursor, remembered per ticker
+- Vertical zoom with the up and down arrows of the zoom row: every bar and the AG line grow or shrink together from the zero line, Reset sets the height back
 
 **Chart tab**
 - Daily candles with the same levels as price lines
@@ -139,6 +140,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - Боковая панель с карточкой Cursor, итогами (Total Net GEX с режимом, общая гамма, открытый интерес, объём, put/call) и таблицей Levels
 - Таблица Values под графиком показывает каждую метрику на каждом уровне
 - Плавный масштаб и сдвиг по оси страйков кнопками, колесом, щипком на трекпаде, перетаскиванием и клавишами: каждый шаг это доля видимого диапазона с плавным переходом, масштаб идёт за курсором, запоминается по тикеру
+- Вертикальный масштаб стрелками вверх и вниз в ряду масштаба: все столбцы и линия AG растут или уменьшаются вместе от нулевой линии, Reset возвращает высоту
 
 **Вкладка Chart**
 - Дневные свечи с теми же уровнями линиями цены

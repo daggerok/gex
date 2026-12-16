@@ -12,6 +12,7 @@ import { levelTableRows } from '../level-rows';
 import { useLevelsValuesSync } from '../use-levels-values-sync';
 import { ToolbarRow } from '../components/ToolbarRow';
 import { canPanRange, chartKeyAction, panRangeBy, pinchRange, recordEscape, RESET_ALL_EVENT, strikeTicks } from '../zoom-pan';
+import { scaleDomain, stepYZoom, Y_ZOOM_MIN } from '../y-zoom';
 import { isWheelNotch, panByViewShare, PAN_VIEW_SHARE, RESET_ANIM_MS, wheelZoomFactor, ZOOM_ANIM_MS, ZOOM_STEP_FACTOR, zoomAround, zoomByFactor } from '../zoom-smooth';
 import { useRangeMotion } from '../use-range-motion';
 import { prefersReducedMotion } from '../reduced-motion';
@@ -585,6 +586,9 @@ export const GexView: React.FC<GexViewProps> = ({
     // THIS symbol is restored instead - see the effect below), so a stale
     // window never outlives the data it was drawn against.
     const [xZoom, setXZoom] = useState<[number, number] | null>(null);
+    // Vertical zoom factor of every Y axis (src/y-zoom.ts); 1 = the default view. Kept for this visit only, Reset sets it back
+    const [yZoom, setYZoom] = useState(1);
+    useEffect(() => { setYZoom(1); }, [symbol]);
     // Every write of the strike range goes through `motion` (glides, gesture frames, instant jumps), never setXZoom directly
     const motion = useRangeMotion(setXZoom);
     // Last row the chart tooltip showed, kept so the tooltip can fade out on it (see the Tooltip below).
@@ -672,6 +676,7 @@ export const GexView: React.FC<GexViewProps> = ({
         persistZoom({ xZoom: next });
     };
     const resetZoom = () => {
+        setYZoom(1);
         if (!chart) { motion.flush(null); persistZoom({ xZoom: null }); return; }
         if (goalZoom() !== null) zoomTo(null, RESET_ANIM_MS);
     };
@@ -1114,10 +1119,11 @@ export const GexView: React.FC<GexViewProps> = ({
     // selection keeps its zero baseline
     const yDomain = useMemo((): [number, number] => {
         const plotH = chartBoxH - layout.margin.top - layout.margin.bottom - layout.xAxisHeight;
-        if (!layout.strikesCaption || yBase[0] >= 0 || plotH <= 4 * STRIKES_CAPTION_H) return yBase;
+        const zoomed = scaleDomain(yBase, yZoom);
+        if (!layout.strikesCaption || yBase[0] >= 0 || plotH <= 4 * STRIKES_CAPTION_H) return zoomed;
         const f = (STRIKES_CAPTION_H + 6) / plotH;
-        return [yBase[1] - (yBase[1] - yBase[0]) / (1 - f), yBase[1]];
-    }, [yBase, chartBoxH, layout]);
+        return [zoomed[1] - (zoomed[1] - zoomed[0]) / (1 - f), zoomed[1]];
+    }, [yBase, yZoom, chartBoxH, layout]);
     // Signed formatting once the domain can actually go negative - true
     // whenever netGex is selected, or any put metric (now also negative) is.
     const yTickFormatter = (v: number) => (layout.compact ? fmtAxisShort(v, yBase[0] < 0) : yBase[0] < 0 ? fmtSignedCompact(v) : fmtCompact(v));
@@ -1185,7 +1191,7 @@ export const GexView: React.FC<GexViewProps> = ({
         if (max === 0) return [0, 1];
         return [0, max * 1.05];
     }, [chart]);
-    const agDomain = agBase;
+    const agDomain = useMemo(() => scaleDomain(agBase, yZoom), [agBase, yZoom]);
     const agTickFormatter = (v: number) => (layout.compact ? fmtAxisShort(v) : fmtCompact(v));
 
     // ---- OI / Volume counts axis (shared by the four metrics) ---------------
@@ -1208,7 +1214,7 @@ export const GexView: React.FC<GexViewProps> = ({
         return [-(negMax * 1.05), posMax * 1.05];
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chart, countMetrics.join(',')]);
-    const cntDomain = cntBase;
+    const cntDomain = useMemo(() => scaleDomain(cntBase, yZoom), [cntBase, yZoom]);
     const cntTickFormatter = (v: number) => (layout.compact ? fmtAxisShort(v, cntBase[0] < 0) : cntBase[0] < 0 ? fmtSignedCompact(v) : fmtCompact(v));
 
     // ---- Put/call ratio axis: [0, max plotted ratio] (plotted values are capped at RATIO_PLOT_CAP) ----
@@ -1221,7 +1227,7 @@ export const GexView: React.FC<GexViewProps> = ({
         return max === 0 ? [0, 1] : [0, max * 1.05];
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chart, ratioMetrics.join(',')]);
-    const ratioDomain = ratioBase;
+    const ratioDomain = useMemo(() => scaleDomain(ratioBase, yZoom), [ratioBase, yZoom]);
 
     // Sidebar Key Levels card: one plain "Gamma Flip" row, same as every
     // other non-optional level (maxNetGex/minNetGex/maxPain) - not `optional`,
@@ -1492,19 +1498,21 @@ export const GexView: React.FC<GexViewProps> = ({
                                     <ZoomIcon kind="left" />
                                 </button>
                             </Tip>
+                            <Tip text={tr('gex.zoom.yOut')}><button type="button" onClick={() => setYZoom((k) => stepYZoom(k, 'out'))} disabled={yZoom <= Y_ZOOM_MIN} data-y-zoom="out" aria-label={tr('gex.zoom.yOut')} className={ZOOM_BTN + (yZoom <= Y_ZOOM_MIN ? ' opacity-40' : '')}><ZoomIcon kind="down" /></button></Tip>
                             <Tip text={tr('gex.zoom.xOut')}><button type="button" onClick={() => zoomX('out')} aria-label={tr('gex.zoom.xOut')} className={ZOOM_BTN}><ZoomIcon kind="minus" /></button></Tip>
                             <Tip text={tr('gex.zoom.resetH')}>
                                 <button
                                     type="button"
                                     onClick={resetZoom}
-                                    disabled={xZoom == null}
+                                    disabled={xZoom == null && yZoom === 1}
                                                                     aria-label={tr('gex.zoom.resetH')}
-                                    className={ZOOM_BTN + (xZoom == null ? ' opacity-40' : '')}
+                                    className={ZOOM_BTN + (xZoom == null && yZoom === 1 ? ' opacity-40' : '')}
                                 >
                                     <ZoomIcon kind="reset" />
                                 </button>
                             </Tip>
                             <Tip text={tr('gex.zoom.xIn')}><button type="button" onClick={() => zoomX('in')} aria-label={tr('gex.zoom.xIn')} className={ZOOM_BTN}><ZoomIcon kind="plus" /></button></Tip>
+                            <Tip text={tr('gex.zoom.yIn')}><button type="button" onClick={() => setYZoom((k) => stepYZoom(k, 'in'))} data-y-zoom="in" aria-label={tr('gex.zoom.yIn')} className={ZOOM_BTN}><ZoomIcon kind="up" /></button></Tip>
                             <Tip text={tr('gex.zoom.panRight')}>
                                 <button
                                     type="button"
