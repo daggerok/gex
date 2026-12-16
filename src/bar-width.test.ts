@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 /// <reference types="node" />
 import { describe, expect, test } from 'bun:test';
-import { barRect, barWidthPx, strikeSteps, typicalStrikeStep } from './bar-width';
+import { barRect, barWidthPx, typicalStrikeStep } from './bar-width';
 
 describe('typicalStrikeStep', () => {
     const cases: Array<[number[], number | null]> = [
@@ -53,33 +53,5 @@ describe('barRect', () => {
     test('centred on the place recharts gave', () => {
         expect(barRect(100, 3, 17)).toEqual({ x: 93, width: 17 });
         expect(barRect(100, 3, null)).toEqual({ x: 100, width: 3 });
-    });
-});
-
-describe('strikeSteps', () => {
-    const steps = (strikes: number[]) => Array.from(strikeSteps(strikes).entries());
-    test('SPY 2026-12-16: 5 apart on the left, 1 apart on the right, the joint gets the smaller gap', () => {
-        expect(steps([675, 680, 685, 688, 689, 690])).toEqual([[675, 5], [680, 5], [685, 3], [688, 1], [689, 1], [690, 1]]);
-    });
-    test('an adjusted strike (QQQ 604.78 beside 605) keeps the regular step for both of the pair', () => {
-        expect(steps([603, 604, 604.78, 605, 606])).toEqual([[603, 1], [604, 1], [604.78, 1], [605, 1], [606, 1]]);
-    });
-    test('a sparse region next to a twin keeps its folded gap', () => {
-        expect(steps([590, 594.78, 595, 600, 605])).toEqual([[590, 5], [594.78, 5], [595, 5], [600, 5], [605, 5]]);
-    });
-    test('duplicates are ignored, the ends have one neighbour', () => {
-        expect(steps([10, 10, 12, 13])).toEqual([[10, 2], [12, 1], [13, 1]]);
-    });
-    test('no step with fewer than two strikes', () => {
-        expect(steps([5])).toEqual([]);
-        expect(steps([])).toEqual([]);
-    });
-    test('neighbouring bars never overlap: each fills 0.9 of a step that is at most the gap to either neighbour', () => {
-        const strikes = [640, 645, 650, 685, 688, 689, 690, 695];
-        const m = strikeSteps(strikes);
-        for (let i = 1; i < strikes.length; i++) {
-            const half = (m.get(strikes[i - 1])! + m.get(strikes[i])!) * 0.45;
-            expect(half).toBeLessThanOrEqual(strikes[i] - strikes[i - 1] + 1e-9);
-        }
     });
 });

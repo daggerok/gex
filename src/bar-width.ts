@@ -19,43 +19,12 @@ const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
  * twins keep their smallest gap. Null when there are fewer than two distinct strikes.
  */
 export function typicalStrikeStep(strikes: readonly number[]): number | null {
-    const { g, twin, work } = foldGaps(strikes);
-    let best = Infinity;
-    for (let i = 0; i < g.length; i++) if (!twin[i]) best = Math.min(best, work[i]);
-    return Number.isFinite(best) ? round6(best) : null;
-}
-
-/**
- * The step of every strike (sorted ascending): the smaller of the effective gaps to its neighbours (the gap to the one
- * neighbour at either end), with twin gaps folded the same way as in typicalStrikeStep. Where strikes are 5 apart a bar may
- * be 5 times wider than where they are 1 apart, and two neighbours never overlap (each bar fills at most 0.9 of its own
- * step, a step is never larger than the gap to a neighbour). Both strikes of a twin pair get the step of the gap beside them.
- * A strike with no regular gap beside it gets the typical step; an empty map for fewer than two distinct strikes.
- */
-export function strikeSteps(strikes: readonly number[]): Map<number, number> {
-    const { u, g, twin, work } = foldGaps(strikes);
-    const out = new Map<number, number>();
-    const typical = typicalStrikeStep(strikes);
-    if (typical === null) return out;
-    for (let i = 0; i < u.length; i++) {
-        let best = Infinity;
-        if (i > 0 && !twin[i - 1]) best = Math.min(best, work[i - 1]);
-        if (i < g.length && !twin[i]) best = Math.min(best, work[i]);
-        out.set(u[i], Number.isFinite(best) ? round6(best) : typical);
-    }
-    return out;
-}
-
-/** The distinct strikes `u`, the gaps `g` between them, which gaps are twins and the gaps with every twin added to its smaller neighbour. */
-function foldGaps(strikes: readonly number[]): { u: number[]; g: number[]; twin: boolean[]; work: number[] } {
-    const u: number[] = [];
     const g: number[] = [];
-    for (const s of strikes) {
-        if (u.length === 0) { u.push(s); continue; }
-        const d = round6(s - u[u.length - 1]);
-        if (d > 0) { u.push(s); g.push(d); }
+    for (let i = 1; i < strikes.length; i++) {
+        const d = round6(strikes[i] - strikes[i - 1]);
+        if (d > 0) g.push(d);
     }
-    if (g.length === 0) return { u, g, twin: [], work: [] };
+    if (g.length === 0) return null;
     const twin = g.map((d, i) => {
         const left = i > 0 ? g[i - 1] : undefined;
         const right = i < g.length - 1 ? g[i + 1] : undefined;
@@ -71,7 +40,9 @@ function foldGaps(strikes: readonly number[]): { u: number[]; g: number[]; twin:
         if (l !== undefined && (r === undefined || l <= r)) { work[i - 1] += g[i]; got[i - 1] = true; }
         else if (r !== undefined) { work[i + 1] += g[i]; got[i + 1] = true; }
     }
-    return { u, g, twin, work };
+    let best = Infinity;
+    for (let i = 0; i < g.length; i++) if (!twin[i]) best = Math.min(best, work[i]);
+    return Number.isFinite(best) ? round6(best) : null;
 }
 
 /** Width of one bar in px: the regular strike `step` minus the free share, at the current zoom (`domain` drawn over
