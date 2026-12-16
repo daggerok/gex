@@ -121,6 +121,9 @@ async function main(): Promise<void> {
         await tab('GEX');
         assert.equal(await page.locator('[data-levels-card] [data-opex-row="opex:low"]').count(), 1, 'the OPEX low row');
         assert.equal(await page.locator('[data-levels-card] [data-opex-row="opex:high"]').count(), 1, 'the OPEX high row');
+        // the chart opens on the spot view (+-2.3%): zoom out to the whole range so the OPEX lines are in view
+        for (let i = 0; i < 25; i++) await page.getByRole('button', { name: 'Horizontal Zoom Out', exact: true }).click();
+        await page.waitForTimeout(600);
         assert.ok((await gexLines(LOW_COLOR)) >= 1 && (await gexLines(HIGH_COLOR)) >= 1, 'an OPEX low and an OPEX high line on the GEX chart');
         await lowChip.click();
         await page.waitForTimeout(400);

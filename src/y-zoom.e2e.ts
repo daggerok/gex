@@ -43,13 +43,20 @@ async function main(): Promise<void> {
         const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
         const settle = () => page.waitForTimeout(50);
 
+        // the spot view (the default view and the Reset target): Y fitted to the bars of the window
+        await page.waitForTimeout(700);
+        const spotBase = await heights();
+        // wider than the spot view the Y axes are fitted to all strikes (spot-view.ts fitRows), as the bars below assume
+        await click('Horizontal Zoom Out');
+        await click('Horizontal Zoom Out');
+        await page.waitForTimeout(700);
         const base = await heights();
         assert.ok(base.size > 10, 'the chart has bars');
         const big = [...base].filter(([, h]) => h > 4);
         assert.ok(big.length > 5, 'enough bars with a visible height');
-        const check = (now: Map<number, number>, factor: number, what: string) => {
+        const check = (now: Map<number, number>, factor: number, what: string, from: Array<[number, number]> = big) => {
             let seen = 0;
-            for (const [x, h] of big) {
+            for (const [x, h] of from) {
                 const n = now.get(x);
                 if (n === undefined) continue; // this bar left the plot
                 // the tallest bars reach the edge of the plot when zoomed in and are cut there (the 5% headroom of the
@@ -71,8 +78,9 @@ async function main(): Promise<void> {
         check(await heights(), 1 / Y_ZOOM_STEP, 'zoom out');
 
         await click('Reset Horizontal Zoom');
-        await settle();
-        check(await heights(), 1, 'reset');
+        await page.waitForTimeout(1000); // Reset glides back to the spot view
+        // Reset goes back to the spot view with Y at 1, the bars are those of the first read
+        check(await heights(), 1, 'reset', [...spotBase].filter(([, h]) => h > 4));
         assert.deepEqual(errors, [], 'no page errors');
         console.log(`    y-zoom e2e: ${big.length} bars, in x${Y_ZOOM_STEP}, out x${(1 / Y_ZOOM_STEP).toFixed(2)}, reset back`);
     } finally {
