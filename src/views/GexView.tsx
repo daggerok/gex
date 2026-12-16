@@ -15,7 +15,7 @@ import { canPanRange, chartKeyAction, panRangeBy, pinchRange, recordEscape, RESE
 import { isWheelNotch, panByViewShare, PAN_VIEW_SHARE, RESET_ANIM_MS, wheelZoomFactor, ZOOM_ANIM_MS, ZOOM_STEP_FACTOR, zoomAround, zoomByFactor } from '../zoom-smooth';
 import { useRangeMotion } from '../use-range-motion';
 import { prefersReducedMotion } from '../reduced-motion';
-import { barWidthPx, strikeSteps, typicalStrikeStep } from '../bar-width';
+import { barWidthPx, typicalStrikeStep } from '../bar-width';
 import { netGexBarShape } from '../components/NetGexBar';
 import { AXIS_NEUTRAL, countAxisColor, netGexAxisColor, ratioAxisColor } from '../axis-colors';
 import { FadePresence } from '../components/FadePresence';
@@ -453,8 +453,7 @@ export const GexView: React.FC<GexViewProps> = ({
         }));
         // strikeStep: the regular gap between strikes (typicalStrikeStep, an adjusted strike like QQQ 604.78 does not count):
         // the bar width, the domain padding, the Zero GEX band, and 4 of them are the zoom-in floor
-        // steps: the step of each strike (strikeSteps), so a bar is as wide as the room its own neighbours leave
-        return { rows, domain: [minK - pad, maxK + pad] as [number, number], strikeStep: pad, steps: strikeSteps(visible.map((p) => p.strike)) };
+        return { rows, domain: [minK - pad, maxK + pad] as [number, number], strikeStep: pad };
     }, [profile, effSpot, metrics, gexView]);
 
     // ---- Multi-metric selection --------------------------------------------
@@ -605,6 +604,7 @@ export const GexView: React.FC<GexViewProps> = ({
         motion.flush(zoomFor(loadChartZooms(), symbol));
         setDragStart(null);
         setDragEnd(null);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [zoomResetKey]);
     // A narrow chart with no saved zoom opens on the strikes around the spot (spotWindow): the whole chain in 250 px
     // is one spike. Once per ticker and expiration choice and never saved, so the reset button still shows everything
@@ -615,6 +615,7 @@ export const GexView: React.FC<GexViewProps> = ({
         if (zoomFor(loadChartZooms(), symbol)) return;
         const win = spotWindow(chart.rows.map((r) => r.strike), effSpot, layout.defaultStrikes);
         if (win) motion.flush(win);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [zoomResetKey, chart, layout.compact]);
 
     // Persist is called EXPLICITLY from each user-driven mutation below
@@ -1105,6 +1106,7 @@ export const GexView: React.FC<GexViewProps> = ({
         const padPos = posMax > 0 ? posMax * 0.05 : 0;
         const padNeg = negMax > 0 ? negMax * 0.05 : 0;
         return [-(negMax + padNeg), posMax + padPos];
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chart, hasNetGex]);
 
     // The lowest negative bar must not reach the "Strikes" caption inside the plot: extend the bottom of the domain so
@@ -1151,15 +1153,10 @@ export const GexView: React.FC<GexViewProps> = ({
     }, [chart, yBase[0], yBase[1], chartBoxH, layout]);
     // Two level labels closer than this many px print over each other (wide: rotated 45 degrees, 12 px between text
     // lines; phone: vertical text one font size wide)
-    // Net GEX bars: 0.9 of each strike's own step at the current zoom (bar-width.ts strikeSteps), drawn by our own shape, so an
-    // adjusted strike no longer thins every bar, bars are wider where strikes are further apart, and the width follows the zoom
+    // Net GEX bars: 0.7 of the REGULAR strike step at the current zoom (bar-width.ts), drawn by our own shape, so an adjusted
+    // strike in view no longer thins every bar and the width follows the zoom continuously
     const barPx = chart ? barWidthPx(chart.strikeStep, xDomain, plotPx) : null;
-    const stepOf = chart?.steps;
-    const regularStep = chart?.strikeStep;
-    const barShape = useMemo(
-        () => netGexBarShape((strike) => (regularStep === undefined ? null : barWidthPx(stepOf?.get(strike) ?? regularStep, [xDomain[0], xDomain[1]], plotPx))),
-        [stepOf, regularStep, xDomain[0], xDomain[1], plotPx],
-    );
+    const barShape = useMemo(() => netGexBarShape(barPx), [barPx]);
     const labelGap = plotPx > 0 ? (layout.levelLabelMinGapPx * (xDomain[1] - xDomain[0])) / plotPx : 0;
     // X axis labels: real strikes of the chain only (SPX 7810, 7815, never the 7805.4 of a nice-number axis), as many as fit
     // at about 70 px each (a "7,645" label is ~40 px wide), at most 20
@@ -1209,6 +1206,7 @@ export const GexView: React.FC<GexViewProps> = ({
         }
         if (posMax === 0 && negMax === 0) return [0, 1];
         return [-(negMax * 1.05), posMax * 1.05];
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chart, countMetrics.join(',')]);
     const cntDomain = cntBase;
     const cntTickFormatter = (v: number) => (layout.compact ? fmtAxisShort(v, cntBase[0] < 0) : cntBase[0] < 0 ? fmtSignedCompact(v) : fmtCompact(v));
@@ -1221,6 +1219,7 @@ export const GexView: React.FC<GexViewProps> = ({
             for (const m of ratioMetrics) max = Math.max(max, ((row as Record<string, number | null>)[`${m}Plot`] ?? 0));
         }
         return max === 0 ? [0, 1] : [0, max * 1.05];
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chart, ratioMetrics.join(',')]);
     const ratioDomain = ratioBase;
 
