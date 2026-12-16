@@ -31,43 +31,43 @@ async function main(): Promise<void> {
         await page.waitForTimeout(2500);
         await page.getByRole('button', { name: 'GEX' }).first().click();
         await page.locator('.recharts-bar-rectangle path').first().waitFor({ timeout: 15000 });
-        const read = () => page.locator('.recharts-bar-rectangle path').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
-        // recharts animates the bars after a domain change: read again until two reads 150 ms apart agree
-        const heights = async () => {
-            let prev = await read();
-            for (let i = 0; i < 40; i++) {
-                await page.waitForTimeout(150);
-                const cur = await read();
-                if (cur.length === prev.length && cur.every((h, j) => Math.abs(h - prev[j]) < 0.5)) return cur;
-                prev = cur;
-            }
-            throw new Error('the bars never stopped moving');
-        };
+        // A bar is identified by its centre x on screen, not by its place in the DOM: bars that get too small can leave the
+        // DOM and shift every index after them
+        const read = () => page.locator('.recharts-bar-rectangle path').evaluateAll((els) => els.map((e) => {
+            const r = e.getBoundingClientRect();
+            return [Math.round(r.x + r.width / 2), r.height] as [number, number];
+        }));
+        const heights = async (): Promise<Map<number, number>> => new Map(await read());
         const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
         const settle = () => page.waitForTimeout(50);
 
         const base = await heights();
-        assert.ok(base.length > 10, 'the chart has bars');
-        const big = base.map((h, i) => [h, i] as const).filter(([h]) => h > 4);
+        assert.ok(base.size > 10, 'the chart has bars');
+        const big = [...base].filter(([, h]) => h > 4);
         assert.ok(big.length > 5, 'enough bars with a visible height');
+        const check = (now: Map<number, number>, factor: number, what: string) => {
+            let seen = 0;
+            for (const [x, h] of big) {
+                const n = now.get(x);
+                if (n === undefined) continue; // this bar left the plot
+                seen++;
+                assert.ok(rel(n, h * factor) < 0.03, `${what}: bar at x=${x} ${h} -> ${n}, expected x${factor}`);
+            }
+            assert.ok(seen > 5, `${what}: enough bars compared (${seen})`);
+        };
 
         await click('Vertical Zoom In');
         await settle();
-        const zin = await heights();
-        for (const [h, i] of big) assert.ok(rel(zin[i], h * Y_ZOOM_STEP) < 0.03, `bar ${i} grows by ${Y_ZOOM_STEP}: ${h} -> ${zin[i]}`);
-        const [a, b] = [big[0], big[big.length - 1]];
-        assert.ok(rel(zin[a[1]] / zin[b[1]], a[0] / b[0]) < 0.03, 'two bars keep their proportion');
+        check(await heights(), Y_ZOOM_STEP, 'zoom in');
 
         await click('Vertical Zoom Out');
         await click('Vertical Zoom Out');
         await settle();
-        const zout = await heights();
-        for (const [h, i] of big) assert.ok(rel(zout[i], h / Y_ZOOM_STEP) < 0.03, `bar ${i} shrinks by ${Y_ZOOM_STEP}: ${h} -> ${zout[i]}`);
+        check(await heights(), 1 / Y_ZOOM_STEP, 'zoom out');
 
         await click('Reset Horizontal Zoom');
         await settle();
-        const reset = await heights();
-        for (const [h, i] of big) assert.ok(rel(reset[i], h) < 0.03, `bar ${i} is back at ${h}: ${reset[i]}`);
+        check(await heights(), 1, 'reset');
         assert.deepEqual(errors, [], 'no page errors');
         console.log(`    y-zoom e2e: ${big.length} bars, in x${Y_ZOOM_STEP}, out x${(1 / Y_ZOOM_STEP).toFixed(2)}, reset back`);
     } finally {
