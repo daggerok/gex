@@ -8,7 +8,7 @@ import { Y_ZOOM_STEP } from './y-zoom';
 // ============================================================================
 // Browser check of the vertical zoom buttons of the GEX chart: the arrow up (Vertical Zoom In) grows every bar by the
 // same factor 1.25, the arrow down (Vertical Zoom Out) shrinks them, bars keep their proportions, Reset brings the
-// default height back. Run: `bun run test:e2e y-zoom`.
+// default height back, and a drag moves the vertically zoomed chart up and down. Run: `bun run test:e2e y-zoom`.
 // ============================================================================
 
 // bars taller than this after a zoom in can touch the plot edge (the plot above the zero line is about 60 px at 1400 x 900)
@@ -52,7 +52,7 @@ async function main(): Promise<void> {
         await page.waitForTimeout(700);
         const base = await heights();
         assert.ok(base.size > 10, 'the chart has bars');
-        const big = [...base].filter(([, h]) => h > 4);
+        const big = Array.from(base).filter(([, h]) => h > 4);
         assert.ok(big.length > 5, 'enough bars with a visible height');
         const check = (now: Map<number, number>, factor: number, what: string, from: Array<[number, number]> = big) => {
             let seen = 0;
@@ -72,6 +72,42 @@ async function main(): Promise<void> {
         await settle();
         check(await heights(), Y_ZOOM_STEP, 'zoom in');
 
+        // Zoomed in vertically, a plain drag up or down moves every bar by the same pixels (owner 2026-12-16), Escape during
+        // a drag puts it back
+        const tops = () => page.locator('.recharts-bar-rectangle path').evaluateAll((els) => els.map((e) => {
+            const r = e.getBoundingClientRect();
+            return [Math.round(r.x + r.width / 2), r.y] as [number, number];
+        })).then((a) => new Map(a));
+        const grid = await page.locator('.recharts-cartesian-grid').first().boundingBox();
+        assert.ok(grid, 'the plot is on the page');
+        const before = await tops();
+        const dragBy = async (dy: number, escape = false) => {
+            const x = grid.x + grid.width / 2;
+            const y = grid.y + grid.height / 2;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            for (let i = 1; i <= 5; i++) await page.mouse.move(x, y + (dy * i) / 5);
+            if (escape) await page.keyboard.press('Escape');
+            await page.mouse.up();
+            await settle();
+        };
+        const moved = (now: Map<number, number>, dy: number, what: string) => {
+            let seen = 0;
+            before.forEach((y, x) => {
+                const n = now.get(x);
+                if (n === undefined || y < grid.y + 2 || n < grid.y + 2) return; // left the plot or cut at its top
+                seen++;
+                assert.ok(Math.abs(n - y - dy) < 2, `${what}: bar at x=${x} top ${y} -> ${n}, expected ${dy} px`);
+            });
+            assert.ok(seen > 5, `${what}: enough bars compared (${seen})`);
+        };
+        await dragBy(-30);
+        moved(await tops(), -30, 'drag up');
+        await dragBy(30);
+        moved(await tops(), 0, 'drag back down');
+        await dragBy(-30, true);
+        moved(await tops(), 0, 'Escape during a drag');
+
         await click('Vertical Zoom Out');
         await click('Vertical Zoom Out');
         await settle();
@@ -80,7 +116,7 @@ async function main(): Promise<void> {
         await click('Reset Horizontal Zoom');
         await page.waitForTimeout(1000); // Reset glides back to the spot view
         // Reset goes back to the spot view with Y at 1, the bars are those of the first read
-        check(await heights(), 1, 'reset', [...spotBase].filter(([, h]) => h > 4));
+        check(await heights(), 1, 'reset', Array.from(spotBase).filter(([, h]) => h > 4));
         assert.deepEqual(errors, [], 'no page errors');
         console.log(`    y-zoom e2e: ${big.length} bars, in x${Y_ZOOM_STEP}, out x${(1 / Y_ZOOM_STEP).toFixed(2)}, reset back`);
     } finally {

@@ -63,7 +63,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - A Values table under the chart shows each metric at every level
 - Smooth zoom and pan on the strike axis with buttons, wheel, trackpad pinch, drag and keys: every step is a share of what is in view and glides, the zoom follows the cursor, remembered per ticker
 - The chart opens on the spot view: the spot price in the middle, about 2.3% of the spot each side, the height fitted to the biggest bar in view; Reset returns to it, zooming out shows all strikes
-- Vertical zoom with the up and down arrows of the zoom row: every bar and the AG line grow or shrink together from the zero line, Reset sets the height back
+- Vertical zoom with the up and down arrows of the zoom row: every bar and the AG line grow or shrink together, Reset sets the height back; once zoomed in, dragging the chart moves it up and down too
 
 **Chart tab**
 - Daily candles with the same levels as price lines
@@ -142,7 +142,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - Таблица Values под графиком показывает каждую метрику на каждом уровне
 - Плавный масштаб и сдвиг по оси страйков кнопками, колесом, щипком на трекпаде, перетаскиванием и клавишами: каждый шаг это доля видимого диапазона с плавным переходом, масштаб идёт за курсором, запоминается по тикеру
 - График открывается на виде со спотом: цена спота посередине, около 2,3% от спота в каждую сторону, высота по самому большому столбцу в окне; Reset возвращает этот вид, отдаление показывает все страйки
-- Вертикальный масштаб стрелками вверх и вниз в ряду масштаба: все столбцы и линия AG растут или уменьшаются вместе от нулевой линии, Reset возвращает высоту
+- Вертикальный масштаб стрелками вверх и вниз в ряду масштаба: все столбцы и линия AG растут или уменьшаются вместе, Reset возвращает высоту; при увеличении график можно тянуть вверх и вниз
 
 **Вкладка Chart**
 - Дневные свечи с теми же уровнями линиями цены
