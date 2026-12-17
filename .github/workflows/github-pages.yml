@@ -20,10 +20,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  # Build and upload are one job, the deploy another with `needs: build` (the documented Pages shape): deploy-pages
+  # started in the same job right after the upload sometimes listed 0 artifacts and failed (3 of 8 runs on 2026-12-16)
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout latest default branch
@@ -61,6 +60,14 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: './dist'
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
