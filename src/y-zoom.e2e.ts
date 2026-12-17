@@ -40,7 +40,7 @@ async function main(): Promise<void> {
             return [Math.round(r.x + r.width / 2), r.height] as [number, number];
         }));
         const heights = async (): Promise<Map<number, number>> => new Map(await read());
-        const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+        const click = (name: string, shift = false) => page.getByRole('button', { name, exact: true }).click({ modifiers: shift ? ['Shift'] : [] });
         const settle = () => page.waitForTimeout(50);
 
         // the spot view (the default view and the Reset target): Y fitted to the bars of the window
@@ -68,7 +68,7 @@ async function main(): Promise<void> {
             assert.ok(seen > 5, `${what}: enough bars compared (${seen})`);
         };
 
-        await click('Vertical Zoom In');
+        await click('Horizontal Zoom In', true);
         await settle();
         check(await heights(), Y_ZOOM_STEP, 'zoom in');
 
@@ -108,8 +108,29 @@ async function main(): Promise<void> {
         await dragBy(-30, true);
         moved(await tops(), 0, 'Escape during a drag');
 
-        await click('Vertical Zoom Out');
-        await click('Vertical Zoom Out');
+        // the Down button moves the chart down by at most a fifth of the plot (less where the data range ends), every bar by the
+        // same pixels, and Shift + Up puts it back (Up and Shift + Up move it the other way)
+        await click('Move Down');
+        await settle();
+        const afterDown = await tops();
+        let seenDown = 0;
+        let shift0: number | null = null;
+        before.forEach((y, x) => {
+            const n = afterDown.get(x);
+            if (n === undefined || y < grid.y + 2 || n < grid.y + 2) return;
+            seenDown++;
+            const d = n - y;
+            shift0 ??= d;
+            assert.ok(Math.abs(d - shift0) < 2, `Move Down: bar at x=${x} moved ${d} px, the first moved ${shift0}`);
+        });
+        assert.ok(seenDown > 5, `Move Down: enough bars compared (${seenDown})`);
+        assert.ok(shift0 !== null && shift0 > 0 && shift0 <= grid.height * 0.2 + 2, `Move Down: moved ${shift0} px down`);
+        await page.keyboard.press('Shift+ArrowUp');
+        await settle();
+        moved(await tops(), 0, 'Shift + Up puts it back');
+
+        await click('Horizontal Zoom Out', true);
+        await click('Horizontal Zoom Out', true);
         await settle();
         check(await heights(), 1 / Y_ZOOM_STEP, 'zoom out');
 

@@ -2,6 +2,8 @@
 // domain divided by k, so every bar and the AG line grow by k together and keep their proportions; k = 1 is the default view
 export const Y_ZOOM_STEP = 1.25;
 export const Y_ZOOM_MIN = 0.5;
+/** One press of the vertical move buttons and keys, in visible heights */
+export const Y_PAN_STEP = 0.2;
 export const Y_ZOOM_MAX = 16;
 
 /** One step of the vertical zoom: `in` multiplies the factor by 1.25, `out` divides it, kept inside the limits */
