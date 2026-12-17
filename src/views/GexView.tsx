@@ -12,7 +12,7 @@ import { levelTableRows } from '../level-rows';
 import { useLevelsValuesSync } from '../use-levels-values-sync';
 import { ToolbarRow } from '../components/ToolbarRow';
 import { canPanRange, chartKeyAction, panRangeBy, pinchRange, recordEscape, RESET_ALL_EVENT, strikeTicks } from '../zoom-pan';
-import { clampYPan, panScaledDomain, scaleDomain, stepYZoom, yPanLimits, zoomYKeepCenter, Y_ZOOM_MIN } from '../y-zoom';
+import { clampYPan, panScaledDomain, scaleDomain, stepYZoom, yPanLimits, zoomYKeepCenter, Y_PAN_STEP, Y_ZOOM_MIN } from '../y-zoom';
 import { isWheelNotch, panByViewShare, PAN_VIEW_SHARE, RESET_ANIM_MS, wheelZoomFactor, ZOOM_ANIM_MS, ZOOM_STEP_FACTOR, zoomAround, zoomByFactor } from '../zoom-smooth';
 import { useRangeMotion } from '../use-range-motion';
 import { prefersReducedMotion } from '../reduced-motion';
@@ -745,7 +745,12 @@ export const GexView: React.FC<GexViewProps> = ({
         if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
         const action = chartKeyAction(e);
         if (!action) return;
-        if (action === 'panLeft' || action === 'panRight') {
+        if (action === 'panUp' || action === 'panDown') {
+            const dir = action === 'panUp' ? -1 : 1;
+            if (!canPanY(dir)) return; // not zoomed in vertically or at the edge: leave the key alone
+            e.preventDefault();
+            panY(dir);
+        } else if (action === 'panLeft' || action === 'panRight') {
             if (!goalZoom()) return; // nothing to move at the full range, leave the key alone
             e.preventDefault();
             panX(action === 'panLeft' ? -1 : 1);
@@ -1291,6 +1296,15 @@ export const GexView: React.FC<GexViewProps> = ({
         setYZoom(k2);
         setYPan(first ? clampYPan(zoomYKeepCenter(yPanEff, yZoom, k2, first), yLimits(k2)) : 0);
     };
+    /** One step of the Up and Down buttons and Shift + Up / Down: the chart moves by a fifth of the plot height (dir -1 up, 1 down) */
+    const panY = (dir: -1 | 1) => {
+        const lim = yLimits(yZoom);
+        setYPan(clampYPan(yPanEff + dir * Y_PAN_STEP, lim));
+    };
+    const canPanY = (dir: -1 | 1) => {
+        const lim = yLimits(yZoom);
+        return dir < 0 ? yPanEff > lim[0] + 1e-9 : yPanEff < lim[1] - 1e-9;
+    };
     const agDomain = useMemo(() => panScaledDomain(agBase, yZoom, yPanEff), [agBase, yZoom, yPanEff]);
     const cntDomain = useMemo(() => panScaledDomain(cntBase, yZoom, yPanEff), [cntBase, yZoom, yPanEff]);
     const ratioDomain = useMemo(() => panScaledDomain(ratioBase, yZoom, yPanEff), [ratioBase, yZoom, yPanEff]);
@@ -1577,8 +1591,8 @@ export const GexView: React.FC<GexViewProps> = ({
                                     <ZoomIcon kind="left" />
                                 </button>
                             </Tip>
-                            <Tip text={tr('gex.zoom.yOut')}><button type="button" onClick={() => stepY('out')} disabled={yZoom <= Y_ZOOM_MIN} data-y-zoom="out" aria-label={tr('gex.zoom.yOut')} className={ZOOM_BTN + (yZoom <= Y_ZOOM_MIN ? ' opacity-40' : '')}><ZoomIcon kind="down" /></button></Tip>
-                            <Tip text={tr('gex.zoom.xOut')}><button type="button" onClick={() => zoomX('out')} aria-label={tr('gex.zoom.xOut')} className={ZOOM_BTN}><ZoomIcon kind="minus" /></button></Tip>
+                            <Tip text={tr('gex.zoom.panDown')}><button type="button" onClick={() => panY(1)} disabled={!canPanY(1)} data-y-pan="down" aria-label={tr('gex.zoom.panDown')} className={ZOOM_BTN + (!canPanY(1) ? ' opacity-40' : '')}><ZoomIcon kind="down" /></button></Tip>
+                            <Tip text={tr('gex.zoom.xOut') + tr('gex.zoom.shiftY')}><button type="button" onClick={(e) => (e.shiftKey ? stepY('out') : zoomX('out'))} aria-label={tr('gex.zoom.xOut')} className={ZOOM_BTN}><ZoomIcon kind="minus" /></button></Tip>
                             <Tip text={tr('gex.zoom.resetH')}>
                                 <button
                                     type="button"
@@ -1590,8 +1604,8 @@ export const GexView: React.FC<GexViewProps> = ({
                                     <ZoomIcon kind="reset" />
                                 </button>
                             </Tip>
-                            <Tip text={tr('gex.zoom.xIn')}><button type="button" onClick={() => zoomX('in')} aria-label={tr('gex.zoom.xIn')} className={ZOOM_BTN}><ZoomIcon kind="plus" /></button></Tip>
-                            <Tip text={tr('gex.zoom.yIn')}><button type="button" onClick={() => stepY('in')} data-y-zoom="in" aria-label={tr('gex.zoom.yIn')} className={ZOOM_BTN}><ZoomIcon kind="up" /></button></Tip>
+                            <Tip text={tr('gex.zoom.xIn') + tr('gex.zoom.shiftY')}><button type="button" onClick={(e) => (e.shiftKey ? stepY('in') : zoomX('in'))} aria-label={tr('gex.zoom.xIn')} className={ZOOM_BTN}><ZoomIcon kind="plus" /></button></Tip>
+                            <Tip text={tr('gex.zoom.panUp')}><button type="button" onClick={() => panY(-1)} disabled={!canPanY(-1)} data-y-pan="up" aria-label={tr('gex.zoom.panUp')} className={ZOOM_BTN + (!canPanY(-1) ? ' opacity-40' : '')}><ZoomIcon kind="up" /></button></Tip>
                             <Tip text={tr('gex.zoom.panRight')}>
                                 <button
                                     type="button"

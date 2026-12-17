@@ -18,11 +18,13 @@ export function panRangeBy(range: [number, number], base: [number, number], shif
     return [a + s, b + s];
 }
 
-export type ChartKeyAction = 'panLeft' | 'panRight' | 'zoomIn' | 'zoomOut';
+export type ChartKeyAction = 'panLeft' | 'panRight' | 'panUp' | 'panDown' | 'zoomIn' | 'zoomOut';
 
 /** What a key press does on the GEX chart. Plain Left / Right move the chart like the arrow buttons,
  *  plain Up zooms in and Down zooms out (like TradingView).
- *  With Ctrl, Alt (Option) or Shift held, Right and Up zoom in, Left and Down zoom out. The + (or =)
+ *  With Shift alone the arrows move the chart: Left and Right as without Shift, Up and Down move it up and down
+ *  (owner 2026-12-16).
+ *  With Ctrl, Alt (Option) or Shift held, Right and Up zoom in, Left and Down zoom out (Shift alone aside, see above). The + (or =)
  *  key zooms in and the - (or _) key zooms out, like the plus and minus buttons, unless Cmd, Ctrl or
  *  Alt is held: those are the browser's page zoom. Cmd (Meta) is otherwise left alone too:
  *  Cmd+Left / Right is the browser's back and forward. Anything else is not ours (null). */
@@ -34,6 +36,12 @@ export function chartKeyAction(e: { key: string; ctrlKey: boolean; altKey: boole
     }
     const modified = e.ctrlKey || e.altKey || e.shiftKey;
     if (!modified) return e.key === 'ArrowLeft' ? 'panLeft' : e.key === 'ArrowRight' ? 'panRight' : e.key === 'ArrowUp' ? 'zoomIn' : e.key === 'ArrowDown' ? 'zoomOut' : null;
+    if (e.shiftKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'ArrowUp') return 'panUp';
+        if (e.key === 'ArrowDown') return 'panDown';
+        if (e.key === 'ArrowLeft') return 'panLeft';
+        if (e.key === 'ArrowRight') return 'panRight';
+    }
     if (e.key === 'ArrowRight' || e.key === 'ArrowUp') return 'zoomIn';
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') return 'zoomOut';
     return null;

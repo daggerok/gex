@@ -1549,9 +1549,21 @@ const App: React.FC = () => {
     // Levels, zoom). Works on every tab.
     const resetExpirationsRef = useRef(resetExpirations);
     resetExpirationsRef.current = resetExpirations;
+    // R reloads the open ticker (the same load as Enter in the ticker field), not while typing, with a modifier or in a backtest
+    const reloadRef = useRef<() => void>(() => {});
+    reloadRef.current = () => {
+        const symbol = loadedSymbolRef.current;
+        if (symbol && !asOf && !lastSourceKey.current.startsWith('asof:')) void getDates(symbol);
+    };
     useEffect(() => {
         let run: number[] = [];
         const onKey = (e: KeyboardEvent) => {
+            if ((e.key === 'r' || e.key === 'R') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.defaultPrevented) {
+                const t = e.target as HTMLElement | null;
+                if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+                reloadRef.current();
+                return;
+            }
             if (e.key !== 'Escape' || e.repeat) return;
             const el = e.target as HTMLElement | null;
             if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) { run = []; return; }

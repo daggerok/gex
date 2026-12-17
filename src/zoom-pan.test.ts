@@ -38,11 +38,19 @@ describe('chartKeyAction', () => {
     expect(chartKeyAction(k('a'))).toBeNull();
   });
 
-  test('with Ctrl, Alt or Shift: Right and Up zoom in, Left and Down zoom out', () => {
-    for (const mod of ['ctrlKey', 'altKey', 'shiftKey'] as const) {
+  test('Shift + arrows move the chart: Left and Right as plain, Up and Down vertically', () => {
+    expect(chartKeyAction(k('ArrowLeft', { shiftKey: true }))).toBe('panLeft');
+    expect(chartKeyAction(k('ArrowRight', { shiftKey: true }))).toBe('panRight');
+    expect(chartKeyAction(k('ArrowUp', { shiftKey: true }))).toBe('panUp');
+    expect(chartKeyAction(k('ArrowDown', { shiftKey: true }))).toBe('panDown');
+    expect(chartKeyAction(k('ArrowUp', { shiftKey: true, ctrlKey: true }))).toBe('zoomIn');
+  });
+
+  test('with Ctrl or Alt: Right and Up zoom in, Left and Down zoom out', () => {
+    for (const mod of ['ctrlKey', 'altKey'] as const) {
       expect(chartKeyAction(k('ArrowRight', { [mod]: true }))).toBe('zoomIn');
-      expect(chartKeyAction(k('ArrowUp', { [mod]: true }))).toBe('zoomIn');
       expect(chartKeyAction(k('ArrowLeft', { [mod]: true }))).toBe('zoomOut');
+      expect(chartKeyAction(k('ArrowUp', { [mod]: true }))).toBe('zoomIn');
       expect(chartKeyAction(k('ArrowDown', { [mod]: true }))).toBe('zoomOut');
     }
     expect(chartKeyAction(k('Enter', { shiftKey: true }))).toBeNull();
