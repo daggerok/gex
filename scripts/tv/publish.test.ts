@@ -72,6 +72,34 @@ describe('the files of a round', () => {
         expect(readStamps(api)).toEqual({ SPY: later.toISOString() });
     });
 
+    test('futures: a file per root in api/futures, never in the index or the stamps; the other roots stay', () => {
+        put(join(api, 'futures', 'NQ.json'), text('NQ', BEFORE, 1));
+        copy('futures', 'ES', ROUND, 2);
+        copy('futures', 'NQ', BEFORE, 9);
+        expect(publish()).toEqual({ tickers: ['/ES'], files: 1 });
+        expect(site('futures/ES.json')).toBe(text('ES', ROUND, 2));
+        expect(site('futures/NQ.json')).toBe(text('NQ', BEFORE, 1));
+        expect(existsSync(join(api, 'tradingview.json'))).toBe(false);
+        expect(existsSync(join(api, 'options', 'ES.json'))).toBe(false);
+        expect(JSON.parse(site('options/index.json')).files).toEqual(['QQQ', 'SPY']);
+        expect(publish()).toEqual({ tickers: ['/ES'], files: 0 });
+    });
+
+    test('TradingView, then Cboe, then TradingView: each run changes only its own tickers', () => {
+        put(join(api, 'options', 'TSLA.json'), text('TSLA', BEFORE, 1));
+        copy('options', 'SPY', ROUND, 2);
+        copy('futures', 'ES', ROUND, 2);
+        publish();
+        // the Cboe run writes the files it was asked for, here SPY and QQQ
+        put(join(api, 'options', 'SPY.json'), text('SPY', '2026-12-23T10:05:00-05:00', 3));
+        put(join(api, 'options', 'QQQ.json'), text('QQQ', '2026-12-23T10:05:00-05:00', 3));
+        const second = '2026-12-23T10:10:00-05:00';
+        copy('options', 'SPY', second, 4);
+        expect(publish(new Date('2026-12-23T15:10:10Z'), new Date('2026-12-23T15:10:00Z'))).toEqual({ tickers: ['SPY'], files: 1 });
+        const values = ['options/SPY', 'options/QQQ', 'options/TSLA', 'futures/ES'].map((f) => JSON.parse(site(`${f}.json`)).value);
+        expect(values).toEqual([4, 3, 1, 2]);
+    });
+
     test('a round that brought nothing writes nothing', () => {
         copy('options', 'SPY', BEFORE, 7);
         expect(publish()).toEqual({ tickers: [], files: 0 });
@@ -136,15 +164,17 @@ describe('the other refreshes leave a published ticker alone for an hour', () =>
         spawnSync('cp', ['-R', join(REPO, 'scripts'), join(root, 'scripts')]);
         spawnSync('ln', ['-s', join(REPO, 'src'), join(root, 'src')]);
         spawnSync('ln', ['-s', join(REPO, 'node_modules'), join(root, 'node_modules')]);
-        const queued = (stamp: Date) => {
+        const queued = (stamp: Date, github = '1') => {
             put(join(api, 'tradingview.json'), JSON.stringify({ version: 1, tickers: { SPY: stamp.toISOString() } }));
-            const r = spawnSync('bun', [join(root, 'scripts', 'options-data.ts')], { env: { ...process.env, DEFAULT_TICKERS: 'SPY QQQ', TICKERS: '', DRY_RUN: '1' }, encoding: 'utf8' });
+            const r = spawnSync('bun', [join(root, 'scripts', 'options-data.ts')], { env: { ...process.env, DEFAULT_TICKERS: 'SPY QQQ', TICKERS: '/ES', DRY_RUN: '1', GITHUB_ACTIONS: github }, encoding: 'utf8' });
             expect(r.status).toBe(0);
             return r.stdout.split('\n').flatMap((l) => / dry run +\d+\/\d+ +\S+ +(\S+)$/.exec(l)?.[1] ?? []).sort();
         };
         // inside the weekend window every fresh file is skipped too, these files are from before it
         expect(queued(new Date())).toEqual(['QQQ']);
         expect(queued(new Date(Date.now() - HOLD_MS - 1000))).toEqual(['QQQ', 'SPY']);
+        // a Cboe run on the owner's machine right after a TradingView round refreshes what it was asked for, never a future
+        expect(queued(new Date(), '')).toEqual(['QQQ', 'SPY']);
     });
 });
 

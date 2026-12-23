@@ -610,7 +610,7 @@ export async function publishTradingView(p: Paths, since: Date, say: (s: string)
         ensureRunner(p, say);
         const round = publishRound({ api: join(p.runner, "api"), since, dist });
         if (!round.tickers.length) return "no ticker came in this round, nothing to publish";
-        const plan: JobPlan = { command: [], env: {}, commit: ["api/options", "api/charts", "api/cache.json", "api/tradingview.json"], message: "chore(data): refresh option chains [skip ci]", deploy: "pushed", discard: [] };
+        const plan: JobPlan = { command: [], env: {}, commit: ["api/options", "api/charts", "api/futures", "api/cache.json", "api/tradingview.json"], message: "chore(data): refresh option chains [skip ci]", deploy: "pushed", discard: [] };
         let pushed: ReturnType<typeof commitAndPush>;
         try {
             pushed = commitAndPush(p, plan, say, { squash });
@@ -1020,6 +1020,7 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
       --tradingview               partial only: the chains from your TradingView session (greeks, IV, bid, ask, price) and Yahoo (open interest, volume, last), no Cboe,
                                   for the local app only: written to dist/ of this checkout, never committed, pushed or deployed; fails when TradingView is not signed in
                                   (DEFAULT_TICKERS="TSLA PLTR": only these tickers; TICKERS="TSLA PLTR": these on top of the default list)
+                                  the futures /ES /NQ /YM /RTY are in the default list of this mode only (all values from TradingView); a run without it never asks for or changes them
       --publish                   with --tradingview only: after the round commit and push the tickers that came to the PUBLIC repository and deploy the site; for an hour after a
                                   ticker was last checked GitHub's own refreshes leave it alone (api/tradingview.json), then they take it back
       -p N, --parallel N          N tickers at the same time (CONCURRENCY=N, beats the job's own value)

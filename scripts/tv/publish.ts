@@ -12,15 +12,15 @@ import { dirname, join } from 'node:path';
 import { writeFileAtomic } from '../history-archive';
 import { classifyPayload, dateIso, DEFAULT_SYMBOLS, marketDay, planIndex, PyInt, pyJsonDumps, selectDefaultExpirations, todayDate, writeLatest, type Quote } from '../options-data';
 import { HOLD_FILE, HOLD_MS, isHeld, readStamps } from './hold';
-import { DIST_DIR, LOCAL_DIR, LOCAL_KINDS, updatedOf } from './local-files';
+import { DIST_DIR, FUTURES_KIND, LOCAL_DIR, LOCAL_KINDS, updatedOf } from './local-files';
 
 /** The stamps are written with new data, or alone when one is older than this: well before the hold ends. */
 export const STAMP_EVERY_MS = HOLD_MS / 3;
 
 export interface PublishResult {
-    /** tickers of the round, changed or not */
+    /** tickers of the round, changed or not; futures as `/ES` */
     tickers: string[];
-    /** option and chart files written into api/ */
+    /** option, chart and futures files written into api/ */
     files: number;
 }
 
@@ -32,12 +32,11 @@ export function publishRound(o: { api: string; since: Date; dist?: string; now?:
         const text = existsSync(path) ? readFileSync(path, 'utf8') : null;
         return text !== null && (updatedOf(text) ?? 0) >= since ? text : null;
     };
-    const optionsDir = join(copies, 'options');
-    const names = existsSync(optionsDir) ? readdirSync(optionsDir).filter((n) => n.endsWith('.json')).sort() : [];
+    const namesIn = (kind: string) => (existsSync(join(copies, kind)) ? readdirSync(join(copies, kind)).filter((n) => n.endsWith('.json')).sort() : []);
     const tickers: string[] = [];
     let files = 0;
-    for (const name of names) {
-        if (ofRound(join(optionsDir, name)) === null) continue; // failed in this round, or not asked: its published file stays
+    for (const name of namesIn('options')) {
+        if (ofRound(join(copies, 'options', name)) === null) continue; // failed in this round, or not asked: its published file stays
         tickers.push(name.slice(0, -'.json'.length));
         for (const kind of LOCAL_KINDS) {
             const came = ofRound(join(copies, kind, name));
@@ -51,7 +50,21 @@ export function publishRound(o: { api: string; since: Date; dist?: string; now?:
             files++;
         }
     }
-    if (!tickers.length) return { tickers, files };
+    // futures: a whole file per root, no index, no stamp (no other refresh writes api/futures)
+    const futures: string[] = [];
+    let futuresFiles = 0;
+    for (const name of namesIn(FUTURES_KIND)) {
+        const text = ofRound(join(copies, FUTURES_KIND, name));
+        if (text === null) continue;
+        futures.push(`/${name.slice(0, -'.json'.length)}`);
+        const target = join(o.api, FUTURES_KIND, name);
+        if (classifyPayload(existsSync(target) ? readFileSync(target, 'utf8') : null, text) === 'unchanged') continue;
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileAtomic(target, text);
+        futuresFiles++;
+    }
+    const result = { tickers: [...tickers, ...futures], files: files + futuresFiles };
+    if (!tickers.length) return result;
     if (files) {
         writeLatest(o.api, marketDay(now));
         indexTickers(o.api, tickers);
@@ -63,7 +76,7 @@ export function publishRound(o: { api: string; since: Date; dist?: string; now?:
         const next = Object.fromEntries([...kept, ...tickers.map((t): [string, string] => [t, now.toISOString()])].sort(([a], [b]) => (a < b ? -1 : 1)));
         writeFileAtomic(join(o.api, HOLD_FILE), `${JSON.stringify({ version: 1, tickers: next }, null, 2)}\n`);
     }
-    return { tickers, files };
+    return result;
 }
 
 /**

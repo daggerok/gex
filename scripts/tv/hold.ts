@@ -1,9 +1,9 @@
 /// <reference types="node" />
 /**
  * `api/tradingview.json`: which tickers the owner's machine published from its TradingView session, and when each was last
- * checked (`data:run partial --tradingview --publish`, owner 2026-12-23). While a stamp is younger than HOLD_MS every other
- * refresh of the option chains (GitHub's schedules, the refresh inside a Pages deploy, a local Cboe run) leaves that ticker
- * alone (scripts/options-data.ts), so the site keeps the published chain. The owner publishes only now and then: an hour after
+ * checked (`data:run partial --tradingview --publish`, owner 2026-12-23). While a stamp is younger than HOLD_MS GitHub's own
+ * refreshes of the option chains (the schedules, the refresh inside a Pages deploy) leave that ticker alone
+ * (scripts/options-data.ts), so the site keeps the published chain. A Cboe run started on the owner's machine is not held. The owner publishes only now and then: an hour after
  * the last round the stamps are old and the next refresh takes the tickers back, nothing has to be switched off by hand.
  */
 import { readFileSync } from 'node:fs';

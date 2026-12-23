@@ -19,22 +19,26 @@
  * A 429 or 403 ends the round and pauses the next ones (`rateLimitPauseMs`, kept in dist/tradingview/state.json).
  * A ticker is `updated` when its options or its chart differ from the copy of the previous round in dist/tradingview (the
  * `updated` stamp aside), else `unchanged`; its files are written either way, the app shows the time of the last check.
- * Tickers: DEFAULT_TICKERS and TICKERS like scripts/options-data.ts; `-l N` takes the first N.
+ * Tickers: DEFAULT_TICKERS and TICKERS like scripts/options-data.ts; `-l N` takes the first N. The futures /ES, /NQ, /YM and
+ * /RTY belong to the default list of this mode only (owner 2026-12-23), with an own DEFAULT_TICKERS they are read when named:
+ * one pass of the futures reader (futures.ts, all values from TradingView) after the other tickers, into
+ * `futures/<ROOT>.json` of the same two folders. What a round is not asked for keeps its file.
  */
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { futuresRoot } from '../../src/gex';
 import {
-    canonical, classifyPayload, dateIso, defaultSymbols, expirationRuleOn, fetchChartFile, isoWithOffset, marketDay, mid, PyInt, pyJsonDumps, resolveOptions,
+    canonical, classifyPayload, dateIso, defaultSymbols, expirationRuleOn, extraTickers, fetchChartFile, isoWithOffset, marketDay, mid, PyInt, pyJsonDumps, resolveOptions,
     rowsFromChain, selectDefaultExpirations, todayDate, universeRequest, YahooRateLimitError, YahooShapeError, type Payload, type Quote,
 } from '../options-data';
 import {
-    familiesOf, futuresPrice, isoDate, occSymbol, optionSymbol, QUOTE_FIELDS, scanGreeks, scanUnderlyings, TvRateLimitError, WS_BATCH,
+    DEFAULT_ROOTS, familiesOf, futuresPrice, isoDate, occSymbol, optionSymbol, QUOTE_FIELDS, scanGreeks, scanUnderlyings, TvRateLimitError, WS_BATCH,
     WS_BATCH_PAUSE_MS, WS_BATCH_TIMEOUT_MS, type Family, type QuoteValues, type ScanRow, type WantedOption,
 } from './chain';
 import { loadTvSession, redact, sleep, type TvSession } from './env';
-import { rateLimitPauseMs } from './futures';
+import { DEFAULT_REFRESH_MS, DEFAULT_WATCH_MS, FuturesWatcher, rateLimitPauseMs, type WatcherStatus } from './futures';
 import { underlyingCandidates } from './hybrid';
-import { DIST_DIR, LOCAL_DIR, saveLocal, writeLocal, type LocalKind } from './local-files';
+import { assertLocal, DIST_DIR, FUTURES_KIND, LOCAL_DIR, saveLocal, updatedOf, writeLocal, type LocalKind } from './local-files';
 import { fetchAuthToken, randomId, TvSocket } from './ws';
 
 /** Between the starts of two scanner requests. */
@@ -268,6 +272,10 @@ interface PauseState { hits: number; until: number }
 
 export interface RoundOptions {
     tickers: readonly string[];
+    /** futures roots read after the tickers, e.g. ES (api/futures/ES.json) */
+    futures?: readonly string[];
+    /** one pass of the futures reader (tests: a fake one) */
+    readFutures?: typeof readFuturesOnce;
     /** where dist/ is (tests: a folder outside the checkout) */
     dist?: string;
     session?: TvSession | null;
@@ -275,6 +283,33 @@ export interface RoundOptions {
     log?: (line: string) => void;
 }
 export interface RoundResult { updated: string[]; unchanged: string[]; failed: { ticker: string; why: string }[] }
+
+/**
+ * Tickers and futures roots of a round. The built-in list has the four index futures; an own DEFAULT_TICKERS has what it names,
+ * so a list of futures alone means no other ticker.
+ */
+export function roundTickers(env: Record<string, string | undefined>): { tickers: string[]; futures: string[] } {
+    const ownList = !!env.DEFAULT_TICKERS?.trim() || !!env.DEFAULT_TICKERS_FILE?.trim();
+    const futures: string[] = ownList ? [] : [...DEFAULT_ROOTS];
+    const rest: Record<string, string | undefined> = { ...env };
+    for (const key of ['DEFAULT_TICKERS', 'TICKERS', 'TICKER']) {
+        rest[key] = (env[key] ?? '').split(/[\s,]+/).filter((word) => {
+            const root = futuresRoot(word);
+            if (root && !futures.includes(root) && (key !== 'TICKER' || !env.TICKERS)) futures.push(root);
+            return !root;
+        }).join(' ');
+    }
+    const onlyFutures = !!env.DEFAULT_TICKERS?.trim() && !rest.DEFAULT_TICKERS?.trim();
+    const names = onlyFutures ? extraTickers(rest) : universeRequest(rest, []).fixed;
+    return { tickers: names.map((s) => canonical(s)), futures };
+}
+
+/** One pass over the roots with the reader of `bun run tv:futures --once`, written to `dir` and `distDir`. */
+async function readFuturesOnce(roots: readonly string[], dir: string, distDir: string, log: (line: string) => void): Promise<WatcherStatus> {
+    const watcher = new FuturesWatcher({ roots: [...roots], once: true, watchMs: DEFAULT_WATCH_MS, refreshMs: DEFAULT_REFRESH_MS, help: false }, { log }, { dir, distDir });
+    await watcher.runOnce();
+    return watcher.status;
+}
 
 /** One round. Throws when nothing can be asked: no session, a pause, another round running, TradingView not reachable. */
 export async function runRound(o: RoundOptions): Promise<RoundResult> {
@@ -307,94 +342,131 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
 
     let feed: Underlyings | null = null;
     try {
-        const auth = await fetchAuthToken(session);
-        if (auth.status === 429 || auth.status === 403) throw new Error(limited(`tradingview.com answered ${auth.status}`));
-        if (auth.status >= 400) throw new Error(`tradingview.com answered ${auth.status}`);
-        if (!auth.token || !auth.loggedIn) throw new Error('the TradingView session expired: log in to tradingview.com in Chrome, then run bun run tv:session');
-        feed = await Underlyings.open(session, auth.token, auth.isPro === true, o.tickers);
-        const underlyings = feed;
-
-        const byRule = new Set(expirationRuleOn() ? defaultSymbols().map((s) => canonical(s)) : []);
         const result: RoundResult = { updated: [], unchanged: [], failed: [] };
-        /** Writes the file, true when its data differs from the previous round: the copy in dist/tradingview, never dist/api, which the start of the app overwrites. */
-        const save = (kind: LocalKind, ticker: string, text: string): boolean => {
-            const copy = join(dist, LOCAL_DIR, kind, `${ticker}.json`);
-            const status = classifyPayload(existsSync(copy) ? readFileSync(copy, 'utf8') : null, text);
-            saveLocal(kind, ticker, text, dist);
-            return status !== 'unchanged';
-        };
-        let nextScanAt = 0;
-        const gate = async () => {
-            const wait = nextScanAt - Date.now();
-            if (wait > 0) await sleep(wait);
-            nextScanAt = Date.now() + (o.scanIntervalMs ?? SCAN_INTERVAL_MS);
-        };
-        // one ticker at a time on TradingView
-        let turn: Promise<unknown> = Promise.resolve();
-        const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
-            const mine = turn.then(fn);
-            turn = mine.catch(() => undefined);
-            return mine;
-        };
-        let tvFailures = 0;
-        const readScan = (names: string[], groups: WantedOption[][]) => exclusive(async () => {
-            if (stop) throw new Error(stop);
-            try {
-                const scan = new Map<string, ScanRow>();
-                for (const group of groups) {
-                    (await scanGreeks(names, group, session, { gate, timeoutMs: 30_000 })).forEach((row, key) => {
-                        const occ = occOfScanName(key);
-                        if (occ) scan.set(occ, row);
-                    });
-                }
-                tvFailures = 0;
-                return scan;
-            } catch (e) {
-                if (e instanceof TvRateLimitError) throw new Error(limited(e.message));
-                if (++tvFailures >= MAX_TV_FAILURES) stop = `TradingView failed ${tvFailures} times in a row`;
-                throw e;
-            }
-        });
+        if (o.tickers.length) {
+            const auth = await fetchAuthToken(session);
+            if (auth.status === 429 || auth.status === 403) throw new Error(limited(`tradingview.com answered ${auth.status}`));
+            if (auth.status >= 400) throw new Error(`tradingview.com answered ${auth.status}`);
+            if (!auth.token || !auth.loggedIn) throw new Error('the TradingView session expired: log in to tradingview.com in Chrome, then run bun run tv:session');
+            feed = await Underlyings.open(session, auth.token, auth.isPro === true, o.tickers);
+            const underlyings = feed;
 
-        let next = 0;
-        const worker = async () => {
-            while (next < o.tickers.length) {
-                const n = ++next;
-                const ticker = o.tickers[n - 1];
-                const tag = `[${String(n).padStart(5)}/${String(o.tickers.length).padEnd(5)}] ${ticker.padEnd(6)}`;
-                const started = Date.now();
-                let changed: boolean;
-                let detail: string;
+            const byRule = new Set(expirationRuleOn() ? defaultSymbols().map((s) => canonical(s)) : []);
+            /** Writes the file, true when its data differs from the previous round: the copy in dist/tradingview, never dist/api, which the start of the app overwrites. */
+            const save = (kind: LocalKind, ticker: string, text: string): boolean => {
+                const copy = join(dist, LOCAL_DIR, kind, `${ticker}.json`);
+                const status = classifyPayload(existsSync(copy) ? readFileSync(copy, 'utf8') : null, text);
+                saveLocal(kind, ticker, text, dist);
+                return status !== 'unchanged';
+            };
+            let nextScanAt = 0;
+            const gate = async () => {
+                const wait = nextScanAt - Date.now();
+                if (wait > 0) await sleep(wait);
+                nextScanAt = Date.now() + (o.scanIntervalMs ?? SCAN_INTERVAL_MS);
+            };
+            // one ticker at a time on TradingView
+            let turn: Promise<unknown> = Promise.resolve();
+            const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
+                const mine = turn.then(fn);
+                turn = mine.catch(() => undefined);
+                return mine;
+            };
+            let tvFailures = 0;
+            const readScan = (names: string[], groups: WantedOption[][]) => exclusive(async () => {
+                if (stop) throw new Error(stop);
                 try {
-                    if (stop) throw new Error(stop);
-                    const series = underlyings.find(ticker);
-                    const dates = localExpirations(series.families, new Date(), byRule.has(ticker));
-                    const groups = scanGroups(series.families, dates, new Date());
-                    const yahoo = await yahooRows(ticker, dates);
-                    const scan = await readScan(scanUnderlyings(series.name, series.families), groups);
-                    const now = underlyings.find(ticker);
-                    const built = localPayload({ symbol: ticker, wanted: groups.flat(), scan, yahoo, price: now.price, underlyingMode: now.mode, now: new Date() });
-                    changed = save('options', ticker, pyJsonDumps(built.payload));
-                    detail = `source=tradingview expirations=${built.payload.expirations.length} quotes=${built.payload.quotes.length} greeks=${built.withGamma} yahooOI=${built.withOi} yahooOnly=${built.yahooOnly} scans=${groups.length} in=${((Date.now() - started) / 1000).toFixed(1)}s`;
+                    const scan = new Map<string, ScanRow>();
+                    for (const group of groups) {
+                        (await scanGreeks(names, group, session, { gate, timeoutMs: 30_000 })).forEach((row, key) => {
+                            const occ = occOfScanName(key);
+                            if (occ) scan.set(occ, row);
+                        });
+                    }
+                    tvFailures = 0;
+                    return scan;
                 } catch (e) {
-                    const why = (e as Error).message;
-                    if (e instanceof YahooRateLimitError) stop = stop || 'Yahoo limited the requests';
-                    result.failed.push({ ticker, why });
+                    if (e instanceof TvRateLimitError) throw new Error(limited(e.message));
+                    if (++tvFailures >= MAX_TV_FAILURES) stop = `TradingView failed ${tvFailures} times in a row`;
+                    throw e;
+                }
+            });
+
+            let next = 0;
+            const worker = async () => {
+                while (next < o.tickers.length) {
+                    const n = ++next;
+                    const ticker = o.tickers[n - 1];
+                    const tag = `[${String(n).padStart(5)}/${String(o.tickers.length).padEnd(5)}] ${ticker.padEnd(6)}`;
+                    const started = Date.now();
+                    let changed: boolean;
+                    let detail: string;
+                    try {
+                        if (stop) throw new Error(stop);
+                        const series = underlyings.find(ticker);
+                        const dates = localExpirations(series.families, new Date(), byRule.has(ticker));
+                        const groups = scanGroups(series.families, dates, new Date());
+                        const yahoo = await yahooRows(ticker, dates);
+                        const scan = await readScan(scanUnderlyings(series.name, series.families), groups);
+                        const now = underlyings.find(ticker);
+                        const built = localPayload({ symbol: ticker, wanted: groups.flat(), scan, yahoo, price: now.price, underlyingMode: now.mode, now: new Date() });
+                        changed = save('options', ticker, pyJsonDumps(built.payload));
+                        detail = `source=tradingview expirations=${built.payload.expirations.length} quotes=${built.payload.quotes.length} greeks=${built.withGamma} yahooOI=${built.withOi} yahooOnly=${built.yahooOnly} scans=${groups.length} in=${((Date.now() - started) / 1000).toFixed(1)}s`;
+                    } catch (e) {
+                        const why = (e as Error).message;
+                        if (e instanceof YahooRateLimitError) stop = stop || 'Yahoo limited the requests';
+                        result.failed.push({ ticker, why });
+                        say(`${tag} failed     ${why}`);
+                        continue;
+                    }
+                    try {
+                        const chart = await fetchChartFile(ticker);
+                        if (chart) changed = save('charts', ticker, JSON.stringify(chart)) || changed;
+                    } catch (e) {
+                        say(`${tag} no chart   Yahoo: ${(e as Error).message} (the earlier candles stay)`);
+                    }
+                    const status = changed ? 'updated' : 'unchanged';
+                    result[status].push(ticker);
+                    say(`${tag} ${status.padEnd(9)}  ${detail}`);
+                }
+            };
+            await Promise.all(Array.from({ length: Math.min(YAHOO_WORKERS, o.tickers.length) }, worker));
+            feed.close();
+        }
+        if (o.futures?.length) {
+            const dir = join(dist, LOCAL_DIR, FUTURES_KIND);
+            const served = join(dist, 'api', FUTURES_KIND);
+            [dir, served].forEach((path) => assertLocal(path, dist));
+            const copyOf = (root: string) => {
+                const path = join(dir, `${root}.json`);
+                return existsSync(path) ? readFileSync(path, 'utf8') : null;
+            };
+            const before = new Map(o.futures.map((root) => [root, copyOf(root)]));
+            const from = Math.floor(Date.now() / 1000) * 1000;
+            let why = stop;
+            if (!why) {
+                try {
+                    const status = await (o.readFutures ?? readFuturesOnce)(o.futures, dir, served, (line) => say(`[           ] futures ${line}`));
+                    if (status.state === 'rate-limited') limited('TradingView futures');
+                    why = stop || (status.state === 'live' ? 'TradingView sent no complete chain' : status.message);
+                } catch (e) {
+                    why = (e as Error).message;
+                    if (/\b(429|403)\b|rate limited/.test(why)) limited('TradingView futures');
+                }
+            }
+            for (const root of o.futures) {
+                const text = copyOf(root);
+                const tag = `[           ] ${`/${root}`.padEnd(6)}`;
+                if (text === null || (updatedOf(text) ?? 0) < from) {
+                    result.failed.push({ ticker: `/${root}`, why });
                     say(`${tag} failed     ${why}`);
                     continue;
                 }
-                try {
-                    const chart = await fetchChartFile(ticker);
-                    if (chart) changed = save('charts', ticker, JSON.stringify(chart)) || changed;
-                } catch (e) {
-                    say(`${tag} no chart   Yahoo: ${(e as Error).message} (the earlier candles stay)`);
-                }
-                const status = changed ? 'updated' : 'unchanged';
-                result[status].push(ticker);
-                say(`${tag} ${status.padEnd(9)}  ${detail}`);
+                const status = classifyPayload(before.get(root) ?? null, text) === 'unchanged' ? 'unchanged' : 'updated';
+                result[status].push(`/${root}`);
+                say(`${tag} ${status.padEnd(9)}  source=tradingview`);
             }
-        };
-        await Promise.all(Array.from({ length: Math.min(YAHOO_WORKERS, o.tickers.length) }, worker));
+        }
         if (state.hits && result.updated.length + result.unchanged.length && !stop) writeLocal(statePath, JSON.stringify({ hits: 0, until: 0 }), dist);
         return result;
     } finally {
@@ -415,14 +487,16 @@ function alive(pid: number): boolean {
 async function main(): Promise<void> {
     if (process.env.GITHUB_ACTIONS || process.env.CI) throw new Error('the TradingView mode runs on the owner\'s machine only, never in CI');
     const limit = Number(process.env.MAX_FETCHES) || Infinity;
-    const tickers = universeRequest(process.env, []).fixed.map((s) => canonical(s)).slice(0, limit);
+    const asked = roundTickers(process.env);
+    const tickers = asked.tickers.slice(0, limit);
+    const futures = asked.futures.slice(0, Math.max(0, limit - tickers.length));
     setTimeout(() => {
         console.error(`TradingView round stopped: longer than ${ROUND_DEADLINE_MS / 60_000} minutes`);
         process.exit(1);
     }, ROUND_DEADLINE_MS).unref();
     const started = Date.now();
-    console.log(`TradingView, local only: ${tickers.length} ticker(s) -> dist/api/options (gitignored); greeks, IV, bid, ask and price from TradingView, open interest, volume and last from Yahoo, no Cboe`);
-    const r = await runRound({ tickers });
+    console.log(`TradingView, local only: ${tickers.length} ticker(s)${futures.length ? ` and ${futures.map((r) => `/${r}`).join(' ')}` : ''} -> dist/api (gitignored); greeks, IV, bid, ask and price from TradingView, open interest, volume and last from Yahoo, no Cboe`);
+    const r = await runRound({ tickers, futures });
     console.log(`TradingView round: ${r.updated.length} updated, ${r.unchanged.length} unchanged, ${r.failed.length} failed in ${((Date.now() - started) / 1000).toFixed(1)}s${r.failed.length ? `: ${r.failed.map((f) => f.ticker).join(' ')} keep their earlier file` : ''}`);
     if (r.failed.length) process.exitCode = 1;
 }

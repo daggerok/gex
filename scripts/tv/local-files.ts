@@ -22,6 +22,8 @@ export const DIST_DIR = join(REPO_ROOT, 'dist');
 export const LOCAL_DIR = 'tradingview';
 export const LOCAL_KINDS = ['options', 'charts'] as const;
 export type LocalKind = (typeof LOCAL_KINDS)[number];
+/** The futures chains, `futures/<ROOT>.json`: api/options/ES.json is the Eversource stock. */
+export const FUTURES_KIND = 'futures';
 
 const inside = (dir: string, path: string): boolean => {
     const rel = relative(dir, path);
@@ -64,7 +66,7 @@ export function updatedOf(text: string): number | null {
 /** Put back every copy that is newer than the served file (or whose served file is missing); the number put back. */
 export function restoreLocal(dist: string = DIST_DIR): number {
     let restored = 0;
-    for (const kind of LOCAL_KINDS) {
+    for (const kind of [...LOCAL_KINDS, FUTURES_KIND]) {
         const dir = join(dist, LOCAL_DIR, kind);
         if (!existsSync(dir)) continue;
         for (const name of readdirSync(dir).filter((n) => n.endsWith('.json'))) {

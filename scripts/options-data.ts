@@ -184,6 +184,7 @@
 
 /// <reference types="node" />
 import { archiveDay, pruneArchives, writeFileAtomic } from "./history-archive";
+import { futuresRoot } from "../src/gex";
 import { heldTickers } from "./tv/hold";
 import { marketDay as sharedMarketDay } from "../src/backtest/snapshot";
 import { outputPrefixConsole, wantsColumn } from "./output-column";
@@ -1462,8 +1463,10 @@ async function liveNasdaqUniverse(): Promise<string[]> {
 }
 
 /** A space or comma separated ticker list -> canonical, deduped symbols (empty for blank or unset). */
+const tickerWords = (raw: string | undefined): string[] => (raw ?? "").replaceAll(",", " ").split(/\s+/).filter((t) => t.trim());
+
 export function parseTickerList(raw: string | undefined): string[] {
-    return dedupe((raw ?? "").replaceAll(",", " ").split(/\s+/).filter((t) => t.trim()).map((t) => canonical(t)));
+    return dedupe(tickerWords(raw).filter((t) => !futuresRoot(t)).map((t) => canonical(t)));
 }
 
 /** Tickers the TICKERS (or TICKER) env adds on top of the default list, empty when unset or blank. */
@@ -1545,6 +1548,7 @@ export function defaultSymbols(env: Record<string, string | undefined> = process
  * `discover` (the `all` argument) appends the discovered auto-universe after them.
  */
 export function universeRequest(env: Record<string, string | undefined> = process.env, argv: string[] = runArgs(process.argv.slice(2))): { fixed: string[]; discover: boolean; source: string } {
+    if (tickerWords(env.DEFAULT_TICKERS).length && !parseTickerList(env.DEFAULT_TICKERS).length) throw new Error(`DEFAULT_TICKERS=${env.DEFAULT_TICKERS} names futures only: they come from TradingView (bun run data:run partial --tradingview), never from this script`);
     const defaults = defaultSymbols(env);
     const extra = extraTickers(env);
     const fixed = dedupe([...defaults, ...extra]);
@@ -1904,8 +1908,9 @@ export function selectRotation(universe: readonly string[], count: number, d: Ro
 
 function buildWorkQueue(universe: string[]): WorkQueue {
     const cached = cachedSymbols();
-    // published from the owner's TradingView session within the last hour: left alone like a fresh file (tv/hold.ts)
-    const held = heldTickers(dirname(DATA_DIR));
+    // published from the owner's TradingView session within the last hour: GitHub leaves it alone like a fresh file (tv/hold.ts);
+    // a run on the owner's machine was asked for, it refreshes what it was told to
+    const held = process.env.GITHUB_ACTIONS ? heldTickers(dirname(DATA_DIR)) : new Set<string>();
     if (held.size) console.log(`${outputLabel("held")} ${held.size} ticker(s) published from TradingView within the last hour, not fetched: ${[...held].join(" ")}`);
     const isFreshSym = (s: string) => (held.has(s) && cached.includes(s)) || isFresh(join(DATA_DIR, `${s}.json`));
     const updatedOf = (s: string) => fileUpdated(join(DATA_DIR, `${s}.json`));
