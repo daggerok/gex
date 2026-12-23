@@ -214,7 +214,7 @@ export function chainFromCacheFile(raw: string, j: any, where: string): ChainRes
         speed: num(q.speed),
         zomma: num(q.zomma),
         color: num(q.color),
-        greeksSource: q.greeksSource === 'cboe' || q.greeksSource === 'black-scholes' || q.greeksSource === 'marketdata' || q.greeksSource === 'dolthub'
+        greeksSource: q.greeksSource === 'cboe' || q.greeksSource === 'black-scholes' || q.greeksSource === 'marketdata' || q.greeksSource === 'dolthub' || q.greeksSource === 'tradingview'
             ? q.greeksSource
             : null,
         greeksMissingReason: q.greeksMissingReason == null ? null : String(q.greeksMissingReason),

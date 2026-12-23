@@ -551,6 +551,26 @@ export function runFlags(argv: readonly string[]): { limit?: number; parallel?: 
     return out;
 }
 
+/**
+ * `run partial --tradingview` (owner 2026-12-22): the chains from the owner's TradingView session for the local app only.
+ * The script writes into the gitignored dist/ of this checkout; the plan commits nothing and deploys nothing, whatever the
+ * other flags say. An error text for a job it does not fit. Pure.
+ */
+export function tradingViewPlan(job: Job, limit?: number): JobPlan | string {
+    if (job !== "partial") return `--tradingview works with the partial job only, not ${job}`;
+    return { command: ["bun", "scripts/tv/stocks.ts"], env: limit ? { MAX_FETCHES: String(limit) } : {}, commit: [], message: "", deploy: "never", discard: [] };
+}
+
+/** One TradingView round in this checkout: no runner, no git, no lock or record of the partial job. */
+async function runTradingView(plan: JobPlan, dryRun: boolean): Promise<Result> {
+    const say = (s: string) => console.log(`[ ${new Date().toISOString()} ] partial: ${s}`);
+    say(`start (TradingView, local only: nothing committed, pushed or deployed)${dryRun ? " (dry run)" : ""}: ${plan.command.join(" ")}`);
+    const code = dryRun ? 0 : await runLive(plan.command, dirname(__dirname), plan.env, null);
+    if (code === 0) say(dryRun ? "ok - dry run, nothing fetched" : "ok - TradingView data in dist/api/options, local only");
+    else say(`failed - ${plan.command.join(" ")} exited with ${code}`);
+    return code === 0 ? "ok" : "failed";
+}
+
 /** What a job runs, mirroring its workflow. Pure. */
 function workflowPlan(job: Job, o: PlanOptions): JobPlan {
     const keep = (k: string) => o.env[k] || "14";
@@ -928,6 +948,8 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
   bun run data:run <job>          run a job now with live output: partial | weekly | backup [tickers] | deps  (--dry-run: fetch nothing, commit nothing)
       -l N, --limit N             for tests: at most N tickers (MAX_FETCHES=N, CHART_MAX_FETCHES=N, ROTATE_STALE=0, beat the job's own values); commits and deploys nothing, then discards the data it wrote
       --no-push                   a manual run commits what it commits but pushes nothing, requests no deploy and keeps the commit in the runner (push it: git -C <runner> push origin HEAD:main); the next run refuses until it is pushed or dropped
+      --tradingview               partial only: the chains from your TradingView session (greeks, IV, bid, ask, price) and Yahoo (open interest, volume, last), no Cboe,
+                                  for the local app only: written to dist/ of this checkout, never committed, pushed or deployed; fails when TradingView is not signed in
       -p N, --parallel N          N tickers at the same time (CONCURRENCY=N, beats the job's own value)
       in gex -l and -p count tickers (options and charts)
       SQUASH_AFTER=N              env: after a push, N data commits in a row at the tip of main become one (default 10, 0 = never; from 16:30 New York time 2 are enough)
@@ -971,6 +993,12 @@ async function main(argv: string[]): Promise<void> {
         }
         const job = args[0] as Job;
         if (!JOBS.includes(job)) return fail(`unknown job '${args[0] ?? ""}'; one of ${JOBS.join(", ")} (bun run data:help)`);
+        if (has("--tradingview")) {
+            const plan = tradingViewPlan(job, shared.limit);
+            if (typeof plan === "string") return fail(plan);
+            if ((await runTradingView(plan, has("--dry-run"))) === "failed") process.exitCode = 1;
+            return;
+        }
         const r = await runJob(p, job, {
             dryRun: has("--dry-run"),
             scheduled: has("--scheduled"),

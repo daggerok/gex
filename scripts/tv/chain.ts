@@ -287,15 +287,17 @@ export function parseScan(json: unknown): Map<string, ScanRow> {
 /** A scanner answer that must stop requests for a while (429, or 403 = captcha or block). */
 export class TvRateLimitError extends Error {}
 
-/** POST the scanner once for `wanted`. Throws TvRateLimitError on 429 / 403, Error on anything else that is not ok. */
-export async function scanGreeks(front: string, wanted: readonly WantedOption[], session: TvSession | null): Promise<Map<string, ScanRow>> {
+/** POST the scanner once for `wanted` (`gate` is awaited before every page, `timeoutMs` ends a page that hangs). Throws TvRateLimitError on 429 / 403, Error on anything else that is not ok. */
+export async function scanGreeks(front: string, wanted: readonly WantedOption[], session: TvSession | null, opts: { gate?: () => Promise<void>; timeoutMs?: number } = {}): Promise<Map<string, ScanRow>> {
     const out = new Map<string, ScanRow>();
     if (!wanted.length) return out;
     const headers: Record<string, string> = { 'User-Agent': UA, 'Content-Type': 'application/json', Origin: 'https://www.tradingview.com', Referer: 'https://www.tradingview.com/' };
     if (session) headers.Cookie = cookieHeader(session);
     // pages of SCAN_PAGE rows (sorted by strike, so the pages do not overlap) until a short page
     for (let page = 0; page < SCAN_MAX_PAGES; page++) {
-        const res = await fetch(TV_SCAN.url, { method: 'POST', headers, body: JSON.stringify(scanBody(front, wanted, page * SCAN_PAGE)) });
+        await opts.gate?.();
+        const signal = opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined;
+        const res = await fetch(TV_SCAN.url, { method: 'POST', headers, body: JSON.stringify(scanBody(front, wanted, page * SCAN_PAGE)), signal });
         if (res.status === 429 || res.status === 403) throw new TvRateLimitError(`scanner answered ${res.status}`);
         const text = await res.text();
         if (!res.ok) throw new Error(`scanner ${res.status}: ${redact(text, session).slice(0, 200)}`);

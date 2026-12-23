@@ -1,0 +1,224 @@
+/// <reference types="node" />
+/// <reference types="bun" />
+// The local TradingView mode of the stock and index chains (stocks.ts, local-files.ts): a full round against a fake
+// TradingView and a fake Yahoo, where the files may go, and what a failure does. No real request, no real session.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { planJob, tradingViewPlan } from '../data-local';
+import { resetYahooSession, type Quote } from '../options-data';
+import { TV_SCAN, type Family, type ScanRow } from './chain';
+import { startFakeTv, type FakeTv } from './fake-tv';
+import { assertLocal, DIST_DIR, restoreLocal, saveLocal } from './local-files';
+import { localPayload, occOfScanName, runRound, scanGroups } from './stocks';
+import { TV_HTTP } from './ws';
+
+const REPO = join(__dirname, '..', '..');
+const SESSION = { sessionid: 'fake-session-value', sessionidSign: null };
+const real = { fetch: globalThis.fetch, chart: TV_HTTP.chartUrl, ws: TV_HTTP.wsUrl, pro: TV_HTTP.proWsUrl, scan: TV_SCAN.url };
+let dist = '';
+let tv: FakeTv;
+let hosts: string[] = [];
+let scanStatus = 0;
+let lines: string[] = [];
+
+const unix = (ymd: number) => Date.UTC(Math.floor(ymd / 10000), (Math.floor(ymd / 100) % 100) - 1, ymd % 100) / 1000;
+
+/** Yahoo: the dates of the fake chain, every strike from 95 to 105 with OI 10 (calls) and 20 (puts). */
+function yahoo(url: URL): Response {
+    if (url.pathname.includes('/v7/finance/options/')) {
+        const date = Number(url.searchParams.get('date')) || unix(tv.dates[0]);
+        const ymd = tv.dates.find((d) => unix(d) === date)!;
+        const row = (side: 'C' | 'P', strike: number) => ({ contractSymbol: `SPY${String(ymd).slice(2)}${side}${String(strike * 1000).padStart(8, '0')}`, strike, lastPrice: 1.5, volume: 3, openInterest: side === 'C' ? 10 : 20, bid: 99, ask: 99, impliedVolatility: 9 });
+        const strikes = Array.from({ length: 11 }, (_, i) => 95 + i);
+        return Response.json({ optionChain: { result: [{ expirationDates: tv.dates.map(unix), quote: {}, options: [{ calls: strikes.map((k) => row('C', k)), puts: strikes.map((k) => row('P', k)) }] }] } });
+    }
+    if (url.pathname.includes('/v8/finance/chart/')) {
+        return Response.json({ chart: { result: [{ meta: { gmtoffset: -18000 }, timestamp: [1, 2], indicators: { quote: [{ open: [1, 2], high: [1, 2], low: [1, 2], close: [1, 2], volume: [1, 2] }] } }] } });
+    }
+    return new Response('crumb', { headers: { 'set-cookie': 'a=b' } });
+}
+
+beforeEach(() => {
+    dist = join(mkdtempSync(join(tmpdir(), 'gex-tv-local-')), 'dist');
+    mkdirSync(dist);
+    tv = startFakeTv({ SPY: { continuous: 'NASDAQ:SPY', front: 'SPY', forward: 100, strikeStep: 1, families: ['SPY'], dates: 3 } });
+    TV_HTTP.chartUrl = tv.chartUrl;
+    TV_HTTP.wsUrl = TV_HTTP.proWsUrl = tv.wsUrl;
+    TV_SCAN.url = tv.scanUrl;
+    hosts = [];
+    lines = [];
+    scanStatus = 0;
+    resetYahooSession();
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        hosts.push(url.hostname);
+        if (url.hostname.endsWith('yahoo.com')) return yahoo(url);
+        if (url.hostname !== '127.0.0.1') throw new Error(`unexpected request to ${url.hostname}`);
+        if (scanStatus && url.pathname === '/scan') return new Response('no', { status: scanStatus });
+        return real.fetch(input as string, init);
+    }) as typeof fetch;
+});
+
+afterEach(() => {
+    globalThis.fetch = real.fetch;
+    TV_HTTP.chartUrl = real.chart;
+    TV_HTTP.wsUrl = real.ws;
+    TV_HTTP.proWsUrl = real.pro;
+    TV_SCAN.url = real.scan;
+    resetYahooSession();
+    tv.close();
+    rmSync(join(dist, '..'), { recursive: true, force: true });
+});
+
+const round = (over: Partial<Parameters<typeof runRound>[0]> = {}) => runRound({ tickers: ['SPY'], dist, session: SESSION, scanIntervalMs: 0, log: (l) => { lines.push(l); }, ...over });
+const served = () => JSON.parse(readFileSync(join(dist, 'api', 'options', 'SPY.json'), 'utf8')) as { underlyingPrice: number; expirations: string[]; quotes: Quote[]; greeks: { primarySource: string }; sources: Record<string, string> };
+
+describe('one round', () => {
+    test('greeks, IV, bid and ask from TradingView, open interest, volume and last from Yahoo, no Cboe', async () => {
+        const r = await round();
+        expect(r).toEqual({ ok: ['SPY'], failed: [] });
+        const file = served();
+        expect(file.underlyingPrice).toBe(100);
+        expect(file.expirations.length).toBe(3);
+        expect(file.quotes.length).toBe(3 * 21 * 2); // every listed strike, 90 to 110
+        const call = file.quotes.find((q) => q.strike === 100 && q.side === 'call')!;
+        expect(call.symbol).toMatch(/^SPY\d{6}C00100000$/);
+        expect(call).toMatchObject({ iv: 0.2, gamma: 0.001, openInterest: 10, volume: 3, last: 1.5, greeksSource: 'tradingview', greeksMissingReason: null });
+        expect(call.bid).toBeLessThan(5); // Yahoo said 99
+        // listed on TradingView, unknown to Yahoo: no open interest, never a made-up 0
+        expect(file.quotes.find((q) => q.strike === 90)!.openInterest).toBeNull();
+        expect(file.greeks.primarySource).toBe('tradingview');
+        expect(file.sources).toMatchObject({ quotes: 'tradingview', greeks: 'tradingview', openInterest: 'yahoo' });
+        expect(existsSync(join(dist, 'api', 'charts', 'SPY.json'))).toBe(true);
+        expect(hosts.filter((h) => h.includes('cboe'))).toEqual([]);
+        expect(lines.join('\n')).not.toContain(SESSION.sessionid);
+        expect(existsSync(join(dist, 'tradingview', 'run.lock'))).toBe(false);
+    });
+
+    test('no session or a signed-out one: an error, no Yahoo request, no file', async () => {
+        await expect(round({ session: null })).rejects.toThrow('no TradingView session');
+        TV_HTTP.chartUrl = tv.scanUrl.replace('/scan', '/nothing');
+        await expect(round()).rejects.toThrow('tradingview.com answered 404');
+        const anonymous = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('<html>sign in</html>') });
+        TV_HTTP.chartUrl = `http://127.0.0.1:${anonymous.port}/chart/`;
+        await expect(round()).rejects.toThrow('session expired');
+        await anonymous.stop(true);
+        expect(hosts.filter((h) => h.endsWith('yahoo.com'))).toEqual([]);
+        expect(existsSync(join(dist, 'api'))).toBe(false);
+    });
+
+    test('a 429 or 403 of the scanner ends the round and pauses the next one; the earlier file stays', async () => {
+        await round();
+        const before = readFileSync(join(dist, 'api', 'options', 'SPY.json'), 'utf8');
+        for (const status of [429, 403]) {
+            scanStatus = status;
+            hosts = [];
+            rmSync(join(dist, 'tradingview', 'state.json'), { force: true });
+            const r = await round({ tickers: ['SPY', 'SPY', 'SPY', 'SPY', 'SPY', 'SPY'] });
+            expect(r.ok).toEqual([]);
+            expect(r.failed[0].why).toContain('rate limited');
+            // the chart page and one scanner request
+            expect(hosts.filter((h) => h === '127.0.0.1').length).toBe(2);
+            hosts = [];
+            await expect(round()).rejects.toThrow('paused until');
+            expect(hosts).toEqual([]);
+        }
+        expect(readFileSync(join(dist, 'api', 'options', 'SPY.json'), 'utf8')).toBe(before);
+    });
+
+    test('a ticker TradingView does not list fails, the others are written', async () => {
+        const r = await round({ tickers: ['NOPE', 'SPY'] });
+        expect(r.ok).toEqual(['SPY']);
+        expect(r.failed).toEqual([{ ticker: 'NOPE', why: 'TradingView lists no options for it' }]);
+    });
+});
+
+describe('local only', () => {
+    test('nothing is written outside dist/ of the checkout', () => {
+        for (const bad of ['api/options/SPY.json', 'src/x.json', 'dist/../api/options/SPY.json', 'dist']) expect(() => assertLocal(join(REPO, bad))).toThrow('refused');
+        expect(() => assertLocal(join(REPO, 'api', 'options', 'SPY.json'), join(REPO, 'api'))).toThrow('refused');
+        expect(() => assertLocal(join(REPO, 'api', 'options', 'SPY.json'), REPO)).toThrow('refused');
+        expect(() => assertLocal(join(DIST_DIR, 'api', 'options', 'SPY.json'))).not.toThrow();
+        expect(() => saveLocal('options', '../SPY', '{}', dist)).toThrow('refused');
+    });
+
+    test('a link inside dist/ that leads elsewhere is refused', () => {
+        const outside = join(dist, '..', 'api');
+        mkdirSync(outside);
+        symlinkSync(outside, join(dist, 'api'));
+        expect(() => saveLocal('options', 'SPY', '{}', dist)).toThrow('leads out of dist/');
+        expect(existsSync(join(outside, 'options', 'SPY.json'))).toBe(false);
+    });
+
+    test('dist/ is gitignored, and the scripts of the mode cannot run git or anything else', () => {
+        expect(readFileSync(join(REPO, '.gitignore'), 'utf8').split('\n')).toContain('dist');
+        for (const file of ['stocks.ts', 'local-files.ts']) {
+            expect(readFileSync(join(__dirname, file), 'utf8')).not.toMatch(/child_process|Bun\.spawn|Bun\.\$|import \{ \$/);
+        }
+    });
+
+    test('the job plan: no commit, no deploy, no discard; other jobs refused; without the flag the partial job is as before', () => {
+        expect(tradingViewPlan('partial')).toEqual({ command: ['bun', 'scripts/tv/stocks.ts'], env: {}, commit: [], message: '', deploy: 'never', discard: [] });
+        expect(tradingViewPlan('partial', 2)).toMatchObject({ env: { MAX_FETCHES: '2' }, commit: [], deploy: 'never' });
+        expect(tradingViewPlan('weekly')).toContain('partial job only');
+        expect(planJob('partial', { final: false, dryRun: false, tickers: [], allTxt: '', env: {} }).command).toEqual(['bun', 'scripts/options-data.ts']);
+    });
+
+    test('CI cannot start it', () => {
+        const p = Bun.spawnSync(['bun', join(__dirname, 'stocks.ts')], { env: { ...process.env, CI: '1', GEX_TV_ENV: join(dist, 'none.env') } });
+        expect(p.exitCode).toBe(1);
+        expect(p.stderr.toString()).toContain('never in CI');
+    });
+});
+
+describe('after api/ was copied over dist/api (the start of the app)', () => {
+    const file = (updated: string) => `{"symbol": "SPY", "updated": "${updated}", "quotes": []}`;
+    test('the newer file wins, in both directions', () => {
+        const path = join(dist, 'api', 'options', 'SPY.json');
+        expect(restoreLocal(dist)).toBe(0);
+        saveLocal('options', 'SPY', file('2026-12-22T15:00:00-05:00'), dist);
+        writeFileSync(path, file('2026-12-22T14:00:00-05:00'));
+        expect(restoreLocal(dist)).toBe(1);
+        expect(readFileSync(path, 'utf8')).toContain('T15:00');
+        writeFileSync(path, file('2026-12-22T16:00:00-05:00'));
+        expect(restoreLocal(dist)).toBe(0);
+        expect(readFileSync(path, 'utf8')).toContain('T16:00');
+    });
+});
+
+describe('contracts', () => {
+    test('scanner names -> OCC symbols, with and without the decimal, share classes without the dot', () => {
+        expect(occOfScanName('SPY261223C550')).toBe('SPY261223C00550000');
+        expect(occOfScanName('SPXW261223P7000.0')).toBe('SPXW261223P07000000');
+        expect(occOfScanName('BRK.B261223C502.5')).toBe('BRKB261223C00502500');
+        expect(occOfScanName('SPY')).toBeNull();
+    });
+
+    test('scanner groups: whole neighbouring dates, the dates between them count, all wanted contracts once', () => {
+        const strikes = Array.from({ length: 10 }, (_, i) => i + 1); // 20 contracts a date
+        const series = [20270104, 20270105, 20270106, 20270107].map((exp) => ({ exp, expTime: `2027-01-0${exp % 10}T21:00:00Z`, root: 'SPX', strikes, underlying: 'SP:SPX' }));
+        const families: Family[] = [{ name: 'SPX', prefix: 'OPRA', series }];
+        const now = new Date('2026-12-22T12:00:00Z');
+        const dates = (g: { exp: number }[][]) => g.map((x) => Array.from(new Set(x.map((w) => w.exp % 10))));
+        expect(dates(scanGroups(families, ['2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07'], now, 40))).toEqual([[4, 5], [6, 7]]);
+        // 4 and 7 together would also return the 40 contracts of 5 and 6
+        expect(dates(scanGroups(families, ['2027-01-04', '2027-01-07'], now, 79))).toEqual([[4], [7]]);
+        expect(dates(scanGroups(families, ['2027-01-04', '2027-01-07'], now, 80))).toEqual([[4, 7]]);
+        expect(scanGroups(families, ['2027-01-04'], now, 5).flat().length).toBe(20);
+    });
+
+    test('an incomplete chain is an error, not a thinner file', () => {
+        const wanted = Array.from({ length: 10 }, (_, i) => ({ symbol: '', root: 'SPY', exp: 20270104, side: 'call' as const, strike: i + 1 }));
+        const row = (gamma: number | null): ScanRow => ({ name: '', iv: 0.2, delta: 0.5, gamma, theta: 0, vega: 0, rho: 0, bid: 1, ask: 2 });
+        const keys = wanted.map((w) => `SPY270104C${String(w.strike * 1000).padStart(8, '0')}`);
+        const oi = new Map([[keys[0], { openInterest: 5 } as Quote]]);
+        const build = (n: number, gamma: number | null, yahoo: Map<string, Quote>) => localPayload({ symbol: 'SPY', wanted, scan: new Map(keys.slice(0, n).map((k) => [k, row(gamma)])), yahoo, price: 5, underlyingMode: null, now: new Date() });
+        expect(build(9, 0.1, oi).payload.quotes.length).toBe(9);
+        expect(() => build(8, 0.1, oi)).toThrow('8 of 10 contracts');
+        expect(() => build(10, null, oi)).toThrow('greeks for 0 of 10');
+        expect(() => build(10, 0.1, new Map())).toThrow('open interest');
+        expect(() => build(10, 0.1, new Map([['OTHER', { openInterest: 5 } as Quote]]))).toThrow('0 of 1 Yahoo contracts');
+    });
+});

@@ -11,7 +11,7 @@ import type { SourceOverride } from './proxy-discovery';
  *  agentic-workspace docs/repos/gex/spec-vix-futures.md, opt-in via
  *  settings.vixFuturesPricing). Legacy static files may still carry
  *  `marketdata` / `dolthub` tags. */
-export type GreeksSource = 'cboe' | 'black-scholes' | 'black-76' | 'marketdata' | 'dolthub' | null;
+export type GreeksSource = 'cboe' | 'black-scholes' | 'black-76' | 'marketdata' | 'dolthub' | 'tradingview' | null;
 
 /** Top-level greeks enrichment summary written by scripts/options-data.ts. */
 export interface GreeksSummary {
