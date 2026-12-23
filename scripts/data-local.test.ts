@@ -25,6 +25,7 @@ import {
   planJob,
   resolvePaths,
   runFlags,
+  squashTip,
   tzOffsetMinutes,
   unpushedCommits,
   zonedInstant,
@@ -440,5 +441,149 @@ describe('unpushedCommits (the runner after a squash of main)', () => {
     expect(afterCommit(false, 'pushed', true)).toEqual({ deploy: true, reset: true });
     expect(afterCommit(false, 'pushed', false)).toEqual({ deploy: false, reset: true });
     expect(afterCommit(false, 'never', true)).toEqual({ deploy: false, reset: true });
+  });
+});
+
+describe('squash of the data commits at the tip after a push', () => {
+  const { spawnSync } = require('node:child_process') as typeof import('node:child_process');
+  const { mkdtempSync } = require('node:fs') as typeof import('node:fs');
+  const { tmpdir } = require('node:os') as typeof import('node:os');
+  const git = (cwd: string, ...args: string[]): string => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const write = (cwd: string, text: string) => {
+    mkdirSync(join(cwd, 'api'), { recursive: true });
+    writeFileSync(join(cwd, 'api', 'cache.json'), text);
+  };
+  const plan = { commit: ['api/cache.json'], message: 'chore(data): refresh option chains [skip ci]' } as unknown as Parameters<typeof commitAndPush>[1];
+
+  /** A bare remote with a code commit and `rows` data commits, the clone on main, and the place where the runner works. */
+  const place = (where: 'clone' | 'worktree', rows: number) => {
+    const root = mkdtempSync(join(tmpdir(), 'gex-squash-'));
+    const remote = join(root, 'remote.git');
+    const clone = join(root, 'gex');
+    git(root, 'init', '-q', '--bare', '-b', 'main', remote);
+    git(root, 'init', '-q', '-b', 'main', clone);
+    git(clone, 'remote', 'add', 'origin', remote);
+    git(clone, 'config', 'user.name', 'Demo');
+    git(clone, 'config', 'user.email', 'demo@example.invalid');
+    git(clone, 'config', 'commit.gpgsign', 'false');
+    git(clone, 'commit', '-q', '--allow-empty', '-m', 'feat: first');
+    git(clone, 'commit', '-q', '--allow-empty', '-m', 'feat: code');
+    for (let i = 1; i <= rows; i++) {
+      write(clone, `old ${i}`);
+      git(clone, 'add', '-A');
+      git(clone, 'commit', '-q', '-m', 'chore(data): update data');
+    }
+    git(clone, 'push', '-q', 'origin', 'HEAD:main');
+    const runner = where === 'clone' ? clone : join(root, 'data-runner');
+    if (where === 'worktree') git(clone, 'worktree', 'add', '-q', '--detach', runner, 'origin/main');
+    const logs: string[] = [];
+    return {
+      root, clone, runner, logs,
+      code: git(clone, 'rev-parse', `HEAD~${rows}`),
+      tip: () => git(remote, 'rev-parse', 'main'),
+      subjects: () => git(remote, 'log', '--format=%s', 'main').split('\n'),
+      show: (rev: string) => git(remote, 'show', rev),
+      parent: () => git(remote, 'rev-parse', 'main~1'),
+      run: (text: string, opts: Parameters<typeof commitAndPush>[3]) => {
+        write(runner, text);
+        return commitAndPush({ runner } as unknown as Parameters<typeof commitAndPush>[0], plan, (s) => logs.push(s), opts);
+      },
+      done: () => rmSync(root, { recursive: true, force: true }),
+    };
+  };
+
+  for (const where of ['clone', 'worktree'] as const) {
+    const name = where === 'clone' ? 'the clone on main' : 'the detached worktree';
+
+    test(`${name}: the 10th data commit makes the row one commit with the same tree, the code commit keeps its hash`, () => {
+      const t = place(where, 9);
+      try {
+        const r = t.run('new', { squash: { after: 10, final: false } });
+        expect(r).toEqual({ pushed: true, why: 'pushed, data commits squashed' });
+        expect(t.subjects()).toEqual(['chore(data): update data (squash of 10)', 'feat: code', 'feat: first']);
+        expect(t.show('main:api/cache.json')).toBe('new');
+        expect(git(t.runner, 'rev-parse', `${t.tip()}^{tree}`)).toBe(git(t.runner, 'rev-parse', 'HEAD^{tree}')); // HEAD is still the pushed data commit
+        expect(git(t.runner, 'log', '-1', '--format=%b', t.tip())).toBe('[skip ci]');
+        expect(t.parent()).toBe(t.code);
+        // the runner is not stopped by its own squash, neither before nor after the reset runJob does
+        expect(git(t.runner, 'rev-parse', 'origin/main')).toBe(t.tip());
+        expect(unpushedCommits(t.runner).out).toBe('0');
+        git(t.runner, 'reset', '-q', '--hard', 'origin/main');
+        expect(unpushedCommits(t.runner).out).toBe('0');
+        expect(git(t.runner, 'status', '--porcelain')).toBe('');
+        // and the next run goes on top of it
+        expect(t.run('newer', { squash: { after: 10, final: false } }).why).toBe('pushed');
+        expect(t.subjects().slice(0, 3)).toEqual(['chore(data): refresh option chains [skip ci]', 'chore(data): update data (squash of 10)', 'feat: code']);
+      } finally {
+        t.done();
+      }
+    });
+
+    test(`${name}: a final run squashes 2; below the limit and with SQUASH_AFTER=0 nothing is rewritten`, () => {
+      const t = place(where, 1);
+      try {
+        expect(t.run('a', { squash: { after: 0, final: true } }).why).toBe('pushed');
+        expect(t.run('b', { squash: { after: 10, final: false } }).why).toBe('pushed');
+        expect(t.subjects().length).toBe(5);
+        git(t.runner, 'reset', '-q', '--hard', `${t.code}`);
+        git(t.runner, 'push', '-q', '--force', 'origin', 'HEAD:main');
+        expect(t.run('c', { squash: { after: 10, final: true } }).why).toBe('pushed'); // one data commit: nothing to fold
+        expect(t.run('d', { squash: { after: 10, final: true } }).why).toBe('pushed, data commits squashed');
+        expect(t.subjects()).toEqual(['chore(data): update data (squash of 2)', 'feat: code', 'feat: first']);
+        expect(t.show('main:api/cache.json')).toBe('d');
+        expect(t.parent()).toBe(t.code);
+      } finally {
+        t.done();
+      }
+    });
+
+    test(`${name}: --no-push commits, squashes nothing and does not touch the remote`, () => {
+      const t = place(where, 12);
+      try {
+        const before = t.tip();
+        expect(t.run('new', { noPush: true, squash: { after: 10, final: true } }).pushed).toBe(false);
+        expect(t.tip()).toBe(before);
+        expect(git(t.runner, 'rev-parse', 'HEAD~1')).toBe(before);
+        expect(unpushedCommits(t.runner).out).toBe('1');
+        expect(t.logs).toEqual([]);
+      } finally {
+        t.done();
+      }
+    });
+  }
+
+  test('main moved after our push: the lease refuses, nothing is rewritten', () => {
+    const t = place('worktree', 12);
+    try {
+      git(t.clone, 'commit', '-q', '--allow-empty', '-m', 'fix: somebody else');
+      git(t.clone, 'push', '-q', 'origin', 'HEAD:main');
+      const moved = t.tip();
+      expect(squashTip(t.runner, { after: 10, final: false }, (s) => t.logs.push(s))).toBe(false);
+      expect(t.tip()).toBe(moved);
+      expect(t.logs.join()).toContain('main is not rewritten');
+    } finally {
+      t.done();
+    }
+  });
+
+  test('main moved before our push: the data commit is rebased, a code commit ends the row and keeps its hash', () => {
+    const t = place('worktree', 12);
+    try {
+      // the worktree shares the refs of the clone, so the other commit comes from a second clone
+      const other = join(t.root, 'other');
+      git(t.root, 'clone', '-q', join(t.root, 'remote.git'), other);
+      git(other, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'fix: somebody else');
+      git(other, 'push', '-q', 'origin', 'HEAD:main');
+      const moved = t.tip();
+      expect(t.run('new', { squash: { after: 10, final: true } })).toEqual({ pushed: true, why: 'pushed after a rebase' });
+      expect(t.parent()).toBe(moved);
+      expect(t.subjects().length).toBe(16); // 2 code, 12 data, the other one, ours
+    } finally {
+      t.done();
+    }
   });
 });

@@ -37,6 +37,10 @@
  * quietly when offline, a rejected push is retried once after a rebase on origin/main (the fresh data wins), a second
  * failure marks the run failed in the status and leaves the commit in the runner (the next run stops and says so).
  *
+ * SQUASH: after its push a run folds the row of `chore(data):` commits at the tip of main into one when there are
+ * SQUASH_AFTER of them (default 10, 0 = never) or, from 16:30 New York time (a final run), 2 or more: the rules of
+ * scripts/data-commit.ts, used by the intensive mode of the workflow. Other commits keep their hashes; --no-push never squashes.
+ *
  * STATE (owner, 2026-10-26): log, state and lock live in `gex-data-state/` next to the main checkout, outside every repo:
  * if the checkout is `<workspace>/gex`, then `<workspace>/gex-data-state` (`../gex-data-state` from the gex folder), or
  * `<workspace>/.claude/tmp-gex-data-state` when the workspace has a `.claude` folder (owner 2026-12-14), with
@@ -46,7 +50,7 @@
  *
  * ENV: GEX_DATA_RUNNER (worktree path), GEX_DATA_HOME (lock and state, default `../.claude/tmp-gex-data-state` or `../gex-data-state` next to the checkout),
  * GEX_DATA_LOG (default `<GEX_DATA_HOME>/gex-data.log`), GEX_DATA_PLIST (default ~/Library/LaunchAgents/<label>.plist),
- * GEX_DATA_LABEL (default com.daggerok.gex-data), HISTORY_KEEP_DAYS / HISTORY_KEEP_BACKUP_DAYS (passed to the fetcher).
+ * GEX_DATA_LABEL (default com.daggerok.gex-data), SQUASH_AFTER (see SQUASH), HISTORY_KEEP_DAYS / HISTORY_KEEP_BACKUP_DAYS (passed to the fetcher).
  */
 
 /// <reference types="bun" />
@@ -57,6 +61,7 @@ import { lookup } from "node:dns/promises";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { messageArgs, parseSquashAfter, scanDepth, squashDecision, squashSubject, tipRun } from "./data-commit";
 import { columnWriter, OUTPUT_REPO_COLUMN, outputPrefixConsole, outputWithColumn, wantsColumn } from "./output-column";
 
 export const NY_TZ = "America/New_York";
@@ -646,8 +651,51 @@ export function afterCommit(noPush: boolean, deploy: JobPlan["deploy"], pushed: 
     return { deploy: deploy === "always" || (deploy === "pushed" && pushed), reset: true };
 }
 
-/** Commit and push with one retry after a rebase on origin/main (-X theirs: the commit being replayed, the fresh data, wins). */
-export function commitAndPush(p: Paths, plan: JobPlan, log: (s: string) => void, opts: { noPush?: boolean } = {}): { pushed: boolean; why: string } {
+/**
+ * Folds the row of data commits at the tip of origin/main into one commit with the same tree. Call it right after a push:
+ * HEAD of `repo` is then the tip this run saw. The rules (what a data commit is, when to squash, the subject) are those of
+ * scripts/data-commit.ts; its dataCommit() itself needs `main` checked out, which the detached runner worktree cannot have
+ * (the owner's checkout holds it), so the two git writes are here and work the same in both places. HEAD and the files are
+ * not touched: the caller resets to origin/main. The data is already pushed, so a squash that does not work out is only logged.
+ */
+export function squashTip(repo: string, rule: { after: number; final: boolean }, log: (s: string) => void): boolean {
+    const history = git(repo, ["log", "--first-parent", `-n${scanDepth(rule.after)}`, "--format=%H %s", "HEAD"]);
+    if (!history.ok) {
+        log(`squash: no, git log failed (${history.err.split("\n")[0]})`);
+        return false;
+    }
+    const lines = history.out.split("\n");
+    const hashes = lines.map((l) => l.slice(0, l.indexOf(" ")));
+    // the commit below the row must be known: a row as long as the history read keeps its oldest commit
+    const run = Math.min(tipRun(lines.map((l) => l.slice(l.indexOf(" ") + 1))), lines.length - 1);
+    const decision = squashDecision({ run, ...rule });
+    if (!decision.squash) {
+        log(`squash: no, ${decision.why}`);
+        return false;
+    }
+    const tip = hashes[0];
+    const squash = git(repo, ["commit-tree", `${tip}^{tree}`, "-p", hashes[run], ...messageArgs(squashSubject(run), true)]);
+    // the lease: when main moved after our push, nothing is rewritten and a later run squashes
+    const pushed = squash.ok ? git(repo, ["push", "-q", `--force-with-lease=refs/heads/main:${tip}`, "origin", `${squash.out}:refs/heads/main`]) : squash;
+    if (!pushed.ok) {
+        log(`squash: failed, main is not rewritten, the data is pushed and a later run squashes (${pushed.err.split("\n")[0]})`);
+        return false;
+    }
+    log(`squash: ${decision.why}; now one commit ${squash.out.slice(0, 8)}`);
+    return true;
+}
+
+/**
+ * Commit and push with one retry after a rebase on origin/main (-X theirs: the commit being replayed, the fresh data, wins),
+ * then the squash of the data commits at the tip (`squash`, see squashTip).
+ */
+export function commitAndPush(
+    p: Paths,
+    plan: JobPlan,
+    log: (s: string) => void,
+    opts: { noPush?: boolean; squash?: { after: number; final: boolean } } = {},
+): { pushed: boolean; why: string } {
+    const done = (why: string) => ({ pushed: true, why: opts.squash && squashTip(p.runner, opts.squash, log) ? `${why}, data commits squashed` : why });
     const paths = plan.commit.filter((x) => existsSync(join(p.runner, x)));
     if (!paths.length) return { pushed: false, why: "nothing to commit" };
     git(p.runner, ["add", "--", ...paths]);
@@ -655,7 +703,7 @@ export function commitAndPush(p: Paths, plan: JobPlan, log: (s: string) => void,
     const commit = git(p.runner, ["commit", "-q", "-m", plan.message]);
     if (!commit.ok) throw new Error(`git commit failed: ${commit.err}`);
     if (opts.noPush) return { pushed: false, why: `committed, not pushed (--no-push); push it with: git -C ${p.runner} push origin HEAD:main` };
-    if (git(p.runner, ["push", "-q", "origin", "HEAD:main"]).ok) return { pushed: true, why: "pushed" };
+    if (git(p.runner, ["push", "-q", "origin", "HEAD:main"]).ok) return done("pushed");
     log("push rejected, rebasing on origin/main and retrying once");
     git(p.runner, ["fetch", "-q", "origin", "main"]);
     if (!git(p.runner, ["rebase", "-q", "-X", "theirs", "origin/main"]).ok) {
@@ -664,7 +712,7 @@ export function commitAndPush(p: Paths, plan: JobPlan, log: (s: string) => void,
     }
     const again = git(p.runner, ["push", "-q", "origin", "HEAD:main"]);
     if (!again.ok) throw new Error(`push failed twice (${again.err}); the commit stays in ${p.runner}, the next run stops until it is pushed or dropped`);
-    return { pushed: true, why: "pushed after a rebase" };
+    return done("pushed after a rebase");
 }
 
 function requestDeploy(p: Paths, log: (s: string) => void): void {
@@ -713,6 +761,7 @@ export async function runJob(
     if (stale.held) return finish("skipped", `locked by pid ${stale.held.pid} (${stale.held.job} since ${stale.held.started})`);
     writeFileSync(p.lock, JSON.stringify({ pid: process.pid, job, started: started.toISOString() }));
     try {
+        const squash = { after: parseSquashAfter(process.env.SQUASH_AFTER), final: window.final }; // a wrong value stops before the fetch
         if (!(await online())) return finish("skipped", "offline");
         ensureRunner(p, say);
         const allTxt = readText(join(p.runner, "api", "All.txt")) ?? "";
@@ -733,7 +782,7 @@ export async function runJob(
         if (code !== 0) return finish("failed", `${plan.command.join(" ")} exited with ${code}`);
         if (opts.dryRun) return finish("ok", "dry run, nothing committed or pushed");
         if (opts.limit) return finish("ok", "limit run: data discarded");
-        const pushed = commitAndPush(p, plan, say, { noPush: opts.noPush });
+        const pushed = commitAndPush(p, plan, say, { noPush: opts.noPush, squash });
         const after = afterCommit(!!opts.noPush, plan.deploy, pushed.pushed);
         if (after.deploy) requestDeploy(p, say);
         if (after.reset) {
@@ -881,6 +930,7 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
       --no-push                   a manual run commits what it commits but pushes nothing, requests no deploy and keeps the commit in the runner (push it: git -C <runner> push origin HEAD:main); the next run refuses until it is pushed or dropped
       -p N, --parallel N          N tickers at the same time (CONCURRENCY=N, beats the job's own value)
       in gex -l and -p count tickers (options and charts)
+      SQUASH_AFTER=N              env: after a push, N data commits in a row at the tip of main become one (default 10, 0 = never; from 16:30 New York time 2 are enough)
   bun run data:pause              stop the schedule, keep it installed (data:resume starts it again)
   bun run data:resume             load the schedule again
   bun run data:uninstall          remove the schedule

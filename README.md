@@ -100,6 +100,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 **Data and automation**
 - GitHub Actions refresh the cache of the 27 default tickers and the rest of the cached tickers, and deploy the site
 - A local data runner on a Mac keeps the hourly refreshes going (`bun run data:setup`)
+- After its push the runner squashes the data commits at the tip of `main`: 10 in a row become one, after 16:30 New York time 2 are enough (`SQUASH_AFTER=N` changes the limit, 0 = never); code commits are never rewritten
 - Daily archive zips and on-demand backtest backups
 - `bun run status` shows what runs: app, proxy, TradingView live mode, data runner
 
@@ -180,6 +181,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 **Данные и автоматизация**
 - GitHub Actions обновляют кэш 27 тикеров по умолчанию и остальных кэшированных тикеров и публикуют сайт
 - Локальный раннер данных на Mac держит почасовые обновления (`bun run data:setup`)
+- Раннер после push сжимает коммиты данных на вершине `main`: 10 подряд в один, после 16:30 по Нью-Йорку хватает 2 (`SQUASH_AFTER=N` меняет порог, 0 выключает); коммиты кода не переписываются
 - Ежедневные архивы zip и бэкапы для бэктеста по запросу
 - `bun run status` показывает, что запущено: приложение, прокси, живой режим TradingView, раннер данных
 
@@ -203,7 +205,7 @@ bun run build   # production build
 - Live locally: `bun run live` checks the TradingView session (renews it from Chrome when missing or expired), then starts the app (port 1234, `APP_PORT`) and the proxy (port 8787, `PORT`) together; Ctrl+C stops both, `bun run status` shows what runs
 - Futures live mode by steps: `bun run tv:session` saves your TradingView session outside the repository, `bun run tv:check` tests it
 - Before a PR: `bun test`, `bun run test:e2e`, `bun run build` pass, `api/` has no changes you did not mean, every UI string has `en` and `ru` in `src/i18n.tsx`
-- The data workflow can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
+- The data workflow and the local runner can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
 
 [к оглавлению](#toc)
 
