@@ -21,8 +21,8 @@
  * `updated` stamp aside), else `unchanged`; its files are written either way, the app shows the time of the last check.
  * Tickers: DEFAULT_TICKERS and TICKERS like scripts/options-data.ts; `-l N` takes the first N. The futures /ES, /NQ, /YM and
  * /RTY belong to the default list of this mode only (owner 2026-12-23), with an own DEFAULT_TICKERS they are read when named:
- * one pass of the futures reader (futures.ts, all values from TradingView) after the other tickers, into
- * `futures/<ROOT>.json` of the same two folders. What a round is not asked for keeps its file.
+ * one pass of the futures reader (futures.ts, every option value from TradingView) after the other tickers, into
+ * `futures/<ROOT>.json` of the same two folders, and their daily candles from Yahoo into `charts/<ROOT>=F.json`. What a round is not asked for keeps its file.
  */
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,7 +38,7 @@ import {
 import { loadTvSession, redact, sleep, type TvSession } from './env';
 import { DEFAULT_REFRESH_MS, DEFAULT_WATCH_MS, FuturesWatcher, rateLimitPauseMs, type WatcherStatus } from './futures';
 import { underlyingCandidates } from './hybrid';
-import { assertLocal, DIST_DIR, FUTURES_KIND, LOCAL_DIR, saveLocal, updatedOf, writeLocal, type LocalKind } from './local-files';
+import { assertLocal, DIST_DIR, FUTURES_KIND, futuresChartSymbol, LOCAL_DIR, saveLocal, updatedOf, writeLocal, type LocalKind } from './local-files';
 import { fetchAuthToken, randomId, TvSocket } from './ws';
 
 /** Between the starts of two scanner requests. */
@@ -343,6 +343,13 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
     let feed: Underlyings | null = null;
     try {
         const result: RoundResult = { updated: [], unchanged: [], failed: [] };
+        /** Writes the file, true when its data differs from the previous round: the copy in dist/tradingview, never dist/api, which the start of the app overwrites. */
+        const save = (kind: LocalKind, ticker: string, text: string): boolean => {
+            const copy = join(dist, LOCAL_DIR, kind, `${ticker}.json`);
+            const status = classifyPayload(existsSync(copy) ? readFileSync(copy, 'utf8') : null, text);
+            saveLocal(kind, ticker, text, dist);
+            return status !== 'unchanged';
+        };
         if (o.tickers.length) {
             const auth = await fetchAuthToken(session);
             if (auth.status === 429 || auth.status === 403) throw new Error(limited(`tradingview.com answered ${auth.status}`));
@@ -352,13 +359,6 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
             const underlyings = feed;
 
             const byRule = new Set(expirationRuleOn() ? defaultSymbols().map((s) => canonical(s)) : []);
-            /** Writes the file, true when its data differs from the previous round: the copy in dist/tradingview, never dist/api, which the start of the app overwrites. */
-            const save = (kind: LocalKind, ticker: string, text: string): boolean => {
-                const copy = join(dist, LOCAL_DIR, kind, `${ticker}.json`);
-                const status = classifyPayload(existsSync(copy) ? readFileSync(copy, 'utf8') : null, text);
-                saveLocal(kind, ticker, text, dist);
-                return status !== 'unchanged';
-            };
             let nextScanAt = 0;
             const gate = async () => {
                 const wait = nextScanAt - Date.now();
@@ -462,7 +462,14 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                     say(`${tag} failed     ${why}`);
                     continue;
                 }
-                const status = classifyPayload(before.get(root) ?? null, text) === 'unchanged' ? 'unchanged' : 'updated';
+                let changed = classifyPayload(before.get(root) ?? null, text) !== 'unchanged';
+                try {
+                    const chart = await fetchChartFile(futuresChartSymbol(root));
+                    if (chart) changed = save('charts', futuresChartSymbol(root), JSON.stringify(chart)) || changed;
+                } catch (e) {
+                    say(`${tag} no chart   Yahoo: ${(e as Error).message} (the earlier candles stay)`);
+                }
+                const status = changed ? 'updated' : 'unchanged';
                 result[status].push(`/${root}`);
                 say(`${tag} ${status.padEnd(9)}  source=tradingview`);
             }

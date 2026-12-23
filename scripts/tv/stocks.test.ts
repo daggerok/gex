@@ -218,8 +218,9 @@ describe('futures', () => {
         expect(await round({ tickers: [], futures: ['ES', 'NQ'], readFutures: writer({ ES: 1, NQ: 1 }) })).toEqual({ updated: ['/ES', '/NQ'], unchanged: [], failed: [] });
         const r = await round({ tickers: [], futures: ['ES', 'NQ', 'YM'], readFutures: writer({ ES: 1, NQ: 2 }) });
         expect(r).toEqual({ updated: ['/NQ'], unchanged: ['/ES'], failed: [{ ticker: '/YM', why: 'TradingView sent no complete chain' }] });
-        expect(existsSync(join(dist, 'api', 'futures', 'ES.json'))).toBe(true);
-        expect(hosts).toEqual([]);
+        for (const file of ['futures/ES.json', 'charts/ES=F.json', 'charts/NQ=F.json']) expect(existsSync(join(dist, 'api', file))).toBe(true);
+        expect(existsSync(join(dist, 'api', 'charts', 'YM=F.json'))).toBe(false);
+        expect(hosts.every((h) => h.endsWith('yahoo.com'))).toBe(true);
     });
 
     test('the tickers of the round come before them; a rate limit pauses the next round', async () => {

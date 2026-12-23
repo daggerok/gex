@@ -24,6 +24,8 @@ export const LOCAL_KINDS = ['options', 'charts'] as const;
 export type LocalKind = (typeof LOCAL_KINDS)[number];
 /** The futures chains, `futures/<ROOT>.json`: api/options/ES.json is the Eversource stock. */
 export const FUTURES_KIND = 'futures';
+/** Yahoo's name of the front future, the file of its candles: ES -> ES=F. */
+export const futuresChartSymbol = (root: string): string => `${root}=F`;
 
 const inside = (dir: string, path: string): boolean => {
     const rel = relative(dir, path);
@@ -52,7 +54,7 @@ export function writeLocal(path: string, text: string, dist: string = DIST_DIR):
 
 /** The served file and its copy. */
 export function saveLocal(kind: LocalKind, symbol: string, text: string, dist: string = DIST_DIR): void {
-    if (!/^[A-Z0-9][A-Z0-9.-]*$/.test(symbol)) throw new Error(`refused: not a ticker: ${symbol}`);
+    if (!/^[A-Z0-9][A-Z0-9.-]*(=F)?$/.test(symbol)) throw new Error(`refused: not a ticker: ${symbol}`);
     writeLocal(join(dist, LOCAL_DIR, kind, `${symbol}.json`), text, dist);
     writeLocal(join(dist, 'api', kind, `${symbol}.json`), text, dist);
 }

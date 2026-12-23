@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { writeFileAtomic } from '../history-archive';
 import { classifyPayload, dateIso, DEFAULT_SYMBOLS, marketDay, planIndex, PyInt, pyJsonDumps, selectDefaultExpirations, todayDate, writeLatest, type Quote } from '../options-data';
 import { HOLD_FILE, HOLD_MS, isHeld, readStamps } from './hold';
-import { DIST_DIR, FUTURES_KIND, LOCAL_DIR, LOCAL_KINDS, updatedOf } from './local-files';
+import { DIST_DIR, FUTURES_KIND, futuresChartSymbol, LOCAL_DIR, LOCAL_KINDS, updatedOf } from './local-files';
 
 /** The stamps are written with new data, or alone when one is older than this: well before the hold ends. */
 export const STAMP_EVERY_MS = HOLD_MS / 3;
@@ -50,18 +50,21 @@ export function publishRound(o: { api: string; since: Date; dist?: string; now?:
             files++;
         }
     }
-    // futures: a whole file per root, no index, no stamp (no other refresh writes api/futures)
+    // futures: a whole chain per root and its candles, no index, no stamp (no other refresh writes api/futures)
     const futures: string[] = [];
     let futuresFiles = 0;
     for (const name of namesIn(FUTURES_KIND)) {
-        const text = ofRound(join(copies, FUTURES_KIND, name));
-        if (text === null) continue;
-        futures.push(`/${name.slice(0, -'.json'.length)}`);
-        const target = join(o.api, FUTURES_KIND, name);
-        if (classifyPayload(existsSync(target) ? readFileSync(target, 'utf8') : null, text) === 'unchanged') continue;
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileAtomic(target, text);
-        futuresFiles++;
+        if (ofRound(join(copies, FUTURES_KIND, name)) === null) continue;
+        const root = name.slice(0, -'.json'.length);
+        futures.push(`/${root}`);
+        for (const file of [join(FUTURES_KIND, name), join('charts', `${futuresChartSymbol(root)}.json`)]) {
+            const text = ofRound(join(copies, file));
+            const target = join(o.api, file);
+            if (text === null || classifyPayload(existsSync(target) ? readFileSync(target, 'utf8') : null, text) === 'unchanged') continue;
+            mkdirSync(dirname(target), { recursive: true });
+            writeFileAtomic(target, text);
+            futuresFiles++;
+        }
     }
     const result = { tickers: [...tickers, ...futures], files: files + futuresFiles };
     if (!tickers.length) return result;

@@ -76,7 +76,11 @@ describe('the files of a round', () => {
         put(join(api, 'futures', 'NQ.json'), text('NQ', BEFORE, 1));
         copy('futures', 'ES', ROUND, 2);
         copy('futures', 'NQ', BEFORE, 9);
-        expect(publish()).toEqual({ tickers: ['/ES'], files: 1 });
+        copy('charts', 'ES=F', ROUND, 5);
+        copy('charts', 'NQ=F', BEFORE, 9);
+        expect(publish()).toEqual({ tickers: ['/ES'], files: 2 });
+        expect(site('charts/ES=F.json')).toBe(text('ES=F', ROUND, 5));
+        expect(existsSync(join(api, 'charts', 'NQ=F.json'))).toBe(false);
         expect(site('futures/ES.json')).toBe(text('ES', ROUND, 2));
         expect(site('futures/NQ.json')).toBe(text('NQ', BEFORE, 1));
         expect(existsSync(join(api, 'tradingview.json'))).toBe(false);
