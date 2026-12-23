@@ -25,6 +25,8 @@ import { ToggleChip } from '../components/ToggleChip';
 import { ALL_LEVEL_KEYS, DEFAULT_SELECTED_LEVELS, gammaFlipUnavailableText, levelLabelItems, LEVEL_CHART_LABEL_KEY, LEVEL_LABEL_KEY, LEVEL_TOOLTIP_KEY, levelPrice, resetLevelPrefs, setLevelColor, sigmaLines, sigmaMode, toggleLevel, useLevelPrefs, zeroGexDisplay, type ToggleableLevelKey } from '../level-prefs';
 import { HelpButton } from '../components/HelpButton';
 import { GEX_HELP_KEYS } from '../help-texts';
+import { axisDragScale, dragYZoom } from '../axis-drag';
+import { AxisDragZone, type AxisDrag } from '../components/AxisDragZone';
 import { AG_AREA_CLASS, agActiveDotRenderer, agDotRenderer, agHolesStyle, agRingIds } from '../components/AgRings';
 import { DEFAULT_GEX_METRICS, GEX_METRICS, netGexView, resetMetricColors, useMetricColors, type GexMetric } from '../metric-prefs';
 import { isApplePlatform, levelColorOf, nearestStrike, defaultLevelName, proposeLevelColor } from '../custom-levels';
@@ -689,10 +691,9 @@ export const GexView: React.FC<GexViewProps> = ({
         persistZoom({ xZoom: sameRange(next, defaultView) ? null : next ?? base });
     };
     const resetZoom = () => {
-        setYZoom(1);
-        setYPan(0);
+        resetYAxis();
         if (!chart) { motion.flush(null); persistZoom({ xZoom: null }); return; }
-        if (!sameRange(goalZoom(), defaultView)) zoomTo(defaultView, RESET_ANIM_MS);
+        resetXAxis();
     };
     const panX = (dir: -1 | 1) => {
         const base = chart?.domain;
@@ -1021,6 +1022,7 @@ export const GexView: React.FC<GexViewProps> = ({
         // A press with the right (or middle) button never starts the range selection either: the secondary click opens the
         // level editor, and a selection started by it would be left hanging (its mouse up goes to the context menu event)
         if (e.button !== 0) { e.stopPropagation(); return; }
+        if ((e.target as Element).closest('[data-axis-drag]')) return; // the axis strips have their own drag (AxisDragZone)
         if (e.metaKey || e.shiftKey) return; // Cmd / Shift: let recharts select a range
         // a plain press never starts the selection, whether or not there is anything to move
         e.stopPropagation();
@@ -1077,6 +1079,8 @@ export const GexView: React.FC<GexViewProps> = ({
     const onChartMouseDown = (state: { activeLabel?: string | number }) => {
         if (typeof state?.activeLabel === 'number') { setDragStart(state.activeLabel); setDragEnd(state.activeLabel); }
     };
+    /** Everything right of the plot: the AG, counts and ratio axes and the margin */
+    const rightAxesWidth = layout.margin.right + secondaryWidth + RATIO_AXIS_WIDTH + layout.yAxisWidth;
     const chartGuides = GEX_HELP_KEYS.map((k) => tr(k));
     // Hover-intent for the chart tooltip: it shows only once the cursor has stopped for
     // TOOLTIP_DELAY_MS, fades out as soon as the cursor moves again or leaves the chart.
@@ -1292,10 +1296,52 @@ export const GexView: React.FC<GexViewProps> = ({
     const stepY = (dir: 'in' | 'out') => {
         const k2 = stepYZoom(yZoom, dir);
         if (k2 === yZoom) return;
+        applyYZoom(k2, yZoom, yPanEff);
+    };
+    /** Vertical zoom to factor `k2`, the pan carried over from factor `k` and pan `pan` */
+    const applyYZoom = (k2: number, k: number, pan: number) => {
         const first = shownYBases()[0];
         setYZoom(k2);
-        setYPan(first ? clampYPan(zoomYKeepCenter(yPanEff, yZoom, k2, first), yLimits(k2)) : 0);
+        setYPan(first ? clampYPan(zoomYKeepCenter(pan, k, k2, first), yLimits(k2)) : 0);
     };
+    /** A drag on the numbers of an axis (TradingView way). Escape puts the axis back and the rest of the drag does nothing */
+    const startAxisDrag = (axis: 'x' | 'y'): AxisDrag | null => {
+        if (!chart) return null;
+        const base = chart.domain;
+        const k = yZoom;
+        const pan = yPanEff;
+        // a press during a glide stops it where it is
+        const shown = motion.shown();
+        if (axis === 'x' && motion.target() !== undefined) { motion.flush(shown); persistZoom({ xZoom: shown ?? base }); }
+        const from = shown ?? base;
+        const minWidth = minZoomWidth();
+        let last: [number, number] | null | undefined;
+        let live = true;
+        const stop = () => { live = false; cancelPanRef.current = null; };
+        cancelPanRef.current = () => {
+            stop();
+            if (axis === 'y') { setYZoom(k); setYPan(pan); }
+            else if (last !== undefined) motion.flush(shown);
+        };
+        return {
+            move: (dx, dy) => {
+                if (!live) return;
+                if (axis === 'y') { applyYZoom(dragYZoom(k, dy), k, pan); return; }
+                // right squeezes, left stretches, as the time axis of the Chart tab does
+                last = zoomByFactor(from, base, axisDragScale(dx), minWidth, 0.5);
+                motion.set(last);
+            },
+            end: () => {
+                if (!live) return;
+                stop();
+                if (last === undefined) return;
+                motion.flush(last);
+                persistZoom({ xZoom: last ?? base });
+            },
+        };
+    };
+    const resetXAxis = () => { if (chart && !sameRange(goalZoom(), defaultView)) zoomTo(defaultView, RESET_ANIM_MS); };
+    const resetYAxis = () => { setYZoom(1); setYPan(0); };
     /** One step of the Up and Down buttons and Shift + Up / Down: the chart moves by a fifth of the plot height (dir -1 up, 1 down) */
     const panY = (dir: -1 | 1) => {
         const lim = yLimits(yZoom);
@@ -1305,6 +1351,8 @@ export const GexView: React.FC<GexViewProps> = ({
         const lim = yLimits(yZoom);
         return dir < 0 ? yPanEff > lim[0] + 1e-9 : yPanEff < lim[1] - 1e-9;
     };
+    // why Move Up and Move Down are off: there is nothing to move until the chart is taller than the plot
+    const needYZoom = canPanY(-1) || canPanY(1) ? '' : tr('gex.zoom.needY');
     const agDomain = useMemo(() => panScaledDomain(agBase, yZoom, yPanEff), [agBase, yZoom, yPanEff]);
     const cntDomain = useMemo(() => panScaledDomain(cntBase, yZoom, yPanEff), [cntBase, yZoom, yPanEff]);
     const ratioDomain = useMemo(() => panScaledDomain(ratioBase, yZoom, yPanEff), [ratioBase, yZoom, yPanEff]);
@@ -1591,7 +1639,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                     <ZoomIcon kind="left" />
                                 </button>
                             </Tip>
-                            <Tip text={tr('gex.zoom.panDown')}><button type="button" onClick={() => panY(1)} disabled={!canPanY(1)} data-y-pan="down" aria-label={tr('gex.zoom.panDown')} className={ZOOM_BTN + (!canPanY(1) ? ' opacity-40' : '')}><ZoomIcon kind="down" /></button></Tip>
+                            <Tip text={tr('gex.zoom.panDown') + needYZoom}><button type="button" onClick={() => panY(1)} disabled={!canPanY(1)} data-y-pan="down" aria-label={tr('gex.zoom.panDown')} className={ZOOM_BTN + (!canPanY(1) ? ' opacity-40' : '')}><ZoomIcon kind="down" /></button></Tip>
                             <Tip text={tr('gex.zoom.xOut') + tr('gex.zoom.shiftY')}><button type="button" onClick={(e) => (e.shiftKey ? stepY('out') : zoomX('out'))} aria-label={tr('gex.zoom.xOut')} className={ZOOM_BTN}><ZoomIcon kind="minus" /></button></Tip>
                             <Tip text={tr('gex.zoom.resetH')}>
                                 <button
@@ -1605,7 +1653,7 @@ export const GexView: React.FC<GexViewProps> = ({
                                 </button>
                             </Tip>
                             <Tip text={tr('gex.zoom.xIn') + tr('gex.zoom.shiftY')}><button type="button" onClick={(e) => (e.shiftKey ? stepY('in') : zoomX('in'))} aria-label={tr('gex.zoom.xIn')} className={ZOOM_BTN}><ZoomIcon kind="plus" /></button></Tip>
-                            <Tip text={tr('gex.zoom.panUp')}><button type="button" onClick={() => panY(-1)} disabled={!canPanY(-1)} data-y-pan="up" aria-label={tr('gex.zoom.panUp')} className={ZOOM_BTN + (!canPanY(-1) ? ' opacity-40' : '')}><ZoomIcon kind="up" /></button></Tip>
+                            <Tip text={tr('gex.zoom.panUp') + needYZoom}><button type="button" onClick={() => panY(-1)} disabled={!canPanY(-1)} data-y-pan="up" aria-label={tr('gex.zoom.panUp')} className={ZOOM_BTN + (!canPanY(-1) ? ' opacity-40' : '')}><ZoomIcon kind="up" /></button></Tip>
                             <Tip text={tr('gex.zoom.panRight')}>
                                 <button
                                     type="button"
@@ -1670,13 +1718,29 @@ export const GexView: React.FC<GexViewProps> = ({
                             (only the level labels use that space), one paragraph per instruction */}
                         {!layout.compact && <div className="absolute bottom-0 left-0 z-20"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="left" buttonClass={ZOOM_BTN} /></div>}
                         {!layout.compact && <div className="absolute bottom-0 right-0 z-20"><HelpButton label={tr('gex.help.label')} paragraphs={chartGuides} align="right" buttonClass={ZOOM_BTN} /></div>}
+                        {/* The numbers of every axis can be dragged to zoom that axis */}
+                        {chart && !chartMessage && ([
+                            { name: 'y-left', axis: 'y', style: { left: 0, width: layout.margin.left + layout.yAxisWidth, top: 0, bottom: layout.margin.bottom + layout.xAxisHeight } },
+                            { name: 'y-right', axis: 'y', style: { right: 0, width: rightAxesWidth, top: 0, bottom: layout.margin.bottom + layout.xAxisHeight } },
+                            { name: 'x', axis: 'x', style: { left: layout.margin.left + layout.yAxisWidth, right: rightAxesWidth, bottom: layout.margin.bottom, height: layout.xAxisHeight } },
+                        ] as const).map((z) => (
+                            <AxisDragZone
+                                key={z.name}
+                                name={z.name}
+                                axis={z.axis}
+                                style={z.style}
+                                enabled={!panning && dragStart === null}
+                                onStart={() => startAxisDrag(z.axis)}
+                                onReset={z.axis === 'x' ? resetXAxis : resetYAxis}
+                            />
+                        ))}
                         {/* "Strikes": centered inside the plot, in the strip right above the X axis line, over the
                             strike numbers. */}
                         {chart && layout.strikesCaption && (
                             <span
                                 className="pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap text-sm font-medium text-slate-800 dark:text-white"
                                 style={{
-                                    left: `calc(50% + ${(layout.margin.left + layout.yAxisWidth - (layout.margin.right + secondaryWidth + RATIO_AXIS_WIDTH + layout.yAxisWidth)) / 2}px)`,
+                                    left: `calc(50% + ${(layout.margin.left + layout.yAxisWidth - rightAxesWidth) / 2}px)`,
                                     bottom: layout.margin.bottom + layout.xAxisHeight + 2,
                                     height: STRIKES_CAPTION_H,
                                     lineHeight: `${STRIKES_CAPTION_H}px`,
