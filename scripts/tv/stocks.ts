@@ -14,7 +14,7 @@
  *   Cboe         nothing, never asked
  *
  * The files have the schema of scripts/options-data.ts plus `sources` (which value came from where) and go only into
- * `dist/` (local-files.ts): no `api/`, no commit, no deploy. There is no fallback to another source: without a TradingView
+ * `dist/` (local-files.ts): no `api/`, no commit, no deploy (`--publish` is a step after the round, publish.ts). There is no fallback to another source: without a TradingView
  * session, or when TradingView does not answer, the run fails (exit 1) and the earlier files stay with their own time.
  * A 429 or 403 ends the round and pauses the next ones (`rateLimitPauseMs`, kept in dist/tradingview/state.json).
  * A ticker is `updated` when its options or its chart differ from the copy of the previous round in dist/tradingview (the

@@ -3,8 +3,9 @@
 /// <reference types="bun" />
 /**
  * Where the TradingView data of stocks and indices (`stocks.ts`, `bun run data:run partial --tradingview`) may go: only the
- * gitignored `dist/` of this checkout, never `api/`, so it cannot be committed, pushed or published (OPRA data is for
- * personal use). `writeLocal` is the only writer of that mode and refuses every other place.
+ * gitignored `dist/` of this checkout, never `api/`, so it cannot be committed, pushed or published. `writeLocal` is the only
+ * writer of that mode and refuses every other place. Only the separate step `--publish` (publish.ts, the owner's decision of
+ * 2026-12-23) copies a finished round into `api/` of the runner worktree.
  *
  * Each file is written twice: `dist/api/<kind>/<SYM>.json`, the one the dev server serves, and a copy in
  * `dist/tradingview/<kind>/`. Starting the app (`preserve`) copies `api/` over `dist/api/`; right after it

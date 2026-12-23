@@ -184,6 +184,7 @@
 
 /// <reference types="node" />
 import { archiveDay, pruneArchives, writeFileAtomic } from "./history-archive";
+import { heldTickers } from "./tv/hold";
 import { marketDay as sharedMarketDay } from "../src/backtest/snapshot";
 import { outputPrefixConsole, wantsColumn } from "./output-column";
 import { US_MARKET_HOLIDAYS } from "../src/market-holidays";
@@ -1903,7 +1904,10 @@ export function selectRotation(universe: readonly string[], count: number, d: Ro
 
 function buildWorkQueue(universe: string[]): WorkQueue {
     const cached = cachedSymbols();
-    const isFreshSym = (s: string) => isFresh(join(DATA_DIR, `${s}.json`));
+    // published from the owner's TradingView session within the last hour: left alone like a fresh file (tv/hold.ts)
+    const held = heldTickers(dirname(DATA_DIR));
+    if (held.size) console.log(`${outputLabel("held")} ${held.size} ticker(s) published from TradingView within the last hour, not fetched: ${[...held].join(" ")}`);
+    const isFreshSym = (s: string) => (held.has(s) && cached.includes(s)) || isFresh(join(DATA_DIR, `${s}.json`));
     const updatedOf = (s: string) => fileUpdated(join(DATA_DIR, `${s}.json`));
     // with `all` the stale phase already cycles every cached file oldest first, ROTATE_STALE only matters for a fixed list
     const rotation = cfg.ROTATE_STALE > 0 && explicitUniverse() ? selectRotation(universe, cfg.ROTATE_STALE, { cached, isFresh: isFreshSym, updatedOf }) : [];
@@ -1912,8 +1916,8 @@ function buildWorkQueue(universe: string[]): WorkQueue {
         rotation,
         skip: loadSkiplist(),
         explicit: explicitUniverse(),
-        isFresh: (s) => isFresh(join(DATA_DIR, `${s}.json`)),
-        updatedOf: (s) => fileUpdated(join(DATA_DIR, `${s}.json`)),
+        isFresh: isFreshSym,
+        updatedOf,
         skipActive: (last) => skipIsActive(last),
     });
 }
