@@ -252,8 +252,17 @@ export interface ScanRow {
     ask?: number | null;
 }
 
+/**
+ * What the scanner may know the underlying as: the symbol asked on the websocket and the `underlying` TradingView names on
+ * each series. They differ for an alias: CBOE:RUT lists the options of CBOEFTSE:RUT, and the scanner answers only the latter.
+ */
+export function scanUnderlyings(symbol: string, families: readonly Family[]): string[] {
+    const named = families.flatMap((family) => family.series.map((series) => series.underlying));
+    return Array.from(new Set([symbol, ...named])).filter(Boolean);
+}
+
 /** One scanner request for every watched option of a front contract (`in_range` takes exactly two values, so ranges). */
-export function scanBody(front: string, wanted: readonly WantedOption[], offset: number = 0): Record<string, unknown> {
+export function scanBody(front: string | readonly string[], wanted: readonly WantedOption[], offset: number = 0): Record<string, unknown> {
     const exps = wanted.map((w) => w.exp);
     const strikes = wanted.map((w) => w.strike);
     return {
@@ -264,7 +273,7 @@ export function scanBody(front: string, wanted: readonly WantedOption[], offset:
             { left: 'strike', operation: 'in_range', right: [Math.min(...strikes), Math.max(...strikes)] },
         ],
         ignore_unknown_fields: false,
-        index_filters: [{ name: 'underlying_symbol', values: [front] }],
+        index_filters: [{ name: 'underlying_symbol', values: typeof front === 'string' ? [front] : front }],
         sort: { sortBy: 'strike', sortOrder: 'asc' },
         range: [offset, offset + SCAN_PAGE],
     };
@@ -288,7 +297,7 @@ export function parseScan(json: unknown): Map<string, ScanRow> {
 export class TvRateLimitError extends Error {}
 
 /** POST the scanner once for `wanted` (`gate` is awaited before every page, `timeoutMs` ends a page that hangs). Throws TvRateLimitError on 429 / 403, Error on anything else that is not ok. */
-export async function scanGreeks(front: string, wanted: readonly WantedOption[], session: TvSession | null, opts: { gate?: () => Promise<void>; timeoutMs?: number } = {}): Promise<Map<string, ScanRow>> {
+export async function scanGreeks(front: string | readonly string[], wanted: readonly WantedOption[], session: TvSession | null, opts: { gate?: () => Promise<void>; timeoutMs?: number } = {}): Promise<Map<string, ScanRow>> {
     const out = new Map<string, ScanRow>();
     if (!wanted.length) return out;
     const headers: Record<string, string> = { 'User-Agent': UA, 'Content-Type': 'application/json', Origin: 'https://www.tradingview.com', Referer: 'https://www.tradingview.com/' };

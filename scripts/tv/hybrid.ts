@@ -18,7 +18,7 @@
  * personal use: it is never written to a file, never to api/, never committed. No session value or token is printed.
  */
 import {
-    allocateSessions, familiesOf, futuresPrice, occSymbol, optionSymbol, QUOTE_FIELDS, QUOTE_SESSION_LIMIT, scanGreeks,
+    allocateSessions, familiesOf, futuresPrice, occSymbol, optionSymbol, QUOTE_FIELDS, QUOTE_SESSION_LIMIT, scanGreeks, scanUnderlyings,
     strikesInWindow, TvRateLimitError, openInterestOf, WINDOW_PCT, WS_BATCH, WS_BATCH_PAUSE_MS, WS_BATCH_TIMEOUT_MS, buildPayload,
     type Family, type QuoteValues, type ScanRow, type WantedOption,
 } from './chain';
@@ -300,7 +300,7 @@ export class HybridFeed {
     private async refreshGreeks(): Promise<void> {
         if (!this.underlying || !this.wanted.length || Date.now() < this.pausedUntil) return;
         try {
-            this.greeks = withOpraNames(await scanGreeks(this.underlying, this.wanted, this.session));
+            this.greeks = withOpraNames(await scanGreeks(scanUnderlyings(this.underlying, this.families), this.wanted, this.session));
             this.rateHits = 0;
             if (this.ready) this.broadcast(sseEvent('greeks', { root: this.ticker, at: new Date().toISOString(), rows: this.greekRows() }));
         } catch (err) {
