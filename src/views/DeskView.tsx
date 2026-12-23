@@ -3,6 +3,7 @@ import * as React from 'react';
 import { ChainTable, type ChainSection } from '../components/ChainTable';
 import { Icon } from '../components/Icon';
 import { KeyOnboarding } from '../components/KeyOnboarding';
+import { LoadError } from '../components/LoadError';
 import { ToolbarRow } from '../components/ToolbarRow';
 import { useI18n } from '../i18n';
 import { accentOf } from '../theme';
@@ -135,18 +136,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
             )}
 
             {/* Error banner with retry. */}
-            {error && (
-                <div className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
-                    <span>{error}</span>
-                    <button
-                        type="button"
-                        onClick={() => (meta ? loadChain() : getDates(tickerInput))}
-                        className="shrink-0 rounded-md border border-rose-300 dark:border-rose-700 px-2 py-0.5 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/40"
-                    >
-                        {tr('retry')}
-                    </button>
-                </div>
-            )}
+            {error && <LoadError text={error} onRetry={() => { void (meta ? loadChain() : getDates(tickerInput)); }} />}
 
             {/* Onboarding card (key required for this provider + ticker). */}
             {showOnboarding && (

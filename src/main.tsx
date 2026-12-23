@@ -817,6 +817,7 @@ import { AsOfMenuSection, AsOfSelect } from './components/AsOfSelect';
 import { BackupDialog } from './components/BackupDialog';
 import { BacktestManager } from './components/BacktestManager';
 import { ExpirationChips } from './components/ExpirationChips';
+import { LoadError } from './components/LoadError';
 import { type AppTab, TabSwitcher } from './components/TabSwitcher';
 import { TopBar } from './components/TopBar';
 import { Tip } from './components/Tip';
@@ -1745,6 +1746,9 @@ const App: React.FC = () => {
 
     const showTickerSuggestions = tickerSuggestionsOpen && (tickerSuggestionsLoading || tickerSuggestions.length > 0);
 
+    // the load failed and no ticker is on the screen: the tabs show why instead of their empty state
+    const nothingLoaded = !!error && !meta;
+
     // ---- Render ------------------------------------------------------------
     // `h-dvh` (NOT `min-h-screen`): a `min-height` is only a FLOOR - it lets this
     // root grow taller than the viewport for free, but never gives the flex
@@ -2001,8 +2005,15 @@ const App: React.FC = () => {
                 nav wrapper for the bug this fixes (confirmed live: without
                 shrink-0, GEX's own content was squeezed by the flex layout and
                 rendered past/behind the footer instead of pushing it down). */}
+            {/* The Desk shows the error itself. Here it takes the place of an empty tab: "Enter a ticker" under a ticker whose file
+                has only past expirations told nothing (owner 2026-12-23, /NQ) */}
+            {activeTab !== 'desk' && error && (
+                <div className="shrink-0 px-4 pt-4 lg:px-6">
+                    <LoadError text={error} onRetry={() => { void (meta ? loadChain() : getDates(tickerInput)); }} />
+                </div>
+            )}
             {/* Board (owner 2026-10-25): like the Desk, the table scrolls inside itself and the page never does, at every width */}
-            {activeTab === 'board' && (
+            {activeTab === 'board' && !nothingLoaded && (
                 <div className="flex flex-1 min-h-0 flex-col">
                 <Suspense fallback={null}>
                     <BoardView
@@ -2018,7 +2029,7 @@ const App: React.FC = () => {
                 </Suspense>
                 </div>
             )}
-            {activeTab === 'gex' && (
+            {activeTab === 'gex' && !nothingLoaded && (
                 <div className="flex shrink-0 grow flex-col lg:min-h-0 lg:shrink">
                 <Suspense fallback={null}>
                     <GexView
@@ -2038,7 +2049,7 @@ const App: React.FC = () => {
                 </div>
             )}
             {/* shrink-0: same reasoning as GEX's wrapper just above. */}
-            {activeTab === 'chart' && (
+            {activeTab === 'chart' && !nothingLoaded && (
                 <div className="flex shrink-0 grow flex-col lg:min-h-0 lg:shrink">
                 <Suspense fallback={null}>
                     <ChartView
