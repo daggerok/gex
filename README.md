@@ -34,6 +34,8 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - Pick one, several or all expirations in a panel next to the tabs, with All and Reset
 - Each expiration chip shows its share of the open interest, and the same selection is used on every tab
 - Nothing loads on page open except the ticker you had open last time
+- When a ticker does not load, every tab says why and offers Retry
+- A strike with neither open interest nor volume in the data is left out of the GEX chart and the Board; when the whole selection has none, GEX, Board and Chart say so
 
 **Data source**
 - The source is chosen by itself: live from CBOE, then Yahoo, then NASDAQ with the local proxy, otherwise the cache published with the site
@@ -116,6 +118,8 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - Одна, несколько или все экспирации выбираются в панели рядом с вкладками, есть All и Reset
 - Каждая экспирация показывает долю открытого интереса, выбор общий для всех вкладок
 - При открытии страницы грузится только тикер, который был открыт в прошлый раз
+- Когда тикер не загрузился, каждая вкладка объясняет причину и предлагает Retry
+- Страйк, по которому в данных нет ни открытого интереса, ни объёма, не попадает на график GEX и в Board; если их нет во всей выборке, GEX, Board и Chart пишут об этом
 
 **Источник данных**
 - Источник выбирается сам: с локальным прокси живые данные CBOE, затем Yahoo, затем NASDAQ, иначе кэш, опубликованный с сайтом
