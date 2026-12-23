@@ -3,6 +3,7 @@ import { futuresRoot } from '../gex';
 import { FUTURES_PRICED_SYMBOLS, INDEX_SYMBOLS } from '../greeks';
 import type { OhlcBar, ProviderContext } from '../types';
 import { dbg, num, UiError } from '../utils';
+import { dailyCloses } from '../yahoo-bars';
 import { fetchStaticJson } from './cache';
 
 /**
@@ -76,6 +77,7 @@ export function parseYahooChart(body: any, interval: string = DEFAULT_CHART_INTE
     const q = result.indicators?.quote?.[0] ?? {};
     const daily = DAILY_OR_LONGER.has(interval);
     const gmtoffset = num(result.meta?.gmtoffset) ?? 0;
+    const closes = daily ? dailyCloses(result) : q.close;
 
     const byTime = new Map<number, OhlcBar>();
     for (let i = 0; i < timestamps.length; i++) {
@@ -83,7 +85,7 @@ export function parseYahooChart(body: any, interval: string = DEFAULT_CHART_INTE
         const open = num(q.open?.[i]);
         const high = num(q.high?.[i]);
         const low = num(q.low?.[i]);
-        const close = num(q.close?.[i]);
+        const close = num(closes?.[i]);
         if (ts == null || open == null || high == null || low == null || close == null) continue;
         const time = daily ? Math.floor((ts + gmtoffset) / DAY_SECONDS) * DAY_SECONDS : ts;
         // Later rows win on a duplicate time (e.g. a live partial bar for today).
