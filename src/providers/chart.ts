@@ -3,7 +3,7 @@ import { futuresRoot } from '../gex';
 import { FUTURES_PRICED_SYMBOLS, INDEX_SYMBOLS } from '../greeks';
 import type { OhlcBar, ProviderContext } from '../types';
 import { dbg, num, UiError } from '../utils';
-import { dailyCloses } from '../yahoo-bars';
+import { dailyBarDay, dailyCloses } from '../yahoo-bars';
 import { fetchStaticJson } from './cache';
 
 /**
@@ -25,7 +25,8 @@ import { fetchStaticJson } from './cache';
  *   400 -> { chart: { result: null, error: { code: "Bad Request", description: "Invalid input - interval=..." } } }
  *   429 -> text/html body "Edge: Too Many Requests" (not JSON)
  * Daily timestamps are the session OPEN (e.g. 13:30 UTC for SPY), not midnight;
- * parseYahooChart normalizes daily+ bars to UTC midnight of the exchange-local date.
+ * parseYahooChart normalizes daily+ bars to UTC midnight of the exchange-local date, 1d futures bars to UTC midnight of
+ * their trade date (yahoo-bars.ts dailyBarDay).
  */
 
 export const DEFAULT_CHART_RANGE = '6mo';
@@ -33,7 +34,6 @@ export const DEFAULT_CHART_INTERVAL = '1d';
 
 /** Intervals whose bars represent whole trading days (or longer). */
 const DAILY_OR_LONGER = new Set(['1d', '5d', '1wk', '1mo', '3mo']);
-const DAY_SECONDS = 86_400;
 
 export interface ChartRequest {
     range?: string;
@@ -76,10 +76,12 @@ export function parseYahooChart(body: any, interval: string = DEFAULT_CHART_INTE
     const timestamps: unknown[] = Array.isArray(result.timestamp) ? result.timestamp : [];
     const q = result.indicators?.quote?.[0] ?? {};
     const daily = DAILY_OR_LONGER.has(interval);
-    const gmtoffset = num(result.meta?.gmtoffset) ?? 0;
+    // weeks and months keep the date they start on, only a 1d bar has a trade date
+    const meta = interval === '1d' ? result.meta : { gmtoffset: result.meta?.gmtoffset };
     const closes = daily ? dailyCloses(result) : q.close;
 
     const byTime = new Map<number, OhlcBar>();
+    const stampOf = new Map<number, number>();
     for (let i = 0; i < timestamps.length; i++) {
         const ts = num(timestamps[i]);
         const open = num(q.open?.[i]);
@@ -87,8 +89,11 @@ export function parseYahooChart(body: any, interval: string = DEFAULT_CHART_INTE
         const low = num(q.low?.[i]);
         const close = num(closes?.[i]);
         if (ts == null || open == null || high == null || low == null || close == null) continue;
-        const time = daily ? Math.floor((ts + gmtoffset) / DAY_SECONDS) * DAY_SECONDS : ts;
-        // Later rows win on a duplicate time (e.g. a live partial bar for today).
+        const time = daily ? dailyBarDay(ts, meta) : ts;
+        // Later rows win on a duplicate time (e.g. a live partial bar for today, or Yahoo's own row of a futures trade date
+        // over the evening session that was moved onto it), whatever the order of the rows.
+        if ((stampOf.get(time) ?? -Infinity) > ts) continue;
+        stampOf.set(time, ts);
         byTime.set(time, { time, open, high, low, close, volume: num(q.volume?.[i]) });
     }
     return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
@@ -141,7 +146,7 @@ export async function fetchCachedOhlc(symbol: string, ctx: Pick<ProviderContext,
     const body = {
         chart: {
             result: [{
-                meta: { gmtoffset: file?.gmtoffset ?? 0 },
+                meta: { symbol: raw, gmtoffset: file?.gmtoffset ?? 0 },
                 timestamp: file?.timestamp ?? [],
                 indicators: { quote: [{ open: file?.open, high: file?.high, low: file?.low, close: file?.close, volume: file?.volume }] },
             }],

@@ -50,6 +50,13 @@ const isSession = (day: string): boolean => {
     return wd !== 0 && wd !== 6 && !US_MARKET_HOLIDAYS.has(day);
 };
 
+/** `day` itself when it is a trading session, else the first session after it (both `YYYY-MM-DD`). */
+export function sessionOnOrAfter(day: string): string {
+    let d = day;
+    while (!isSession(d)) d = shiftDay(d, 1);
+    return d;
+}
+
 /** Trading sessions after `from` up to and including `to` (both `YYYY-MM-DD`; 0 when `to` is not after `from`). */
 export function sessionsBetween(from: string, to: string): number {
     let n = 0;
