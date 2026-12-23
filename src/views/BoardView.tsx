@@ -111,13 +111,15 @@ const NEUTRAL_DOT = '#94a3b8';
 export const BoardView: React.FC<{
     symbol: string;
     board: Board | null;
+    /** No open interest and no volume for any selected quote: the empty table says it. */
+    oiUnknown: boolean;
     selectedExps: readonly string[];
     levels: GexLevels | null;
     metrics: GexMetric[];
     setMetrics: (metrics: GexMetric[]) => void;
     colorTheme: Settings['colorTheme'];
     spotEstimated?: boolean;
-}> = ({ symbol, board, selectedExps, levels, metrics, setMetrics, colorTheme, spotEstimated = false }) => {
+}> = ({ symbol, board, oiUnknown, selectedExps, levels, metrics, setMetrics, colorTheme, spotEstimated = false }) => {
     const { t: tr, lang } = useI18n();
     const colors = useMetricColors();
     // the peak and runner-up cups: gold and silver per theme, not the sign colours (owner 2026-10-26)
@@ -199,7 +201,7 @@ export const BoardView: React.FC<{
                     data-board-scroll
                 >
                     {!board || !hasRows ? (
-                        <p className="p-4 text-sm text-slate-500 dark:text-slate-400">{tr('board.empty')}</p>
+                        <p className="p-4 text-sm text-slate-500 dark:text-slate-400">{tr(oiUnknown ? 'gex.empty.noOi' : 'board.empty')}</p>
                     ) : (
                         // the Desk's look (ChainTable): 16 px tabular numbers, 3 px x 8 px cells, 30 px rows, the zebra and the
                         // 11 px uppercase header on slate-100 / slate-800 (index.css `.board-*`, next to the `.od-*` rules)

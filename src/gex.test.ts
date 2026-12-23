@@ -23,6 +23,7 @@ import {
   atmImpliedVol,
   computeSigmaLevels,
   nearestStrikeTo,
+  openInterestUnknown,
   pcRatioByStrike,
   pointAtPrice,
   sumAbsGamma,
@@ -1362,5 +1363,57 @@ describe('contract multiplier per symbol (futures options, TradingView files)', 
     expect(b50.rows[0].notionalDelta).toBeCloseTo(25000, 9);
     expect(b50.rows[0].totalOi).toBe(10);
     expect(b50.rows[0].absGexShare).toBe(1);
+  });
+});
+
+// QQQ 2027-01-15 on 2026-12-23: TradingView quotes the $1 strikes, Yahoo has no open interest and no volume for them
+describe('a strike with an unknown open interest is not a zero', () => {
+  const u = (side: 'call' | 'put', strike: number, o: Partial<OptionQuote> = {}): OptionQuote => ({
+    symbol: `U${side}${strike}`, expiration: '2099-01-15', side, strike, bid: 1, ask: 1, mid: 1, last: null,
+    volume: null, openInterest: null, iv: 0.2, delta: 0.5, gamma: 0.01, theta: null, vega: null, ...o,
+  });
+  const both = (strike: number, o: Partial<OptionQuote> = {}) => [u('call', strike, o), u('put', strike, o)];
+  const known = [...both(95, { openInterest: 10 }), ...both(100, { openInterest: 20 }), ...both(105, { openInterest: 30 })];
+  const gaps = [96, 97, 98, 99, 101, 102, 103, 104].flatMap((k) => both(k));
+
+  test('profile and Board: only the strikes with a known count, the same values as without the unknown ones', () => {
+    expect(computeGexProfile([...known, ...gaps], 100)).toEqual(computeGexProfile(known, 100));
+    expect(computeBoard([...known, ...gaps], 100)).toEqual(computeBoard(known, 100));
+    expect(computeGexProfile([...known, ...gaps], 100).map((p) => p.strike)).toEqual([95, 100, 105]);
+  });
+
+  test('a real 0, a known volume or one known side keeps the strike', () => {
+    const quotes = [...both(95, { openInterest: 0 }), ...both(100, { volume: 0 }), u('call', 105), u('put', 105, { openInterest: 7 }), ...both(110)];
+    expect(computeGexProfile(quotes, 100).map((p) => p.strike)).toEqual([95, 100, 105]);
+    expect(computeBoard(quotes, 100).rows.map((r) => r.strike)).toEqual([95, 100, 105]);
+  });
+
+  test('a strike unknown in one expiration and known in another stays', () => {
+    const other = both(97, { openInterest: 5 }).map((x) => ({ ...x, expiration: '2099-02-19' }));
+    expect(computeGexProfile([...known, ...gaps, ...other], 100).map((p) => p.strike)).toEqual([95, 97, 100, 105]);
+  });
+
+  test('levels: totals, walls, Max Pain and Gamma Flip do not change, Sigma lands on a shown strike', () => {
+    const a = computeGexLevels(known, 100);
+    const b = computeGexLevels([...known, ...gaps], 100);
+    expect({ ...b, sigma: null }).toEqual({ ...a, sigma: null });
+    expect(b.sigma?.pct.map((l) => l.strike)).toEqual([100, 100, 105, 100, 100, 95]);
+  });
+
+  test('Sigma: the ATM IV still reads the quotes of unknown strikes', () => {
+    const quotes = [...both(95, { openInterest: 1, iv: 0.4 }), ...both(105, { openInterest: 1, iv: 0.4 }), ...both(100, { iv: 0.2 })];
+    expect(computeSigmaLevels(quotes, 100)?.statBasis?.iv).toBeCloseTo(0.2, 12);
+  });
+
+  test('nothing known at all: no profile, no Board rows, no Max Pain, Sigma on every strike', () => {
+    expect(openInterestUnknown(gaps)).toBe(true);
+    expect(openInterestUnknown([...gaps, ...known])).toBe(false);
+    expect(openInterestUnknown(both(100, { openInterest: 0 }))).toBe(false);
+    expect(openInterestUnknown([])).toBe(false);
+    const levels = computeGexLevels(gaps, 100);
+    expect(levels.profile).toEqual([]);
+    expect(levels.maxPain).toBeNull();
+    expect(computeBoard(gaps, 100).rows).toEqual([]);
+    expect(levels.sigma?.pct.map((l) => l.strike)).toEqual([101, 102, 103, 99, 98, 97]);
   });
 });

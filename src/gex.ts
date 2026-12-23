@@ -123,13 +123,28 @@ function finiteOr0(value: number | null | undefined): number {
 }
 
 /**
+ * The source said something about the contracts of this quote: an open interest or a volume, a real 0 included. Both null
+ * = unknown, not "nothing is open" (owner 2026-12-23: TradingView quotes the new $1 strikes of QQQ, Yahoo has no open
+ * interest for them, and the AG line fell to 0 between the $5 strikes).
+ */
+function hasContractCounts(q: Pick<OptionQuote, 'openInterest' | 'volume'>): boolean {
+    return Number.isFinite(q.openInterest ?? NaN) || Number.isFinite(q.volume ?? NaN);
+}
+
+/** There are quotes, but the source has neither open interest nor volume for any of them: the tabs say so in words. */
+export function openInterestUnknown(quotes: readonly OptionQuote[]): boolean {
+    return quotes.length > 0 && !quotes.some(hasContractCounts);
+}
+
+/**
  * Aggregate quotes into a per-strike GEX profile, sorted ascending by strike
  * (section 7.2). The caller decides which expirations to pass in.
  *
  * Documented choice (section 7.1): a quote with null (or non-finite) gamma is
  * excluded from the profile ENTIRELY - it contributes neither GEX nor OI/volume,
  * and a strike whose quotes all lack gamma produces no point. It is never
- * treated as gamma 0. Null openInterest / volume count as 0.
+ * treated as gamma 0. Null openInterest / volume count as 0 next to a known one;
+ * a strike where every quote has neither (hasContractCounts) produces no point.
  *
  * Per-quote reference price (see the module doc comment, Phase 3): each
  * quote uses `q.forward` in place of `spot` when present and positive -
@@ -138,6 +153,7 @@ function finiteOr0(value: number | null | undefined): number {
  */
 export function computeGexProfile(quotes: readonly OptionQuote[], spot: number, multiplier: number = CONTRACT_MULTIPLIER): GexPoint[] {
     const byStrike = new Map<number, GexPoint>();
+    const known = new Set<number>();
     for (const q of quotes) {
         if (typeof q.gamma !== 'number' || !Number.isFinite(q.gamma)) continue;
         if (!Number.isFinite(q.strike)) continue;
@@ -147,6 +163,7 @@ export function computeGexProfile(quotes: readonly OptionQuote[], spot: number, 
             point = { strike: q.strike, callGex: 0, putGex: 0, netGex: 0, absGamma: 0, callOi: 0, putOi: 0, callVolume: 0, putVolume: 0 };
             byStrike.set(q.strike, point);
         }
+        if (hasContractCounts(q)) known.add(q.strike);
         const oi = finiteOr0(q.openInterest);
         const volume = finiteOr0(q.volume);
         if (q.side === 'call') {
@@ -159,7 +176,7 @@ export function computeGexProfile(quotes: readonly OptionQuote[], spot: number, 
             point.putVolume += volume;
         }
     }
-    const profile = Array.from(byStrike.values()).sort((a, b) => a.strike - b.strike);
+    const profile = Array.from(byStrike.values()).filter((p) => known.has(p.strike)).sort((a, b) => a.strike - b.strike);
     for (const point of profile) {
         point.netGex = point.callGex + point.putGex;
         // Absolute Gamma (AG, see GexPoint.absGamma's doc comment): callGex
@@ -614,7 +631,8 @@ export function findSumNetGexLevels(
  * minimizing total intrinsic payout to option holders:
  *   sum over calls callOi(K) * max(0, S - K) + sum over puts putOi(K) * max(0, K - S)
  * Uses open interest only (no gamma needed), so null-gamma quotes are included.
- * Null OI counts as 0. Ties resolve to the lowest strike. null only if empty.
+ * Null OI counts as 0. Ties resolve to the lowest strike. null if empty or when no quote has an open interest
+ * (every payout would be 0 and the lowest strike would win).
  */
 export function computeMaxPain(quotes: readonly OptionQuote[]): number | null {
     // GEX-H9: prefix sums over the strikes instead of strikes x quotes (87 ms -> under 1 ms on 30k quotes). With K sorted,
@@ -622,15 +640,17 @@ export function computeMaxPain(quotes: readonly OptionQuote[]): number | null {
     // - K_j * sum_{i>j} p_i. Those sums round differently from the direct sum, so every strike within a hair of the
     // minimum is re-priced exactly the old way (same quote order), and the old rule picks among them: identical results.
     const oiAt = new Map<number, { call: number; put: number }>();
+    let anyOi = false;
     for (const q of quotes) {
         if (!Number.isFinite(q.strike)) continue;
+        if (Number.isFinite(q.openInterest ?? NaN)) anyOi = true;
         let at = oiAt.get(q.strike);
         if (!at) oiAt.set(q.strike, (at = { call: 0, put: 0 }));
         if (q.side === 'call') at.call += finiteOr0(q.openInterest); else at.put += finiteOr0(q.openInterest);
     }
     const strikes = Array.from(oiAt.keys()).sort((a, b) => a - b);
     const n = strikes.length;
-    if (n === 0) return null;
+    if (n === 0 || !anyOi) return null;
     // suffix sums of the puts above each strike
     const putAbove = new Array<number>(n).fill(0);
     const putKAbove = new Array<number>(n).fill(0);
@@ -1071,11 +1091,14 @@ export function ivCoverageNearSpot(quotes: readonly OptionQuote[], spot: number)
  *    has a usable ATM IV (yearsToExpiration: real time to the 16:00 New York settlement, 15-minute floor), the strike nearest to
  *    spot + side * n * 1σ. The textbook one-standard-deviation move of a lognormal price at that IV, approximated as
  *    linear in price (no drift, no skew)
+ * The strikes are those with a known open interest or volume, the ones the GEX chart and the Board show (all strikes when
+ * nothing is known); the ATM IV reads every quote.
  * Levels are ordered +1, +2, +3, -1, -2, -3. Null when there is no strike or no valid spot. `now` is for tests.
  */
 export function computeSigmaLevels(quotes: readonly OptionQuote[], spot: number, now?: Date): SigmaLevels | null {
     if (!Number.isFinite(spot) || spot <= 0) return null;
-    const strikes = strikesOf(quotes);
+    const known = strikesOf(quotes.filter(hasContractCounts));
+    const strikes = known.length ? known : strikesOf(quotes);
     if (strikes.length === 0) return null;
     const ladder = (step: number): SigmaLevel[] => {
         const out: SigmaLevel[] = [];
@@ -1212,10 +1235,12 @@ export interface Board {
 /**
  * The Board of `quotes` (the selected expirations) at `spot` in ONE pass over the quotes plus one over the strikes
  * (pure; the 30k-quote chains stay fast, the caller memoizes). OI and volume count every quote, the money columns only
- * quotes with the greek they need (null gamma / delta left out, never read as 0).
+ * quotes with the greek they need (null gamma / delta left out, never read as 0). A strike where every quote has neither
+ * open interest nor volume (hasContractCounts) has no row, like in computeGexProfile.
  */
 export function computeBoard(quotes: readonly OptionQuote[], spot: number, multiplier: number = CONTRACT_MULTIPLIER): Board {
     const byStrike = new Map<number, BoardRow>();
+    const known = new Set<number>();
     for (const q of quotes) {
         if (!Number.isFinite(q.strike)) continue;
         let row = byStrike.get(q.strike);
@@ -1223,6 +1248,7 @@ export function computeBoard(quotes: readonly OptionQuote[], spot: number, multi
             row = { strike: q.strike, netGex: 0, absGex: 0, notionalDelta: 0, callOi: 0, putOi: 0, totalOi: 0, callVolume: 0, putVolume: 0, totalVolume: 0, absGexShare: 0, callGex: 0, putGex: 0, pcRatioOi: null, pcRatioVolume: null };
             byStrike.set(q.strike, row);
         }
+        if (hasContractCounts(q)) known.add(q.strike);
         const oi = finiteOr0(q.openInterest);
         const volume = finiteOr0(q.volume);
         const ref = isForwardPriced(q) ? (q.forward as number) : spot;
@@ -1242,7 +1268,7 @@ export function computeBoard(quotes: readonly OptionQuote[], spot: number, multi
     }
     const rows: BoardRow[] = [];
     let absTotal = 0;
-    for (const row of Array.from(byStrike.values()).sort((a, b) => a.strike - b.strike)) {
+    for (const row of Array.from(byStrike.values()).filter((r) => known.has(r.strike)).sort((a, b) => a.strike - b.strike)) {
         row.netGex = row.callGex + row.putGex;
         row.absGex = row.callGex - row.putGex;
         row.totalOi = row.callOi + row.putOi;

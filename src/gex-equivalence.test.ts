@@ -67,6 +67,8 @@ function referenceCrossings(quotes: readonly OptionQuote[], spot: number): Gamma
 
 /** Max pain before GEX-H9, verbatim. */
 function referenceMaxPain(quotes: readonly OptionQuote[]): number | null {
+    // no open interest at all: null since 2026-12-23 (every payout is 0, the direct sum would name the lowest strike)
+    if (quotes.every((x) => x.openInterest == null)) return null;
     const strikes = Array.from(new Set(quotes.map((q) => q.strike).filter((k) => Number.isFinite(k)))).sort((a, b) => a - b);
     let best: number | null = null;
     let bestPayout = Infinity;
