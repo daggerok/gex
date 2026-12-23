@@ -26,7 +26,7 @@ import {
     rowsFromChain, selectDefaultExpirations, todayDate, universeRequest, YahooRateLimitError, YahooShapeError, type Payload, type Quote,
 } from '../options-data';
 import {
-    familiesOf, futuresPrice, isoDate, occSymbol, optionSymbol, QUOTE_FIELDS, scanGreeks, TvRateLimitError, WS_BATCH,
+    familiesOf, futuresPrice, isoDate, occSymbol, optionSymbol, QUOTE_FIELDS, scanGreeks, scanUnderlyings, TvRateLimitError, WS_BATCH,
     WS_BATCH_PAUSE_MS, WS_BATCH_TIMEOUT_MS, type Family, type QuoteValues, type ScanRow, type WantedOption,
 } from './chain';
 import { loadTvSession, redact, sleep, type TvSession } from './env';
@@ -328,12 +328,12 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
             return mine;
         };
         let tvFailures = 0;
-        const readScan = (name: string, groups: WantedOption[][]) => exclusive(async () => {
+        const readScan = (names: string[], groups: WantedOption[][]) => exclusive(async () => {
             if (stop) throw new Error(stop);
             try {
                 const scan = new Map<string, ScanRow>();
                 for (const group of groups) {
-                    (await scanGreeks(name, group, session, { gate, timeoutMs: 30_000 })).forEach((row, key) => {
+                    (await scanGreeks(names, group, session, { gate, timeoutMs: 30_000 })).forEach((row, key) => {
                         const occ = occOfScanName(key);
                         if (occ) scan.set(occ, row);
                     });
@@ -360,7 +360,7 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                     const dates = localExpirations(series.families, new Date(), byRule.has(ticker));
                     const groups = scanGroups(series.families, dates, new Date());
                     const yahoo = await yahooRows(ticker, dates);
-                    const scan = await readScan(series.name, groups);
+                    const scan = await readScan(scanUnderlyings(series.name, series.families), groups);
                     const now = underlyings.find(ticker);
                     const built = localPayload({ symbol: ticker, wanted: groups.flat(), scan, yahoo, price: now.price, underlyingMode: now.mode, now: new Date() });
                     saveLocal('options', ticker, pyJsonDumps(built.payload), dist);

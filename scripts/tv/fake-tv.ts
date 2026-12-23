@@ -28,6 +28,8 @@ export interface FakeRoot {
     dates: number;
     /** strikes listed each side of the forward, as a fraction (wider than the watcher's window) */
     spanPct?: number;
+    /** what the series name as their underlying and the scanner answers to (default: prefix and front), e.g. CBOEFTSE:RUT */
+    underlying?: string;
 }
 
 export interface FakeTv {
@@ -65,7 +67,7 @@ function familiesOf(root: FakeRoot, dates: number[]): Family[] {
         name, prefix,
         series: dates.map((exp): Series => {
             const s = String(exp);
-            return { exp, expTime: `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T20:00:00Z`, root: name, strikes, underlying: `${prefix}:${root.front}` };
+            return { exp, expTime: `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T20:00:00Z`, root: name, strikes, underlying: root.underlying ?? `${prefix}:${root.front}` };
         }),
     }));
 }
@@ -91,7 +93,7 @@ export function startFakeTv(roots: Record<string, FakeRoot>, opts: { answerMs?: 
             options.set(optionSymbol(f.prefix, s.root, s.exp, side, k), { root: r, side, strike: k, exp: s.exp, optRoot: s.root });
         }
     }
-    const fronts = new Map(Object.values(roots).map((r) => [`${r.continuous.slice(0, r.continuous.indexOf(':'))}:${r.front}`, r]));
+    const fronts = new Map(Object.values(roots).map((r) => [r.underlying ?? `${r.continuous.slice(0, r.continuous.indexOf(':'))}:${r.front}`, r]));
     const fake: FakeTv = { chartUrl: '', wsUrl: '', scanUrl: '', added: [], scans: 0, dates, close: () => server.stop(true) };
     const answer = (ws: { send(data: string): unknown }, qs: string, sym: string) => {
         const send = (m: string, p: unknown[]) => ws.send(encodeFrame(JSON.stringify({ m, p })));
@@ -119,8 +121,7 @@ export function startFakeTv(roots: Record<string, FakeRoot>, opts: { answerMs?: 
                 fake.scans++;
                 if (opts.scanMs) await new Promise((r) => setTimeout(r, opts.scanMs));
                 const body = (await req.json()) as { index_filters: { values: string[] }[]; filter: { left: string; right: unknown }[]; range: [number, number] };
-                const front = body.index_filters[0]?.values[0];
-                const r = fronts.get(front);
+                const r = body.index_filters[0]?.values.map((v) => fronts.get(v)).find(Boolean);
                 const range = (left: string) => (body.filter.find((f) => f.left === left)?.right as [number, number] | undefined) ?? [-Infinity, Infinity];
                 const [e0, e1] = range('expiration');
                 const [k0, k1] = range('strike');

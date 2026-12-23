@@ -128,6 +128,16 @@ describe('one round', () => {
         expect(readFileSync(join(dist, 'api', 'options', 'SPY.json'), 'utf8')).toBe(before);
     });
 
+    test('the scanner knows the underlying under another symbol than the one listing its options (CBOE:RUT, CBOEFTSE:RUT)', async () => {
+        tv.close();
+        tv = startFakeTv({ SPY: { continuous: 'NASDAQ:SPY', front: 'SPY', forward: 100, strikeStep: 1, families: ['SPY'], dates: 3, underlying: 'AMEX:SPY' } });
+        TV_HTTP.chartUrl = tv.chartUrl;
+        TV_HTTP.wsUrl = TV_HTTP.proWsUrl = tv.wsUrl;
+        TV_SCAN.url = tv.scanUrl;
+        expect(await round()).toEqual({ ok: ['SPY'], failed: [] });
+        expect(served().quotes.length).toBe(3 * 21 * 2);
+    });
+
     test('a ticker TradingView does not list fails, the others are written', async () => {
         const r = await round({ tickers: ['NOPE', 'SPY'] });
         expect(r.ok).toEqual(['SPY']);
