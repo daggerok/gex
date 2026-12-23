@@ -187,6 +187,7 @@ import { archiveDay, pruneArchives, writeFileAtomic } from "./history-archive";
 import { marketDay as sharedMarketDay } from "../src/backtest/snapshot";
 import { outputPrefixConsole, wantsColumn } from "./output-column";
 import { US_MARKET_HOLIDAYS } from "../src/market-holidays";
+import { dailyCloses } from "../src/yahoo-bars";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
@@ -2256,6 +2257,7 @@ export function buildChartFile(symbol: string, updated: string, body: unknown): 
     if (!result) return null;
     const q = result.indicators?.quote?.[0] ?? {};
     const gmtoffset = result.meta?.gmtoffset;
+    const closes = dailyCloses(result);
     const out: ChartFile = {
         symbol,
         updated,
@@ -2268,7 +2270,7 @@ export function buildChartFile(symbol: string, updated: string, body: unknown): 
         volume: [],
     };
     (result.timestamp ?? []).forEach((ts, i) => {
-        const o = q.open?.[i], h = q.high?.[i], l = q.low?.[i], c = q.close?.[i], v = q.volume?.[i];
+        const o = q.open?.[i], h = q.high?.[i], l = q.low?.[i], c = closes[i], v = q.volume?.[i];
         if (!finite(ts) || !finite(o) || !finite(h) || !finite(l) || !finite(c)) return;
         out.timestamp.push(ts);
         out.open.push(round4(o));
