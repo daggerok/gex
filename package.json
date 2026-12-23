@@ -7,7 +7,7 @@
     "clean": "rm -rf dist",
     "ncp": "mkdir -p dist && ncp api dist/api",
     "build-github-pages": "npm run build -- --public-url=/gex/",
-    "preserve": "npm run ncp",
+    "preserve": "npm run ncp && bun scripts/tv/local-files.ts",
     "serve": "parcel --no-cache --no-source-maps --port ${APP_PORT:-1234}",
     "serve:proxy": "bun ./scripts/options-local-proxy.ts",
     "build": "parcel build --no-cache --no-source-maps",

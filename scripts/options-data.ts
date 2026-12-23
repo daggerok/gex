@@ -1623,7 +1623,7 @@ async function loadUniverse(): Promise<{ symbols: string[]; source: string }> {
 
 // ---- Per-ticker fetch -----------------------------------------------------------
 
-async function resolveOptions(symbol: string): Promise<{ t: YahooTicker; exps: string[]; matched: string } | null> {
+export async function resolveOptions(symbol: string): Promise<{ t: YahooTicker; exps: string[]; matched: string } | null> {
     const variants = symbolVariants(symbol);
     for (const cand of variants) {
         const t = new YahooTicker(cand);
