@@ -21,6 +21,9 @@ let dist = '';
 let tv: FakeTv;
 let hosts: string[] = [];
 let scanStatus = 0;
+let chartStatus = 0;
+let lastClose = 2;
+let callOi = 10;
 let lines: string[] = [];
 
 const unix = (ymd: number) => Date.UTC(Math.floor(ymd / 10000), (Math.floor(ymd / 100) % 100) - 1, ymd % 100) / 1000;
@@ -30,12 +33,13 @@ function yahoo(url: URL): Response {
     if (url.pathname.includes('/v7/finance/options/')) {
         const date = Number(url.searchParams.get('date')) || unix(tv.dates[0]);
         const ymd = tv.dates.find((d) => unix(d) === date)!;
-        const row = (side: 'C' | 'P', strike: number) => ({ contractSymbol: `SPY${String(ymd).slice(2)}${side}${String(strike * 1000).padStart(8, '0')}`, strike, lastPrice: 1.5, volume: 3, openInterest: side === 'C' ? 10 : 20, bid: 99, ask: 99, impliedVolatility: 9 });
+        const row = (side: 'C' | 'P', strike: number) => ({ contractSymbol: `SPY${String(ymd).slice(2)}${side}${String(strike * 1000).padStart(8, '0')}`, strike, lastPrice: 1.5, volume: 3, openInterest: side === 'C' ? callOi : 20, bid: 99, ask: 99, impliedVolatility: 9 });
         const strikes = Array.from({ length: 11 }, (_, i) => 95 + i);
         return Response.json({ optionChain: { result: [{ expirationDates: tv.dates.map(unix), quote: {}, options: [{ calls: strikes.map((k) => row('C', k)), puts: strikes.map((k) => row('P', k)) }] }] } });
     }
     if (url.pathname.includes('/v8/finance/chart/')) {
-        return Response.json({ chart: { result: [{ meta: { gmtoffset: -18000 }, timestamp: [1, 2], indicators: { quote: [{ open: [1, 2], high: [1, 2], low: [1, 2], close: [1, 2], volume: [1, 2] }] } }] } });
+        if (chartStatus) return new Response('no', { status: chartStatus });
+        return Response.json({ chart: { result: [{ meta: { gmtoffset: -18000 }, timestamp: [1, 2], indicators: { quote: [{ open: [1, 2], high: [1, 2], low: [1, 2], close: [1, lastClose], volume: [1, 2] }] } }] } });
     }
     return new Response('crumb', { headers: { 'set-cookie': 'a=b' } });
 }
@@ -50,6 +54,9 @@ beforeEach(() => {
     hosts = [];
     lines = [];
     scanStatus = 0;
+    chartStatus = 0;
+    lastClose = 2;
+    callOi = 10;
     resetYahooSession();
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
@@ -78,7 +85,7 @@ const served = () => JSON.parse(readFileSync(join(dist, 'api', 'options', 'SPY.j
 describe('one round', () => {
     test('greeks, IV, bid and ask from TradingView, open interest, volume and last from Yahoo, no Cboe', async () => {
         const r = await round();
-        expect(r).toEqual({ ok: ['SPY'], failed: [] });
+        expect(r).toEqual({ updated: ['SPY'], unchanged: [], failed: [] });
         const file = served();
         expect(file.underlyingPrice).toBe(100);
         expect(file.expirations.length).toBe(3);
@@ -117,7 +124,7 @@ describe('one round', () => {
             hosts = [];
             rmSync(join(dist, 'tradingview', 'state.json'), { force: true });
             const r = await round({ tickers: ['SPY', 'SPY', 'SPY', 'SPY', 'SPY', 'SPY'] });
-            expect(r.ok).toEqual([]);
+            expect([...r.updated, ...r.unchanged]).toEqual([]);
             expect(r.failed[0].why).toContain('rate limited');
             // the chart page and one scanner request
             expect(hosts.filter((h) => h === '127.0.0.1').length).toBe(2);
@@ -134,14 +141,57 @@ describe('one round', () => {
         TV_HTTP.chartUrl = tv.chartUrl;
         TV_HTTP.wsUrl = TV_HTTP.proWsUrl = tv.wsUrl;
         TV_SCAN.url = tv.scanUrl;
-        expect(await round()).toEqual({ ok: ['SPY'], failed: [] });
+        expect(await round()).toEqual({ updated: ['SPY'], unchanged: [], failed: [] });
         expect(served().quotes.length).toBe(3 * 21 * 2);
     });
 
     test('a ticker TradingView does not list fails, the others are written', async () => {
         const r = await round({ tickers: ['NOPE', 'SPY'] });
-        expect(r.ok).toEqual(['SPY']);
+        expect(r.updated).toEqual(['SPY']);
         expect(r.failed).toEqual([{ ticker: 'NOPE', why: 'TradingView lists no options for it' }]);
+    });
+});
+
+describe('updated or unchanged', () => {
+    const statusLines = () => lines.filter((l) => /\] SPY +(updated|unchanged) /.test(l));
+    const stampOf = (...path: string[]) => (JSON.parse(readFileSync(join(dist, ...path, 'SPY.json'), 'utf8')) as { updated: string }).updated;
+
+    test('the same answers again: unchanged, although the files are written with the new time', async () => {
+        expect((await round()).updated).toEqual(['SPY']);
+        const before: Record<string, string> = { options: stampOf('api', 'options'), charts: stampOf('api', 'charts') };
+        await Bun.sleep(5);
+        expect(await round()).toEqual({ updated: [], unchanged: ['SPY'], failed: [] });
+        for (const kind of ['options', 'charts']) {
+            expect(Date.parse(stampOf('api', kind))).toBeGreaterThan(Date.parse(before[kind]));
+            expect(stampOf('tradingview', kind)).toBe(stampOf('api', kind));
+        }
+        // one line a round, the detail in one column
+        expect(statusLines().map((l) => l.slice(0, l.indexOf('source=')))).toEqual(['[    1/1    ] SPY    updated    ', '[    1/1    ] SPY    unchanged  ']);
+    });
+
+    test('new options only, then a new candle only: updated both times', async () => {
+        await round();
+        callOi = 11;
+        expect((await round()).updated).toEqual(['SPY']);
+        lastClose = 2.5;
+        expect((await round()).updated).toEqual(['SPY']);
+        expect((await round()).unchanged).toEqual(['SPY']);
+    });
+
+    test('compared with the previous round, not with the file the start of the app copied over it from api/', async () => {
+        await round();
+        for (const kind of ['options', 'charts']) writeFileSync(join(dist, 'api', kind, 'SPY.json'), '{"symbol": "SPY", "updated": "2026-01-02T10:00:00-05:00"}');
+        expect((await round()).unchanged).toEqual(['SPY']);
+        expect(served().quotes.length).toBe(3 * 21 * 2);
+    });
+
+    test('no chart from Yahoo: the options decide', async () => {
+        await round();
+        chartStatus = 404;
+        expect((await round()).unchanged).toEqual(['SPY']);
+        callOi = 12;
+        expect((await round()).updated).toEqual(['SPY']);
+        expect(existsSync(join(dist, 'api', 'charts', 'SPY.json'))).toBe(true);
     });
 });
 

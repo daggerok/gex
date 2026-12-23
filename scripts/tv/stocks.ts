@@ -17,12 +17,14 @@
  * `dist/` (local-files.ts): no `api/`, no commit, no deploy. There is no fallback to another source: without a TradingView
  * session, or when TradingView does not answer, the run fails (exit 1) and the earlier files stay with their own time.
  * A 429 or 403 ends the round and pauses the next ones (`rateLimitPauseMs`, kept in dist/tradingview/state.json).
+ * A ticker is `updated` when its options or its chart differ from the copy of the previous round in dist/tradingview (the
+ * `updated` stamp aside), else `unchanged`; its files are written either way, the app shows the time of the last check.
  * Tickers: DEFAULT_TICKERS and TICKERS like scripts/options-data.ts; `-l N` takes the first N.
  */
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-    canonical, dateIso, defaultSymbols, expirationRuleOn, fetchChartFile, isoWithOffset, marketDay, mid, PyInt, pyJsonDumps, resolveOptions,
+    canonical, classifyPayload, dateIso, defaultSymbols, expirationRuleOn, fetchChartFile, isoWithOffset, marketDay, mid, PyInt, pyJsonDumps, resolveOptions,
     rowsFromChain, selectDefaultExpirations, todayDate, universeRequest, YahooRateLimitError, YahooShapeError, type Payload, type Quote,
 } from '../options-data';
 import {
@@ -32,7 +34,7 @@ import {
 import { loadTvSession, redact, sleep, type TvSession } from './env';
 import { rateLimitPauseMs } from './futures';
 import { underlyingCandidates } from './hybrid';
-import { DIST_DIR, LOCAL_DIR, saveLocal, writeLocal } from './local-files';
+import { DIST_DIR, LOCAL_DIR, saveLocal, writeLocal, type LocalKind } from './local-files';
 import { fetchAuthToken, randomId, TvSocket } from './ws';
 
 /** Between the starts of two scanner requests. */
@@ -272,7 +274,7 @@ export interface RoundOptions {
     scanIntervalMs?: number;
     log?: (line: string) => void;
 }
-export interface RoundResult { ok: string[]; failed: { ticker: string; why: string }[] }
+export interface RoundResult { updated: string[]; unchanged: string[]; failed: { ticker: string; why: string }[] }
 
 /** One round. Throws when nothing can be asked: no session, a pause, another round running, TradingView not reachable. */
 export async function runRound(o: RoundOptions): Promise<RoundResult> {
@@ -313,7 +315,14 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
         const underlyings = feed;
 
         const byRule = new Set(expirationRuleOn() ? defaultSymbols().map((s) => canonical(s)) : []);
-        const result: RoundResult = { ok: [], failed: [] };
+        const result: RoundResult = { updated: [], unchanged: [], failed: [] };
+        /** Writes the file, true when its data differs from the previous round: the copy in dist/tradingview, never dist/api, which the start of the app overwrites. */
+        const save = (kind: LocalKind, ticker: string, text: string): boolean => {
+            const copy = join(dist, LOCAL_DIR, kind, `${ticker}.json`);
+            const status = classifyPayload(existsSync(copy) ? readFileSync(copy, 'utf8') : null, text);
+            saveLocal(kind, ticker, text, dist);
+            return status !== 'unchanged';
+        };
         let nextScanAt = 0;
         const gate = async () => {
             const wait = nextScanAt - Date.now();
@@ -354,6 +363,8 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                 const ticker = o.tickers[n - 1];
                 const tag = `[${String(n).padStart(5)}/${String(o.tickers.length).padEnd(5)}] ${ticker.padEnd(6)}`;
                 const started = Date.now();
+                let changed: boolean;
+                let detail: string;
                 try {
                     if (stop) throw new Error(stop);
                     const series = underlyings.find(ticker);
@@ -363,9 +374,8 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                     const scan = await readScan(scanUnderlyings(series.name, series.families), groups);
                     const now = underlyings.find(ticker);
                     const built = localPayload({ symbol: ticker, wanted: groups.flat(), scan, yahoo, price: now.price, underlyingMode: now.mode, now: new Date() });
-                    saveLocal('options', ticker, pyJsonDumps(built.payload), dist);
-                    result.ok.push(ticker);
-                    say(`${tag} updated    source=tradingview expirations=${built.payload.expirations.length} quotes=${built.payload.quotes.length} greeks=${built.withGamma} yahooOI=${built.withOi} yahooOnly=${built.yahooOnly} scans=${groups.length} in=${((Date.now() - started) / 1000).toFixed(1)}s`);
+                    changed = save('options', ticker, pyJsonDumps(built.payload));
+                    detail = `source=tradingview expirations=${built.payload.expirations.length} quotes=${built.payload.quotes.length} greeks=${built.withGamma} yahooOI=${built.withOi} yahooOnly=${built.yahooOnly} scans=${groups.length} in=${((Date.now() - started) / 1000).toFixed(1)}s`;
                 } catch (e) {
                     const why = (e as Error).message;
                     if (e instanceof YahooRateLimitError) stop = stop || 'Yahoo limited the requests';
@@ -375,14 +385,17 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                 }
                 try {
                     const chart = await fetchChartFile(ticker);
-                    if (chart) saveLocal('charts', ticker, JSON.stringify(chart), dist);
+                    if (chart) changed = save('charts', ticker, JSON.stringify(chart)) || changed;
                 } catch (e) {
                     say(`${tag} no chart   Yahoo: ${(e as Error).message} (the earlier candles stay)`);
                 }
+                const status = changed ? 'updated' : 'unchanged';
+                result[status].push(ticker);
+                say(`${tag} ${status.padEnd(9)}  ${detail}`);
             }
         };
         await Promise.all(Array.from({ length: Math.min(YAHOO_WORKERS, o.tickers.length) }, worker));
-        if (state.hits && result.ok.length && !stop) writeLocal(statePath, JSON.stringify({ hits: 0, until: 0 }), dist);
+        if (state.hits && result.updated.length + result.unchanged.length && !stop) writeLocal(statePath, JSON.stringify({ hits: 0, until: 0 }), dist);
         return result;
     } finally {
         feed?.close();
@@ -410,7 +423,7 @@ async function main(): Promise<void> {
     const started = Date.now();
     console.log(`TradingView, local only: ${tickers.length} ticker(s) -> dist/api/options (gitignored); greeks, IV, bid, ask and price from TradingView, open interest, volume and last from Yahoo, no Cboe`);
     const r = await runRound({ tickers });
-    console.log(`TradingView round: ${r.ok.length} updated, ${r.failed.length} failed in ${((Date.now() - started) / 1000).toFixed(1)}s${r.failed.length ? `: ${r.failed.map((f) => f.ticker).join(' ')} keep their earlier file` : ''}`);
+    console.log(`TradingView round: ${r.updated.length} updated, ${r.unchanged.length} unchanged, ${r.failed.length} failed in ${((Date.now() - started) / 1000).toFixed(1)}s${r.failed.length ? `: ${r.failed.map((f) => f.ticker).join(' ')} keep their earlier file` : ''}`);
     if (r.failed.length) process.exitCode = 1;
 }
 
