@@ -2021,6 +2021,7 @@ const App: React.FC = () => {
                         board={gex.board}
                         selectedExps={selectedExps}
                         levels={gex.levels}
+                        oiUnknown={gex.oiUnknown}
                         metrics={gexMetrics}
                         setMetrics={changeGexMetrics}
                         colorTheme={settings.colorTheme}
@@ -2040,6 +2041,7 @@ const App: React.FC = () => {
                         spotIsEstimated={gex.spotIsEstimated}
                         quotes={gex.quotes}
                         levels={gex.levels}
+                        oiUnknown={gex.oiUnknown}
                         isFuturesPriced={gex.isFuturesPriced}
                         selectedExps={selectedExps}
                         metrics={gexMetrics}
@@ -2056,6 +2058,7 @@ const App: React.FC = () => {
                         settings={settings}
                         symbol={meta?.symbol ?? ''}
                         levels={gex.levels}
+                        oiUnknown={gex.oiUnknown}
                         isFuturesPriced={gex.isFuturesPriced}
                         levelExpCount={selectedExps.length}
                         range={chartRange}

@@ -83,6 +83,8 @@ export interface GexViewProps {
     quotes: OptionQuote[];
     /** Shared GexLevels computed ONCE in App (also drawn by the Chart tab). */
     levels: GexLevels | null;
+    /** No open interest and no volume for any selected quote: a message instead of the chart, "n/a" instead of zeros. */
+    oiUnknown: boolean;
     /** True when `symbol` is a futures-priced volatility index (VIX, VXN).
      *  This tab shows a "not supported" message instead of GEX numbers ONLY
      *  when `levels` is also null (toggle off, or Black-76 pricing failed for
@@ -379,7 +381,7 @@ const Row: React.FC<{ label: string; value: string; valueClass?: string; dot?: s
 const NO_PROFILE: GexPoint[] = [];
 
 export const GexView: React.FC<GexViewProps> = ({
-    settings, provider, symbol, spot: effSpot, spotIsEstimated: effSpotIsEstimated, quotes, levels, isFuturesPriced,
+    settings, provider, symbol, spot: effSpot, spotIsEstimated: effSpotIsEstimated, quotes, levels, oiUnknown, isFuturesPriced,
     selectedExps, metrics, setMetrics,
 }) => {
     const { t: tr, lang } = useI18n();
@@ -1493,7 +1495,7 @@ export const GexView: React.FC<GexViewProps> = ({
 
     const chartMessage = selectedExps.length === 0
         ? tr('gex.empty.noSelection')
-        : !chart ? tr('gex.empty.noGamma') : null;
+        : !chart ? tr(oiUnknown ? 'gex.empty.noOi' : 'gex.empty.noGamma') : null;
 
     return (
         <main className="mx-auto flex w-full flex-1 flex-col px-4 pt-4 lg:min-h-0 lg:px-6">
@@ -1575,10 +1577,10 @@ export const GexView: React.FC<GexViewProps> = ({
                             value={profile.length ? `${fmtCompact(sumAbsGamma(profile))} ${tr('gex.unit')}` : na}
                             dotColor={metricColors.absoluteGamma}
                         />
-                        <Row label={tr('gex.sidebar.totalCallOi')} value={fmtInt(totals.callOi)} dotColor={metricColors.callOi} />
-                        <Row label={tr('gex.sidebar.totalPutOi')} value={fmtInt(totals.putOi)} dotColor={metricColors.putOi} />
-                        <Row label={tr('gex.sidebar.totalCallVolume')} value={fmtInt(totals.callVolume)} dotColor={metricColors.callVolume} />
-                        <Row label={tr('gex.sidebar.totalPutVolume')} value={fmtInt(totals.putVolume)} dotColor={metricColors.putVolume} />
+                        <Row label={tr('gex.sidebar.totalCallOi')} value={oiUnknown ? na : fmtInt(totals.callOi)} dotColor={metricColors.callOi} />
+                        <Row label={tr('gex.sidebar.totalPutOi')} value={oiUnknown ? na : fmtInt(totals.putOi)} dotColor={metricColors.putOi} />
+                        <Row label={tr('gex.sidebar.totalCallVolume')} value={oiUnknown ? na : fmtInt(totals.callVolume)} dotColor={metricColors.callVolume} />
+                        <Row label={tr('gex.sidebar.totalPutVolume')} value={oiUnknown ? na : fmtInt(totals.putVolume)} dotColor={metricColors.putVolume} />
                         <Row label={tr('gex.sidebar.pcRatioOi')} value={pcr.byOi != null ? fmt(pcr.byOi) : na} dotColor={metricColors.pcRatioOi} />
                         <Row label={tr('gex.sidebar.pcRatioVolume')} value={pcr.byVolume != null ? fmt(pcr.byVolume) : na} dotColor={metricColors.pcRatioVolume} />
                     </Card>

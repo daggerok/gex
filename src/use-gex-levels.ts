@@ -1,6 +1,6 @@
 /// <reference lib="esnext" />
 import { useMemo } from 'react';
-import { computeBoard, computeGexLevels, contractMultiplier, expirationOiShares, type Board } from './gex';
+import { computeBoard, computeGexLevels, contractMultiplier, expirationOiShares, openInterestUnknown, type Board } from './gex';
 import { isFuturesPricedSymbol } from './greeks';
 import { opexInfo } from './opex';
 import type { GexLevels, OhlcBar, OptionQuote } from './types';
@@ -78,6 +78,8 @@ export interface GexSlice {
     board: Board | null;
     /** Each LOADED expiration's share (0..1) of the OI of all loaded expirations (the Board's expiration chips). */
     oiShares: Record<string, number>;
+    /** The source has no open interest and no volume for any selected quote: no GEX, the tabs say it (gex.ts openInterestUnknown). */
+    oiUnknown: boolean;
 }
 
 export function useGexLevels(
@@ -141,5 +143,7 @@ export function useGexLevels(
     }, [quotes, spot, symbol, isFuturesPriced, referenceForward]);
     const oiShares = useMemo(() => expirationOiShares(quotesByExp), [quotesByExp]);
 
-    return { quotes, spot, spotIsEstimated, levels, isFuturesPriced, board, oiShares };
+    const oiUnknown = useMemo(() => openInterestUnknown(quotes), [quotes]);
+
+    return { quotes, spot, spotIsEstimated, levels, isFuturesPriced, board, oiShares, oiUnknown };
 }
