@@ -561,14 +561,72 @@ export function tradingViewPlan(job: Job, limit?: number): JobPlan | string {
     return { command: ["bun", "scripts/tv/stocks.ts"], env: limit ? { MAX_FETCHES: String(limit) } : {}, commit: [], message: "", deploy: "never", discard: [] };
 }
 
-/** One TradingView round in this checkout: no runner, no git, no lock or record of the partial job. */
-async function runTradingView(plan: JobPlan, dryRun: boolean): Promise<Result> {
+/** Why `--publish` does not fit the other flags, null when it does. Pure. */
+export function publishError(o: { tradingView: boolean; limit?: number; noPush: boolean }): string | null {
+    if (!o.tradingView) return "--publish works with --tradingview only (a run without it commits and pushes by itself)";
+    if (o.limit) return "--publish does not go with -l: a limit run is a test and publishes nothing; name the tickers with DEFAULT_TICKERS";
+    if (o.noPush) return "--publish does not go with --no-push";
+    return null;
+}
+
+/**
+ * One TradingView round in this checkout: no runner, no git, no lock or record of the partial job. With `publish` the tickers
+ * that came are then committed and pushed from the runner worktree, also when another ticker of the round failed.
+ */
+async function runTradingView(p: Paths, plan: JobPlan, o: { dryRun: boolean; publish: boolean }): Promise<Result> {
     const say = (s: string) => console.log(`[ ${new Date().toISOString()} ] partial: ${s}`);
-    say(`start (TradingView, local only: nothing committed, pushed or deployed)${dryRun ? " (dry run)" : ""}: ${plan.command.join(" ")}`);
-    const code = dryRun ? 0 : await runLive(plan.command, dirname(__dirname), plan.env, null);
-    if (code === 0) say(dryRun ? "ok - dry run, nothing fetched" : "ok - TradingView data in dist/api/options, local only");
+    const where = o.publish ? "TradingView, published to the public site after the round" : "TradingView, local only: nothing committed, pushed or deployed";
+    say(`start (${where})${o.dryRun ? " (dry run)" : ""}: ${plan.command.join(" ")}`);
+    if (o.dryRun) {
+        say("ok - dry run, nothing fetched");
+        return "ok";
+    }
+    const since = new Date();
+    const code = await runLive(plan.command, dirname(__dirname), plan.env, null);
+    let published = "";
+    if (o.publish) {
+        try {
+            published = await publishTradingView(p, since, say);
+            say(`publish: ${published}`);
+        } catch (e) {
+            say(`publish failed - ${e instanceof Error ? e.message : String(e)}`);
+            say("failed - the round is in dist/, not on the site");
+            return "failed";
+        }
+    }
+    if (code === 0) say(`ok - ${published || "TradingView data in dist/api/options, local only"}`);
     else say(`failed - ${plan.command.join(" ")} exited with ${code}`);
     return code === 0 ? "ok" : "failed";
+}
+
+/** The round that started at `since` -> api/ of the runner on the newest origin/main -> commit, push, squash, Pages deploy. */
+export async function publishTradingView(p: Paths, since: Date, say: (s: string) => void, deploy: typeof requestDeploy = requestDeploy, dist?: string): Promise<string> {
+    // imported here: loading options-data reads and checks its env, which the other commands do not need
+    const { publishRound } = await import("./tv/publish");
+    const squash = { after: parseSquashAfter(process.env.SQUASH_AFTER), final: partialWindow(nowNy(), false).final };
+    const held = takeLock(p, "partial", say);
+    if (held) throw new Error(held);
+    try {
+        ensureRunner(p, say);
+        const round = publishRound({ api: join(p.runner, "api"), since, dist });
+        if (!round.tickers.length) return "no ticker came in this round, nothing to publish";
+        const plan: JobPlan = { command: [], env: {}, commit: ["api/options", "api/charts", "api/futures", "api/cache.json", "api/tradingview.json"], message: "chore(data): refresh option chains [skip ci]", deploy: "pushed", discard: [] };
+        let pushed: ReturnType<typeof commitAndPush>;
+        try {
+            pushed = commitAndPush(p, plan, say, { squash });
+        } catch (e) {
+            // the round is still in dist/ and the next one brings newer data: a commit left in the runner would only stop that one
+            git(p.runner, ["reset", "-q", "--hard", "origin/main"]);
+            throw new Error(`not pushed, the next round publishes again (${(e instanceof Error ? e.message : String(e)).split(";")[0]})`);
+        }
+        // stamps alone change nothing on the site
+        if (pushed.pushed && round.files) deploy(p, say);
+        if (pushed.pushed) git(p.runner, ["fetch", "-q", "origin", "main"]);
+        git(p.runner, ["reset", "-q", "--hard", "origin/main"]);
+        return `${round.tickers.length} ticker(s), ${round.files} changed file(s): ${pushed.why}`;
+    } finally {
+        releaseLock(p);
+    }
 }
 
 /** What a job runs, mirroring its workflow. Pure. */
@@ -752,6 +810,25 @@ export function discardData(repo: string, paths: string[]): void {
     git(repo, ["clean", "-fdq", "--", ...paths]);
 }
 
+/** Takes the lock of the runner; the reason when another run holds it. */
+function takeLock(p: Paths, job: Job, say: (s: string) => void, started: Date = new Date()): string | null {
+    mkdirSync(p.home, { recursive: true });
+    const stale = unlockStale(p);
+    if (stale.removed) say("removed a stale lock (its process is gone)");
+    if (stale.held) return `locked by pid ${stale.held.pid} (${stale.held.job} since ${stale.held.started})`;
+    writeFileSync(p.lock, JSON.stringify({ pid: process.pid, job, started: started.toISOString() }));
+    return null;
+}
+
+function releaseLock(p: Paths): void {
+    try {
+        const held = lockDecision(readText(p.lock), pidAlive);
+        if (held.info?.pid === process.pid) unlinkSync(p.lock);
+    } catch {
+        /* lock already gone */
+    }
+}
+
 export async function runJob(
     p: Paths,
     job: Job,
@@ -775,11 +852,8 @@ export async function runJob(
     const window = partialWindow(nowNy(), opts.scheduled);
     if (job === "partial" && !window.run) return finish("skipped", window.why);
 
-    mkdirSync(p.home, { recursive: true });
-    const stale = unlockStale(p);
-    if (stale.removed) say("removed a stale lock (its process is gone)");
-    if (stale.held) return finish("skipped", `locked by pid ${stale.held.pid} (${stale.held.job} since ${stale.held.started})`);
-    writeFileSync(p.lock, JSON.stringify({ pid: process.pid, job, started: started.toISOString() }));
+    const held = takeLock(p, job, say, started);
+    if (held) return finish("skipped", held);
     try {
         const squash = { after: parseSquashAfter(process.env.SQUASH_AFTER), final: window.final }; // a wrong value stops before the fetch
         if (!(await online())) return finish("skipped", "offline");
@@ -813,12 +887,7 @@ export async function runJob(
     } catch (e) {
         return finish("failed", e instanceof Error ? e.message : String(e));
     } finally {
-        try {
-            const held = lockDecision(readText(p.lock), pidAlive);
-            if (held.info?.pid === process.pid) unlinkSync(p.lock);
-        } catch {
-            /* lock already gone */
-        }
+        releaseLock(p);
     }
 }
 
@@ -950,6 +1019,10 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
       --no-push                   a manual run commits what it commits but pushes nothing, requests no deploy and keeps the commit in the runner (push it: git -C <runner> push origin HEAD:main); the next run refuses until it is pushed or dropped
       --tradingview               partial only: the chains from your TradingView session (greeks, IV, bid, ask, price) and Yahoo (open interest, volume, last), no Cboe,
                                   for the local app only: written to dist/ of this checkout, never committed, pushed or deployed; fails when TradingView is not signed in
+                                  (DEFAULT_TICKERS="TSLA PLTR": only these tickers; TICKERS="TSLA PLTR": these on top of the default list)
+                                  the futures /ES /NQ /YM /RTY are in the default list of this mode only (all values from TradingView); a run without it never asks for or changes them
+      --publish                   with --tradingview only: after the round commit and push the tickers that came to the PUBLIC repository and deploy the site; for an hour after a
+                                  ticker was last checked GitHub's own refreshes leave it alone (api/tradingview.json), then they take it back
       -p N, --parallel N          N tickers at the same time (CONCURRENCY=N, beats the job's own value)
       in gex -l and -p count tickers (options and charts)
       SQUASH_AFTER=N              env: after a push, N data commits in a row at the tip of main become one (default 10, 0 = never; from 16:30 New York time 2 are enough)
@@ -993,10 +1066,13 @@ async function main(argv: string[]): Promise<void> {
         }
         const job = args[0] as Job;
         if (!JOBS.includes(job)) return fail(`unknown job '${args[0] ?? ""}'; one of ${JOBS.join(", ")} (bun run data:help)`);
+        const publish = has("--publish");
+        const wrong = publish ? publishError({ tradingView: has("--tradingview"), limit: shared.limit, noPush: has("--no-push") }) : null;
+        if (wrong) return fail(wrong);
         if (has("--tradingview")) {
             const plan = tradingViewPlan(job, shared.limit);
             if (typeof plan === "string") return fail(plan);
-            if ((await runTradingView(plan, has("--dry-run"))) === "failed") process.exitCode = 1;
+            if ((await runTradingView(p, plan, { dryRun: has("--dry-run"), publish })) === "failed") process.exitCode = 1;
             return;
         }
         const r = await runJob(p, job, {

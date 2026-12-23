@@ -11,7 +11,7 @@ import { resetYahooSession, type Quote } from '../options-data';
 import { TV_SCAN, type Family, type ScanRow } from './chain';
 import { startFakeTv, type FakeTv } from './fake-tv';
 import { assertLocal, DIST_DIR, restoreLocal, saveLocal } from './local-files';
-import { localPayload, occOfScanName, runRound, scanGroups } from './stocks';
+import { localPayload, occOfScanName, roundTickers, runRound, scanGroups } from './stocks';
 import { TV_HTTP } from './ws';
 
 const REPO = join(__dirname, '..', '..');
@@ -192,6 +192,51 @@ describe('updated or unchanged', () => {
         callOi = 12;
         expect((await round()).updated).toEqual(['SPY']);
         expect(existsSync(join(dist, 'api', 'charts', 'SPY.json'))).toBe(true);
+    });
+});
+
+describe('futures', () => {
+    const LIVE = { state: 'live' as const, message: '', until: null, since: 0 };
+    const file = (root: string, value: number, at = new Date()) => JSON.stringify({ symbol: root, updated: at.toISOString(), value });
+    const writer = (values: Record<string, number>) => async (roots: readonly string[], dir: string, servedDir: string) => {
+        for (const root of roots) if (values[root]) [dir, servedDir].forEach((d) => { mkdirSync(d, { recursive: true }); writeFileSync(join(d, `${root}.json`), file(root, values[root])); });
+        return LIVE;
+    };
+
+    test('they are in the default list of the TradingView mode; an own list has what it names', () => {
+        const byDefault = roundTickers({});
+        expect(byDefault.futures).toEqual(['ES', 'NQ', 'YM', 'RTY']);
+        expect(byDefault.tickers).toContain('SPY');
+        expect(roundTickers({ TICKERS: 'TSLA /MES' }).futures).toEqual(['ES', 'NQ', 'YM', 'RTY', 'MES']);
+        expect(roundTickers({ DEFAULT_TICKERS: 'SPY QQQ' })).toEqual({ tickers: ['SPY', 'QQQ'], futures: [] });
+        expect(roundTickers({ DEFAULT_TICKERS: 'SPY,/ES, nq1!' })).toEqual({ tickers: ['SPY'], futures: ['ES', 'NQ'] });
+        expect(roundTickers({ DEFAULT_TICKERS: '/ES' })).toEqual({ tickers: [], futures: ['ES'] });
+        expect(roundTickers({ DEFAULT_TICKERS: '/ES', TICKERS: 'ES' })).toEqual({ tickers: ['ES'], futures: ['ES'] }); // the stock
+    });
+
+    test('updated, then unchanged; a root that did not come keeps its file and fails the round', async () => {
+        expect(await round({ tickers: [], futures: ['ES', 'NQ'], readFutures: writer({ ES: 1, NQ: 1 }) })).toEqual({ updated: ['/ES', '/NQ'], unchanged: [], failed: [] });
+        const r = await round({ tickers: [], futures: ['ES', 'NQ', 'YM'], readFutures: writer({ ES: 1, NQ: 2 }) });
+        expect(r).toEqual({ updated: ['/NQ'], unchanged: ['/ES'], failed: [{ ticker: '/YM', why: 'TradingView sent no complete chain' }] });
+        for (const file of ['futures/ES.json', 'charts/ES=F.json', 'charts/NQ=F.json']) expect(existsSync(join(dist, 'api', file))).toBe(true);
+        expect(existsSync(join(dist, 'api', 'charts', 'YM=F.json'))).toBe(false);
+        expect(hosts.every((h) => h.endsWith('yahoo.com'))).toBe(true);
+    });
+
+    test('the tickers of the round come before them; a rate limit pauses the next round', async () => {
+        const r = await round({ futures: ['ES'], readFutures: async () => { throw new Error('tradingview.com answered 429: rate limited, wait 15 minutes'); } });
+        expect(r.updated).toEqual(['SPY']);
+        expect(r.failed.map((f) => f.ticker)).toEqual(['/ES']);
+        await expect(round()).rejects.toThrow('paused until');
+    });
+
+    test('starting the app keeps the newer futures file', () => {
+        for (const [folder, value, at] of [['tradingview', 2, new Date()], ['api', 1, new Date(Date.now() - 60_000)]] as const) {
+            mkdirSync(join(dist, folder, 'futures'), { recursive: true });
+            writeFileSync(join(dist, folder, 'futures', 'ES.json'), file('ES', value, at));
+        }
+        expect(restoreLocal(dist)).toBe(1);
+        expect(JSON.parse(readFileSync(join(dist, 'api', 'futures', 'ES.json'), 'utf8')).value).toBe(2);
     });
 });
 
