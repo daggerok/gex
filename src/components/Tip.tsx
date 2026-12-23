@@ -67,7 +67,7 @@ export const Tip: React.FC<{
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
     return (
-        <span ref={wrapRef} className={wrapperClassName} onMouseEnter={show} onMouseLeave={() => setOpen(false)} onFocus={show} onBlur={() => setOpen(false)} aria-describedby={mounted ? tooltipId : undefined}>
+        <span ref={wrapRef} className={wrapperClassName} onMouseEnter={show} onMouseLeave={() => setOpen(false)} onFocus={show} onBlur={() => setOpen(false)} data-tip={text && (!onlyWhenCut || mounted) ? 'on' : undefined} aria-describedby={mounted ? tooltipId : undefined}>
             {children}
             {mounted && createPortal(
                 <div
