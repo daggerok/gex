@@ -63,7 +63,8 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - A Values table under the chart shows each metric at every level
 - Smooth zoom and pan on the strike axis with buttons, wheel, trackpad pinch, drag and keys: every step is a share of what is in view and glides, the zoom follows the cursor, remembered per ticker
 - The chart opens on the spot view: the spot price in the middle, about 2.3% of the spot each side, the height fitted to the biggest bar in view; Reset returns to it, zooming out shows all strikes
-- Vertical zoom with Shift held on the plus and minus buttons: every bar and the AG line grow or shrink together, Reset sets the height back; once zoomed in, the up and down arrow buttons, Shift + Up and Shift + Down and dragging move the chart up and down
+- Drag the numbers of an axis to zoom it, like on TradingView: a value axis up or down, the strike axis right or left; double click on an axis resets only that axis
+- Vertical zoom also with Shift held on the plus and minus buttons: every bar and the AG line grow or shrink together, Reset sets the height back; once zoomed in, the up and down arrow buttons, Shift + Up and Shift + Down and dragging move the chart up and down
 - Keys on the chart: R reloads the open ticker, F toggles full screen
 
 **Chart tab**
