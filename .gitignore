@@ -1,0 +1,54 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+
+# Diagnostic reports (https://nodejs.org/api/report.html)
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# Dependency directories
+node_modules/
+
+# Optional npm cache directory
+.npm
+
+# dotenv environment variable files
+.env
+.env.development.local
+.env.test.local
+.env.production.local
+.env.local
+
+# parcel-bundler cache (https://parceljs.org/)
+.cache
+.parcel-cache
+
+# Next.js build output
+out
+
+# output
+dist
+
+.idea/
+.DS_Store
+workspace-*
+SCRATCHPAD.md
+package-lock.json
+
+.claude/worktrees/
+
+# local work files of agents and probes (never committed)
+.temp/
+
+# half-written files of an interrupted fetcher run (scripts write <file>.tmp, then rename it)
+*.tmp
+
+# api/futures/ (bun run tv:futures) IS committed and published (owner 2026-10-25, may be removed later for space);
+# the TradingView session never goes into a file of the repo (scripts/tv/env.ts redact())
+
+# CME daily volume files of the open interest cross-check (bun run proxy, scripts/tv/cme-oi.ts): local only, never published
+api/futures/cme/

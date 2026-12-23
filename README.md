@@ -1,0 +1,217 @@
+# GEX [![CI](https://github.com/daggerok/gex/actions/workflows/ci.yaml/badge.svg)](https://github.com/daggerok/gex/actions/workflows/ci.yaml)
+
+Options GEX board in English and Russian: enter a ticker, pick expirations and see the **Calls | Strike | Puts** chain, a per-strike **Board**, **GEX** (gamma exposure by strike with key levels) and a price **Chart**. Live at https://daggerok.github.io/gex/ - data comes live through a local proxy on your computer, otherwise from the cache published with the site
+
+<!-- toc -->
+<a id="toc"></a>
+
+**Оглавление**
+
+- [Как пользоваться](#kak-polzovatsya)
+- [Features](#features)
+- [Возможности](#vozmozhnosti)
+- [Getting started](#getting-started)
+- [License](#license)
+<!-- /toc -->
+
+<a id="kak-polzovatsya"></a>
+## Как пользоваться
+
+1. Открой https://daggerok.github.io/gex/ (или `bun run live` локально, тогда данные живые; Ctrl+C останавливает всё) и введи тикер, Enter
+2. Выбери экспирации в панели рядом с вкладками, все вкладки берут один и тот же выбор
+3. Вкладки: Деск (цепочка опционов), Доска (строка на страйк), GEX (гамма-экспозиция по страйкам с уровнями) и График (свечи с теми же уровнями)
+4. 📖 в верхней панели открывает Гайд: как всё устроено и справочник всех уровней, метрик и колонок, с поиском
+
+[к оглавлению](#toc)
+
+<a id="features"></a>
+## Features
+
+**Ticker and expirations**
+- Search a ticker or a company name with suggestions, press Enter to load it
+- Suggestions mark valid tickers that have no listed options with `(no options)`
+- The empty search field hints at the main indices, ETFs and mega caps
+- Pick one, several or all expirations in a panel next to the tabs, with All and Reset
+- Each expiration chip shows its share of the open interest, and the same selection is used on every tab
+- Nothing loads on page open except the ticker you had open last time
+
+**Data source**
+- The source is chosen by itself: live from CBOE, then Yahoo, then NASDAQ with the local proxy, otherwise the cache published with the site
+- A label next to the ticker says where the data came from (`LIVE CBOE`, `CACHE 2026-10-23`) and its tooltip says why live is off
+- An Auto switch in the top bar turns the proxy discovery on or off
+- Settings -> Data source -> Advanced fixes one source (always cache, or one provider) and sets the proxy URL
+- Futures `/ES`, `/NQ`, `/YM`, `/RTY` run live through your TradingView account with the local proxy, stocks and indices there show 15 minute delayed quotes
+
+**Desk tab**
+- The Calls | Strike | Puts chain with bid, mid, ask, IV, volume, open interest and greeks
+- One section per selected expiration with sticky headers, collapse and expand all or one section
+- The at-the-money row is highlighted and centered after a load
+- Scroll marks next to the scrollbar jump to each expiration, the at-the-money row and the peak rows
+- Columns per side are chosen in Settings, including higher-order greeks
+- The tooltip of an open interest cell names the day it was last changed
+
+**Board tab**
+- One row per strike: Net GEX, Abs GEX, notional delta, open interest and volume (total, call, put), put/call ratios and the share of Abs GEX
+- A gold cup marks the peak and a silver cup the runner-up of each column, peak rows are tinted by the Net GEX sign
+- Scroll marks for the tinted rows and the at-the-money row
+
+**GEX tab**
+- Gamma exposure by strike: Net GEX bars, or call GEX up and put GEX down with the switch in the Net GEX chip
+- Bars are as wide as the regular strike step; an adjusted strike (QQQ 604.78 next to 605) shares the place of its neighbour
+- An absolute gamma line with a ring at every strike, other metrics as lines, levels as labelled vertical lines
+- A sidebar with the Cursor card, the totals (Total Net GEX with its regime, total gamma, open interest, volume, put/call) and the Levels table
+- A Values table under the chart shows each metric at every level
+- Smooth zoom and pan on the strike axis with buttons, wheel, trackpad pinch, drag and keys: every step is a share of what is in view and glides, the zoom follows the cursor, remembered per ticker
+- The chart opens on the spot view: the spot price in the middle, about 2.3% of the spot each side, the height fitted to the biggest bar in view; Reset returns to it, zooming out shows all strikes
+- Drag the numbers of an axis to zoom it, like on TradingView: a value axis up or down, the strike axis right or left; double click on an axis resets only that axis
+- Vertical zoom also with Shift held on the plus and minus buttons: every bar and the AG line grow or shrink together, Reset sets the height back; once zoomed in, the up and down arrow buttons, Shift + Up and Shift + Down and dragging move the chart up and down
+- Keys on the chart: R reloads the open ticker, F toggles full screen
+
+**Chart tab**
+- Daily candles with the same levels as price lines
+- Range buttons 1M, 3M, 6M, 1Y and All
+- The crosshair snaps to the open, high, low or close
+- OPEX Low and OPEX High: the low and the high of every monthly options expiration day as dotted segments, with a dated line at each OPEX day and at the next one
+- Hover or tap an OPEX segment for its day, price and when it was traded beyond
+
+**Metrics and Levels panels**
+- Metric chips: Net GEX, absolute gamma, call and put open interest, call and put volume, put/call by open interest and by volume
+- Level chips: Max Net GEX, Min Net GEX, Net GEX+ and -, 75% Sum Net GEX+ and -, Gamma Flip, Zero GEX, Max Pain, Spot, Max AG, OPEX Low, OPEX High and Sigma
+- Zero GEX is drawn as a line or as a band, Sigma as percent steps or statistical sigma
+- Show or hide each chip, change each colour, Reset brings the defaults back
+
+**Custom levels**
+- Add your own named level with a right click, two-finger click or long press on the GEX or Chart plot
+- Edit, rename, recolor or delete it, drag it on the Chart tab, show or hide it with its chip
+- Stored per ticker in the browser
+
+**Backtest (As of)**
+- Open an archived day or a backup from the top bar and every tab reads that snapshot
+- Import a zip, create a backup of chosen tickers, download or remove what the browser holds
+- A banner shows the backtest and one click goes back to the latest data
+
+**Settings, Guide and layout**
+- Light, dark or system theme, two colour palettes, English and Russian interface
+- Settings: data source, Desk columns, backtest data, clearing the cached data and settings
+- A Guide opens from the top bar with a search over every level, metric and column
+- Full screen for a chart with the F key or its button, pinch zoom and long press on touch screens
+- Everything you choose is remembered in the browser only
+
+**Data and automation**
+- GitHub Actions refresh the cache of the 27 default tickers and the rest of the cached tickers, and deploy the site
+- A local data runner on a Mac keeps the hourly refreshes going (`bun run data:setup`)
+- After its push the runner squashes the data commits at the tip of `main`: 10 in a row become one, after 16:30 New York time 2 are enough (`SQUASH_AFTER=N` changes the limit, 0 = never); code commits are never rewritten
+- Daily archive zips and on-demand backtest backups
+- `bun run status` shows what runs: app, proxy, TradingView live mode, data runner
+
+[к оглавлению](#toc)
+
+<a id="vozmozhnosti"></a>
+## Возможности
+
+**Тикер и экспирации**
+- Поиск тикера или названия компании с подсказками, Enter загружает его
+- Подсказки помечают `(no options)` валидные тикеры без листингованных опционов
+- Пустое поле подсказывает основные индексы, ETF и мегакапы
+- Одна, несколько или все экспирации выбираются в панели рядом с вкладками, есть All и Reset
+- Каждая экспирация показывает долю открытого интереса, выбор общий для всех вкладок
+- При открытии страницы грузится только тикер, который был открыт в прошлый раз
+
+**Источник данных**
+- Источник выбирается сам: с локальным прокси живые данные CBOE, затем Yahoo, затем NASDAQ, иначе кэш, опубликованный с сайтом
+- Метка рядом с тикером показывает источник (`LIVE CBOE`, `CACHE 2026-10-23`), её подсказка объясняет, почему нет живых данных
+- Переключатель Auto в верхней панели включает и выключает поиск прокси
+- Settings -> Data source -> Advanced фиксирует один источник (только кэш или один провайдер) и задаёт адрес прокси
+- Фьючерсы `/ES`, `/NQ`, `/YM`, `/RTY` идут вживую через ваш аккаунт TradingView и локальный прокси, акции и индексы там показываются с задержкой 15 минут
+
+**Вкладка Desk**
+- Цепочка Calls | Strike | Puts с bid, mid, ask, IV, объёмом, открытым интересом и греками
+- Секция на каждую выбранную экспирацию с липкими заголовками, свернуть и развернуть все или одну
+- Строка at-the-money подсвечена и центрируется после загрузки
+- Метки у полосы прокрутки ведут к каждой экспирации, строке at-the-money и строкам с пиками
+- Колонки каждой стороны выбираются в Settings, включая греки высших порядков
+- Подсказка ячейки открытого интереса называет день его последнего изменения
+
+**Вкладка Board**
+- Строка на страйк: Net GEX, Abs GEX, номинальная дельта, открытый интерес и объём (всего, колл, пут), отношения put/call и доля Abs GEX
+- Золотой кубок отмечает пик, серебряный второе место каждой колонки, строки с пиком подкрашены по знаку Net GEX
+- Метки прокрутки для подкрашенных строк и строки at-the-money
+
+**Вкладка GEX**
+- Гамма-экспозиция по страйкам: столбцы Net GEX или колл GEX вверх и пут GEX вниз переключателем в чипе Net GEX
+- Ширина столбцов равна обычному шагу страйков; скорректированный страйк (QQQ 604.78 рядом с 605) делит место с соседом
+- Линия абсолютной гаммы с кольцом на каждом страйке, остальные метрики линиями, уровни подписанными вертикальными линиями
+- Боковая панель с карточкой Cursor, итогами (Total Net GEX с режимом, общая гамма, открытый интерес, объём, put/call) и таблицей Levels
+- Таблица Values под графиком показывает каждую метрику на каждом уровне
+- Плавный масштаб и сдвиг по оси страйков кнопками, колесом, щипком на трекпаде, перетаскиванием и клавишами: каждый шаг это доля видимого диапазона с плавным переходом, масштаб идёт за курсором, запоминается по тикеру
+- График открывается на виде со спотом: цена спота посередине, около 2,3% от спота в каждую сторону, высота по самому большому столбцу в окне; Reset возвращает этот вид, отдаление показывает все страйки
+- Вертикальный масштаб кнопками плюс и минус с зажатым Shift: все столбцы и линия AG растут или уменьшаются вместе, Reset возвращает высоту; при увеличении график двигают вверх и вниз кнопки со стрелками, Shift + вверх, Shift + вниз и перетаскивание
+- Клавиши на графике: R перезагружает открытый тикер, F включает полный экран
+
+**Вкладка Chart**
+- Дневные свечи с теми же уровнями линиями цены
+- Кнопки периода 1M, 3M, 6M, 1Y и All
+- Перекрестие прилипает к open, high, low или close
+- OPEX Low и OPEX High: минимум и максимум каждого дня месячной экспирации опционов пунктирными отрезками, с датированной линией на каждый день OPEX и на следующий
+- Наведение или касание отрезка OPEX показывает его день, цену и когда цена прошла за него
+
+**Панели Metrics и Levels**
+- Чипы метрик: Net GEX, абсолютная гамма, открытый интерес колл и пут, объём колл и пут, put/call по открытому интересу и по объёму
+- Чипы уровней: Max Net GEX, Min Net GEX, Net GEX+ и -, 75% Sum Net GEX+ и -, Gamma Flip, Zero GEX, Max Pain, Spot, Max AG, OPEX Low, OPEX High и Sigma
+- Zero GEX рисуется линией или полосой, Sigma шагами в процентах или статистической сигмой
+- Каждый чип можно показать или скрыть, у каждого свой цвет, Reset возвращает значения по умолчанию
+
+**Свои уровни**
+- Свой именованный уровень добавляется правым кликом, кликом двумя пальцами или долгим нажатием на графике GEX или Chart
+- Его можно изменить, переименовать, перекрасить или удалить, перетащить на вкладке Chart, показать или скрыть чипом
+- Хранятся по тикеру в браузере
+
+**Бэктест (As of)**
+- Открой архивный день или бэкап из верхней панели, и каждая вкладка читает этот снимок
+- Импорт zip, создание бэкапа выбранных тикеров, скачивание и удаление того, что хранит браузер
+- Баннер показывает бэктест, один клик возвращает к свежим данным
+
+**Настройки, Гайд и вид**
+- Светлая, тёмная или системная тема, две цветовые палитры, интерфейс на английском и русском
+- Settings: источник данных, колонки Desk, данные бэктеста, очистка кэша данных и настроек
+- Гайд открывается из верхней панели с поиском по каждому уровню, метрике и колонке
+- Полный экран графика клавишей F или кнопкой, масштаб щипком и долгое нажатие на сенсорных экранах
+- Всё, что ты выбрал, запоминается только в браузере
+
+**Данные и автоматизация**
+- GitHub Actions обновляют кэш 27 тикеров по умолчанию и остальных кэшированных тикеров и публикуют сайт
+- Локальный раннер данных на Mac держит почасовые обновления (`bun run data:setup`)
+- Раннер после push сжимает коммиты данных на вершине `main`: 10 подряд в один, после 16:30 по Нью-Йорку хватает 2 (`SQUASH_AFTER=N` меняет порог, 0 выключает); коммиты кода не переписываются
+- Ежедневные архивы zip и бэкапы для бэктеста по запросу
+- `bun run status` показывает, что запущено: приложение, прокси, живой режим TradingView, раннер данных
+
+[к оглавлению](#toc)
+
+<a id="getting-started"></a>
+## Getting started
+
+```bash
+git clone https://github.com/daggerok/gex.git && cd gex
+bun install -E
+bun run all     # app on http://localhost:1234 and the local proxy on http://localhost:8787, Ctrl+C stops both
+bun test        # unit tests
+bun run build   # production build
+```
+
+- Stack: React 19, TypeScript, Tailwind CSS v4, Recharts, lightweight-charts, Parcel 2, Bun; `bun run app` or `bun run proxy` start one part, `bun run status` shows what runs
+- Data: `scripts/options-data.ts` writes `api/options/*.json` from Cboe, Yahoo and NASDAQ; by hand `TICKERS="PLTR HOOD" ./scripts/options-data.ts`
+- Updates: GitHub Actions refresh the cache, `bun run data:setup` starts the same hourly refreshes on a Mac (`bun run data:status`); every push to `main` deploys through `github-pages.yml`
+- Flags of both data scripts (`-h` for help): `-l N` (`--limit N`, for tests: at most N tickers in the whole run, sets `MAX_FETCHES`, `CHART_MAX_FETCHES` and `ROTATE_STALE=0`) and `-p N` (`--parallel N`, `CONCURRENCY`), e.g. `./scripts/options-data.ts -l 3` or `bun run data:run partial -l 3 -p 2`; a limited `data:run` commits and deploys nothing and discards the data it wrote; `bun run data:run partial --no-push` commits what a manual run commits but does not push, request the Pages deploy or reset the runner, so the commit stays in the runner worktree (push it with `git -C <runner> push origin HEAD:main`; the next run refuses until it is pushed or dropped)
+- Live locally: `bun run live` checks the TradingView session (renews it from Chrome when missing or expired), then starts the app (port 1234, `APP_PORT`) and the proxy (port 8787, `PORT`) together; Ctrl+C stops both, `bun run status` shows what runs
+- Futures live mode by steps: `bun run tv:session` saves your TradingView session outside the repository, `bun run tv:check` tests it
+- Before a PR: `bun test`, `bun run test:e2e`, `bun run build` pass, `api/` has no changes you did not mean, every UI string has `en` and `ru` in `src/i18n.tsx`
+- The data workflow and the local runner can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
+
+[к оглавлению](#toc)
+
+<a id="license"></a>
+## License
+
+See [LICENSE](LICENSE)
+
+[к оглавлению](#toc)

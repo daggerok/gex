@@ -1,0 +1,74 @@
+{
+  "name": "gex",
+  "version": "1.0.0",
+  "description": "GEX",
+  "source": "src/index.html",
+  "scripts": {
+    "clean": "rm -rf dist",
+    "ncp": "mkdir -p dist && ncp api dist/api",
+    "build-github-pages": "npm run build -- --public-url=/gex/",
+    "preserve": "npm run ncp",
+    "serve": "parcel --no-cache --no-source-maps --port ${APP_PORT:-1234}",
+    "serve:proxy": "bun ./scripts/options-local-proxy.ts",
+    "build": "parcel build --no-cache --no-source-maps",
+    "postbuild": "npm run ncp",
+    "app": "bun ./scripts/check-ports.ts app && npm run serve",
+    "proxy": "bun ./scripts/check-ports.ts proxy && npm run serve:proxy",
+    "live": "bun scripts/live.ts",
+    "all": "bun ./scripts/check-ports.ts all && npm-run-all --parallel serve serve:proxy",
+    "status": "bun scripts/status.ts",
+    "test": "bun test",
+    "backtest:backup": "bun scripts/backtest-backup.ts",
+    "test:e2e": "bun src/e2e-run.ts",
+    "data:setup": "bun scripts/data-local.ts setup",
+    "data:status": "bun scripts/data-local.ts status",
+    "data:logs": "bun scripts/data-local.ts logs",
+    "data:run": "bun scripts/data-local.ts run",
+    "data:pause": "bun scripts/data-local.ts pause",
+    "data:resume": "bun scripts/data-local.ts resume",
+    "data:uninstall": "bun scripts/data-local.ts uninstall",
+    "data:help": "bun scripts/data-local.ts help",
+    "tv:session": "bun scripts/tv/session.ts",
+    "tv:check": "bun scripts/tv/check.ts",
+    "tv:futures": "bun scripts/tv/futures.ts"
+  },
+  "keywords": [
+    "npm-run-all",
+    "tailwind",
+    "parcel",
+    "react",
+    "html",
+    "css",
+    "ncp",
+    "bun"
+  ],
+  "author": "Maksim Kostromin / GitHub: daggerok",
+  "license": "MIT",
+  "dependencies": {
+    "lightweight-charts": "5.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "recharts": "3.10.1",
+    "tailwindcss": "4.3.5"
+  },
+  "devDependencies": {
+    "@parcel/resolver-default": "2.16.4",
+    "@parcel/transformer-sass": "2.16.4",
+    "@tailwindcss/postcss": "4.3.3",
+    "@types/bun": "1.4.5",
+    "@types/node": "26.6.6",
+    "@types/papaparse": "5.5.2",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "ncp": "2.0.0",
+    "npm-run-all": "4.1.5",
+    "papaparse": "5.7.1",
+    "parcel": "2.16.4",
+    "playwright": "1.65.0"
+  },
+  "postcss": {
+    "plugins": {
+      "@tailwindcss/postcss": {}
+    }
+  }
+}
