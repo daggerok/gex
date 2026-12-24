@@ -1,6 +1,7 @@
 /// <reference lib="esnext" />
 import * as React from 'react';
-import { ChainTable, type ChainSection } from '../components/ChainTable';
+import type { ChainSection } from '../chain-sections';
+import { ChainTable } from '../components/ChainTable';
 import { Icon } from '../components/Icon';
 import { KeyOnboarding } from '../components/KeyOnboarding';
 import { LoadError } from '../components/LoadError';

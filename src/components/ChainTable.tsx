@@ -1,6 +1,7 @@
 /// <reference lib="esnext" />
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ChainSection } from '../chain-sections';
 import { centerRowInScroll, scrollRowToMiddle } from '../center-row';
 import { BOARD_COLUMNS, boardPeakMarks, nearestStrikeTo, type BoardColumn, type StrikePeakMarks } from '../gex';
 import { DESK_HELP_KEYS } from '../help-texts';
@@ -21,20 +22,12 @@ import { BOARD_COLUMN_LABEL_KEY, boardColumns } from '../views/BoardView';
 // OPTION CHAIN TABLE
 // ============================================================================
 
-/** One expiration's worth of grouped quotes, ready to render as a section. */
 /**
  * Max number of leading rows that get a staggered animation delay. Keeping this
  * small means the effect is visible on load but never turns a multi-thousand-row
  * chain into a long "flickering" cascade.
  */
 export const STAGGER_ROWS = 15;
-
-export interface ChainSection {
-    expiration: string;
-    calls: Map<number, OptionQuote>;
-    puts: Map<number, OptionQuote>;
-    strikes: number[];
-}
 
 /** Every toggleable side column of Settings → Desk columns plus the always-shown price columns (was a hand list that missed lambda..color). */
 export type DeskColumnKey = keyof SideColumnSettings | 'bid' | 'mid' | 'ask';
@@ -189,21 +182,21 @@ export const ExpirationSection = React.memo(function ExpirationSection({ section
     colorTheme?: ColorThemeId;
     collapsed: boolean;
     active: boolean;
-    /** Toggles the section of this expiration; must be stable (memo, GEX-H11). */
-    onToggle: (expiration: string) => void;
+    /** Toggles this section (by its id); must be stable (memo, GEX-H11). */
+    onToggle: (id: string) => void;
     /** Registers this section's sticky expiration BAR element (a real box we can
      *  measure; the .od-sec wrapper is `display: contents` and has no box). Used
      *  for active-section tracking. Stable. */
-    registerBar: (expiration: string, el: HTMLButtonElement | null) => void;
+    registerBar: (id: string, el: HTMLButtonElement | null) => void;
     /** Registers this section's ATM (at-the-money) row element so the desk can
      *  scroll it to the vertical center on load / expand (center-strike view). Stable. */
-    registerAtm: (expiration: string, el: HTMLDivElement | null) => void;
+    registerAtm: (id: string, el: HTMLDivElement | null) => void;
 }) {
     const ax = accentOf(colorTheme);
     const { t } = useI18n();
-    const { expiration, calls, puts, strikes } = section;
-    const innerRef = useCallback((el: HTMLButtonElement | null) => registerBar(expiration, el), [registerBar, expiration]);
-    const atmRef = useCallback((el: HTMLDivElement | null) => registerAtm(expiration, el), [registerAtm, expiration]);
+    const { id, calls, puts, strikes } = section;
+    const innerRef = useCallback((el: HTMLButtonElement | null) => registerBar(id, el), [registerBar, id]);
+    const atmRef = useCallback((el: HTMLDivElement | null) => registerAtm(id, el), [registerAtm, id]);
     // the strike nearest to spot, ties to the lower one (the scroll marks use the same rule)
     const atmStrike = useMemo(() => (spot == null ? null : nearestStrikeTo(strikes, spot)), [spot, strikes]);
 
@@ -234,7 +227,7 @@ export const ExpirationSection = React.memo(function ExpirationSection({ section
     const labelsTop = { top: `calc((${index} + 1) * var(--od-bar) + var(--od-hrow))`, zIndex: 30 } as React.CSSProperties;
 
     return (
-        <div data-exp={expiration} className="od-sec">
+        <div data-exp={id} className="od-sec">
             {/* Expiration bar — always sticky, accumulates into the top pile.
                 Whole bar is one toggle; only the chevron rotates (v / >).
                 NOTE: the measurement ref lives HERE (on the bar), not on the
@@ -244,9 +237,9 @@ export const ExpirationSection = React.memo(function ExpirationSection({ section
             <button
                 ref={innerRef}
                 type="button"
-                onClick={() => onToggle(expiration)}
+                onClick={() => onToggle(id)}
                 aria-expanded={!collapsed}
-                aria-label={`${collapsed ? t('chain.expandExp') : t('chain.collapseExp')}: ${expiration}`}
+                aria-label={`${collapsed ? t('chain.expandExp') : t('chain.collapseExp')}: ${id}`}
                 style={barTop}
                 className={
                     'od-bar sticky flex w-full items-center justify-start gap-2 px-2 text-[11px] font-semibold ' +
@@ -263,7 +256,7 @@ export const ExpirationSection = React.memo(function ExpirationSection({ section
                      className={'h-3 w-3 transition-transform ' + (collapsed ? '-rotate-90' : '')}>
                     <path d="m6 9 6 6 6-6" />
                 </svg>
-                <span className="tabular-nums">{expiration}&nbsp; {t('chain.strikes', { count: strikes.length })}</span>
+                <span className="tabular-nums">{id}&nbsp; {t('chain.strikes', { count: strikes.length })}</span>
                 </Tip>
                 </span>
             </button>
@@ -370,13 +363,15 @@ export const ChainTable: React.FC<{
     // everything back to fully expanded. Collapse/expand is now PURELY MANUAL
     // (via the per-section headers and Expand all / Collapse all) — there is no
     // scroll-driven auto collapse/expand.
-    const expKeyReset = sections.map((s) => s.expiration).join(',');
+    const expKeyReset = sections.map((s) => s.id).join(',');
     useEffect(() => {
         setCollapsed(new Set());
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [symbol, expKeyReset]);
 
-    const allCollapsed = sections.length > 0 && sections.every((s) => collapsed.has(s.expiration));
+    // an expiration split by option root is several sections, but one expiration
+    const expirationCount = new Set(sections.map((s) => s.expiration)).size;
+    const allCollapsed = sections.length > 0 && sections.every((s) => collapsed.has(s.id));
 
     // Which section is highlighted / whose sub-headers stay pinned.
     const [activeExp, setActiveExp] = useState<string>('');
@@ -406,7 +401,7 @@ export const ChainTable: React.FC<{
      */
     const stopCentering = useRef<(() => void) | null>(null);
     // the sticky pile above a section's rows: one --od-bar per bar up to and including its own
-    const pileInset = useCallback((exp: string) => Math.max(0, sections.findIndex((s) => s.expiration === exp) + 1) * barPxOf(scrollRef.current), [sections]);
+    const pileInset = useCallback((exp: string) => Math.max(0, sections.findIndex((s) => s.id === exp) + 1) * barPxOf(scrollRef.current), [sections]);
     const centerStrike = useCallback((exp: string) => {
         stopCentering.current?.();
         stopCentering.current = centerRowInScroll(() => scrollRef.current, () => atmRefs.current.get(exp) ?? null, () => pileInset(exp));
@@ -428,7 +423,7 @@ export const ChainTable: React.FC<{
         const bar = barRefs.current.get(exp);
         if (!container || !bar) return;
         const barPx = barPxOf(container);
-        const idx = Math.max(0, sections.findIndex((s) => s.expiration === exp));
+        const idx = Math.max(0, sections.findIndex((s) => s.id === exp));
         // bar.offsetTop is the bar's natural position within the (position:relative)
         // scroll container; subtract the pile height of the earlier bars so THIS
         // bar lands exactly at its pinned slot.
@@ -451,12 +446,12 @@ export const ChainTable: React.FC<{
     const toggleOne = useCallback((exp: string) => {
         // If clicking a different expiration than the active one -> focus it.
         if (exp !== activeExp) {
-            const expandedCount = sections.filter((s) => !collapsed.has(s.expiration)).length;
+            const expandedCount = sections.filter((s) => !collapsed.has(s.id)).length;
             if (expandedCount > 1) {
                 // Smart: many expanded -> exclusive, only clicked stays open.
                 // This satisfies "collapse current date (4th) and expand clicked"
                 // plus cleans up the other expanded ones for a focused view.
-                setCollapsed(new Set(sections.map((s) => s.expiration).filter((e) => e !== exp)));
+                setCollapsed(new Set(sections.map((s) => s.id).filter((e) => e !== exp)));
             } else {
                 // Only current active is expanded (or all collapsed): swap.
                 setCollapsed((prev) => {
@@ -498,11 +493,11 @@ export const ChainTable: React.FC<{
     }, []);
     // Expand all brings the FIRST expiration's ATM row to the middle of the desk (owner 2026-10-25), like a fresh load
     const toggleAll = useCallback(() => {
-        const expandAll = sections.every((s) => collapsed.has(s.expiration));
-        setCollapsed(expandAll ? new Set() : new Set(sections.map((s) => s.expiration)));
+        const expandAll = sections.every((s) => collapsed.has(s.id));
+        setCollapsed(expandAll ? new Set() : new Set(sections.map((s) => s.id)));
         if (expandAll && sections.length) {
-            setActiveExp(sections[0].expiration);
-            centerStrike(sections[0].expiration);
+            setActiveExp(sections[0].id);
+            centerStrike(sections[0].id);
         }
     }, [sections, collapsed, centerStrike]);
 
@@ -520,13 +515,13 @@ export const ChainTable: React.FC<{
         // (index * barPx). Walk in order; the last pinned bar is the active one,
         // because everything above it is already stacked in the pile.
         sections.forEach((s, i) => {
-            const bar = barRefs.current.get(s.expiration);
+            const bar = barRefs.current.get(s.id);
             if (!bar) return;
             const rel = bar.getBoundingClientRect().top - top;
             // Small tolerance so the very-first (top=0) bar counts as pinned.
-            if (rel <= i * barPx + 1) current = s.expiration;
+            if (rel <= i * barPx + 1) current = s.id;
         });
-        if (!current && sections.length) current = sections[0].expiration;
+        if (!current && sections.length) current = sections[0].id;
         setActiveExp(current);
     }, [sections]);
 
@@ -540,7 +535,7 @@ export const ChainTable: React.FC<{
     }, [recomputeActive]);
 
     useEffect(() => {
-        setActiveExp((cur) => (cur && sections.some((s) => s.expiration === cur)) ? cur : (sections[0]?.expiration ?? ''));
+        setActiveExp((cur) => (cur && sections.some((s) => s.id === cur)) ? cur : (sections[0]?.id ?? ''));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [sections.length]);
 
@@ -554,7 +549,7 @@ export const ChainTable: React.FC<{
     const centerWhenShown = useRef<string | null>(null);
     useEffect(() => {
         if (!sections.length) return;
-        const exp = sections[0].expiration;
+        const exp = sections[0].id;
         if ((scrollRef.current?.clientHeight ?? 0) === 0) centerWhenShown.current = exp;
         else centerStrike(exp);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -578,7 +573,8 @@ export const ChainTable: React.FC<{
     // (components/ScrollMarks.tsx, markedOnly) right of the desk. Top to bottom over the rows on screen: each section's
     // expiration bar (a grey tick), then, for an expanded section, only its ATM row (Spot colour) and the rows the Board
     // would mark if it showed that one expiration: the peaks and runner-ups of the Board columns of the chosen metrics
-    // (gex.ts boardPeakMarks on that expiration's quotes), in the Net GEX sign colour of the row. No levels, no plain rows.
+    // (gex.ts boardPeakMarks on that section's quotes: an expiration split by root is marked per root), in the Net GEX sign
+    // colour of the row. No levels, no plain rows.
     const metricColors = useMetricColors();
     const netView = netGexView.use();
     const peakColumns = useMemo(
@@ -592,18 +588,18 @@ export const ChainTable: React.FC<{
     const markRows = useMemo<ScrollMarkRow[]>(() => {
         const out: ScrollMarkRow[] = [];
         sections.forEach((s, i) => {
-            out.push({ key: `${s.expiration}|`, strike: Number.NaN, netGex: Number.NaN, header: s.expiration });
-            if (collapsed.has(s.expiration) || !s.strikes.length) return;
+            out.push({ key: `${s.id}|`, strike: Number.NaN, netGex: Number.NaN, header: s.id });
+            if (collapsed.has(s.id) || !s.strikes.length) return;
             const atm = spot == null ? null : nearestStrikeTo(s.strikes, spot);
             for (const strike of s.strikes) {
                 const m = marksBySection[i].get(strike);
-                out.push({ key: `${s.expiration}|${strike}`, strike, netGex: m?.netGex ?? Number.NaN, atm: strike === atm, peaks: m?.peaks, seconds: m?.seconds });
+                out.push({ key: `${s.id}|${strike}`, strike, netGex: m?.netGex ?? Number.NaN, atm: strike === atm, peaks: m?.peaks, seconds: m?.seconds });
             }
         });
         return out;
     }, [sections, collapsed, spot, marksBySection]);
     const markColors = useMemo(() => ({ pos: metricColors.netGexPos, neg: metricColors.netGexNeg, zero: NEUTRAL_TICK, atm: atmColor, section: SECTION_TICK }), [metricColors.netGexPos, metricColors.netGexNeg, atmColor]);
-    // which section and strike a mark row is (its key is `expiration|strike`, a header has no strike)
+    // which section and strike a mark row is (its key is `section id|strike`, a header has no strike)
     const markOf = useCallback((r: ScrollMarkRow) => {
         const cut = (r.key ?? '').lastIndexOf('|');
         return { exp: (r.key ?? '').slice(0, cut), header: r.header != null };
@@ -618,7 +614,7 @@ export const ChainTable: React.FC<{
     }, [markOf, scrollBarToPinned, pileInset]);
     const describeMark = useCallback((r: ScrollMarkRow): string => {
         if (r.header != null) {
-            const s = sections.find((x) => x.expiration === r.header);
+            const s = sections.find((x) => x.id === r.header);
             return [r.header, t('chain.strikes', { count: s?.strikes.length ?? 0 }), ...(collapsed.has(r.header) ? [t('desk.marks.collapsed')] : [])].join(' · ');
         }
         const parts = [`${markOf(r).exp}   ${fmt(r.strike)}   ${t('board.col.netGex')} ${Number.isFinite(r.netGex) ? fmtSignedCompact(r.netGex) : '-'}`];
@@ -638,7 +634,7 @@ export const ChainTable: React.FC<{
             {/* Controls ABOVE the desk (full width): count LEFT, the symbol and its spot in the MIDDLE, toggle RIGHT. */}
             <div className="mb-2 flex w-full items-center justify-between gap-3 shrink-0">
                 <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                    {sections.length} {sections.length === 1 ? t('chain.expirations') : t('chain.expirationsPlural')}
+                    {expirationCount} {expirationCount === 1 ? t('chain.expirations') : t('chain.expirationsPlural')}
                     <HelpButton label={t('desk.help.label')} paragraphs={DESK_HELP_KEYS.map((k) => t(k))} align="left" />
                 </span>
                 {summary && <div className="min-w-0 flex-1 text-center">{summary}</div>}
@@ -692,15 +688,15 @@ export const ChainTable: React.FC<{
                 <div className="od-desk" style={{ minWidth: odMinWidth }}>
                     {sections.map((s, i) => (
                         <ExpirationSection
-                            key={s.expiration}
+                            key={s.id}
                             section={s}
                             index={i}
                             spot={spot}
                             callColumns={visibleColumns.calls}
                             putColumns={visibleColumns.puts}
                             colorTheme={colorTheme}
-                            collapsed={collapsed.has(s.expiration)}
-                            active={activeExp === s.expiration}
+                            collapsed={collapsed.has(s.id)}
+                            active={activeExp === s.id}
                             onToggle={onToggleSection}
                             registerBar={registerBar}
                             registerAtm={registerAtm}

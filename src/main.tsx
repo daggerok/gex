@@ -812,7 +812,7 @@ import { createRoot } from 'react-dom/client';
 import { pickExpirations } from './expiration-select';
 import { recordEscape, RESET_ALL_EVENT } from './zoom-pan';
 import { AttributionFooter, RepoFooter } from './components/AttributionFooter';
-import type { ChainSection } from './components/ChainTable';
+import { chainSections } from './chain-sections';
 import { AsOfMenuSection, AsOfSelect } from './components/AsOfSelect';
 import { BackupDialog } from './components/BackupDialog';
 import { BacktestManager } from './components/BacktestManager';
@@ -1651,20 +1651,8 @@ const App: React.FC = () => {
         return provider.needsKeyFor(sym, ctxFor(settings, provider)) && !meta && !metaLoading;
     }, [provider, settings, tickerInput, meta, metaLoading]);
 
-    // ---- Derived table data: one section per loaded expiration -------------
-    const sections: ChainSection[] = useMemo(() => {
-        const exps = Object.keys(expData).sort(); // earliest -> latest
-        return exps.map((expiration) => {
-            const callMap = new Map<number, OptionQuote>();
-            const putMap = new Map<number, OptionQuote>();
-            const strikeSet = new Set<number>();
-            for (const q of expData[expiration]) {
-                strikeSet.add(q.strike);
-                (q.side === 'call' ? callMap : putMap).set(q.strike, q);
-            }
-            return { expiration, calls: callMap, puts: putMap, strikes: Array.from(strikeSet).sort((a, b) => a - b) };
-        });
-    }, [expData]);
+    // ---- Derived table data: one section per loaded expiration (or per option root of it, chain-sections.ts)
+    const sections = useMemo(() => chainSections(expData), [expData]);
     const hasRows = sections.some((s) => s.strikes.length > 0);
 
     const spot = useMemo(() => {
