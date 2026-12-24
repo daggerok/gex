@@ -383,6 +383,14 @@ export interface SigmaLevels {
     statBasis: SigmaStatBasis | null;
 }
 
+/** Shares (0..1) of the open interest within PLACEHOLDER_IV_WINDOW_PCT of spot whose provider IV is a failed solve (src/greeks.ts isPlaceholderIv). */
+export interface PlaceholderIvShare {
+    /** Gamma computed from the IV of the neighbours. */
+    estimated: number;
+    /** No gamma: nothing in the expiration can replace the IV, so these contracts are left out of every GEX sum. */
+    missing: number;
+}
+
 /** Key levels derived from a chain slice (output of computeGexLevels). */
 export interface GexLevels {
     spot: number;
@@ -423,6 +431,11 @@ export interface GexLevels {
      * `futuresPriced` = no sweep for a futures-priced symbol (VIX, VXN, review GEX-H5).
      */
     gammaFlipUnavailable: 'ivCoverage' | 'futuresPriced' | null;
+    /**
+     * How much of the open interest near spot has a failed-solve IV of the source (review G-1, src/gex.ts placeholderIvShare).
+     * Null when nothing near spot has an open interest.
+     */
+    placeholderIv: PlaceholderIvShare | null;
     maxNetGex: number | null;
     minNetGex: number | null;
     /** "Net GEX+" - null if none qualifies. */

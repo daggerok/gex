@@ -9,6 +9,8 @@ import { marketDate, zonedTimeToMs } from './backtest/snapshot';
 // bodies (never at top-level), so the cycle is safe — see
 // https://nodejs.org/api/esm.html#circular-dependencies for why this works.
 import { enrichFuturesPricedQuotes } from './vix-pricing';
+// The same kind of cycle: gex.ts reads this file's constants only inside function bodies and default parameters.
+import { repairImpliedVols } from './gex';
 
 // ---------------------------------------------------------------------------
 // Client-side Black-Scholes greeks — SINGLE SOURCE OF TRUTH for model math
@@ -416,6 +418,30 @@ export function impliedVolFromGamma(spot: number, strike: number, years: number,
     return Math.exp(best);
 }
 
+/** The lower bound Yahoo's IV solver starts from, and the value it returns when it never leaves it. */
+const YAHOO_IV_FLOOR = 1e-5;
+
+/**
+ * True when the IV of this quote is a failed solve of Yahoo, not a volatility (review G-1). Found in the published files of
+ * 2026-12: with bid and ask at 0 (at night, before the open) Yahoo's bisection between 1e-5 and 1 gives up after a few
+ * halvings and returns the point it stopped at, exactly 2^-k * (1 - 1e-5) + 1e-5: 0.500005, 0.2500075, 0.12500875,
+ * 0.062509375, 0.0312596875 ... 1e-5. A plain floor cannot tell them: 0.0625, 0.125 and 0.25 look like real volatilities,
+ * while SGOV and SHY really trade below 5%. So the value itself is compared, and only for a quote without a live bid and
+ * ask; 1e-5 is a failed solve in any quote (a price below the intrinsic value).
+ */
+export function isPlaceholderIv(q: Pick<OptionQuote, 'iv' | 'bid' | 'ask'>): boolean {
+    const iv = q.iv;
+    if (typeof iv !== 'number' || !Number.isFinite(iv) || iv <= 0) return false;
+    if (iv <= YAHOO_IV_FLOOR * 1.001) return true;
+    if (Number(q.bid) > 0 && Number(q.ask) > 0) return false;
+    const share = (iv - YAHOO_IV_FLOOR) / (1 - YAHOO_IV_FLOOR);
+    const halvings = Math.round(-Math.log2(share));
+    return halvings >= 1 && Math.abs(share * 2 ** halvings - 1) < 1e-6;
+}
+
+/** `greeksMissingReason` of a quote whose IV is a placeholder that nothing in its expiration can replace. */
+export const PLACEHOLDER_IV_REASON = 'placeholder_iv';
+
 export function hasFirstOrderGreeks(q: OptionQuote): boolean {
     return num(q.delta) != null && num(q.gamma) != null;
 }
@@ -554,6 +580,7 @@ export function enrichQuotesWithModelGreeks(
     }
     const spot = resolveEnrichmentSpot(quotes, underlyingPrice);
     const dividendYield = dividendYieldForSymbol(symbol);
+    if (!isFuturesPriced && spot !== null) return enrichWithRepairedIvs(quotes, spot, dividendYield);
     let changed = false;
     const out = quotes.map((q) => {
         const next = enrichQuoteWithModelGreeks(q, spot, dividendYield, isFuturesPriced);
@@ -561,6 +588,43 @@ export function enrichQuotesWithModelGreeks(
         return next;
     });
     return changed ? out : quotes;
+}
+
+/**
+ * The spot-priced branch of enrichQuotesWithModelGreeks: a quote that needs our own greeks and carries a placeholder IV
+ * (isPlaceholderIv) is priced with the IV repaired from its neighbours (gex.ts repairImpliedVols, all real IVs of the
+ * expiration count, low ones too). Without this the placeholder became a gamma, and Net GEX, AG and the walls stood on it
+ * (review G-1: the wrong Net GEX sign in 34 of 165 files). When nothing can replace it the greeks stay null, so the quote
+ * is left out of the sums instead of adding a made-up gamma. `iv` keeps the provider's value; provider greeks are untouched.
+ */
+function enrichWithRepairedIvs(quotes: OptionQuote[], spot: number, dividendYield: number): OptionQuote[] {
+    // model greeks an older version computed from the placeholder (a backup file) are not provider greeks: computed again
+    const needsRepair = (q: OptionQuote) => isPlaceholderIv(q) && (!hasFirstOrderGreeks(q) || q.greeksSource === 'black-scholes');
+    const bare = quotes.some(needsRepair)
+        ? quotes.map((q) => (needsRepair(q) && hasFirstOrderGreeks(q) ? withoutModelGreeks(q) : q))
+        : null;
+    const repaired = bare && repairImpliedVols(bare, spot, undefined, (q) => num(q.iv) !== null && (q.iv as number) > 0 && !isPlaceholderIv(q));
+    let changed = false;
+    const out = quotes.map((q, i) => {
+        let next: OptionQuote;
+        if (bare && repaired && needsRepair(q)) {
+            if (repaired[i].ivRepair) {
+                next = { ...enrichQuoteWithModelGreeks(repaired[i], spot, dividendYield), iv: q.iv };
+                delete next.ivRepair;
+            } else if (isQuoteExpired(q)) next = enrichQuoteWithModelGreeks(bare[i], spot, dividendYield); // 'expired', not a repair that failed
+            else next = { ...bare[i], greeksMissingReason: PLACEHOLDER_IV_REASON };
+        } else next = enrichQuoteWithModelGreeks(q, spot, dividendYield);
+        if (next !== q) changed = true;
+        return next;
+    });
+    return changed ? out : quotes;
+}
+
+/** The quote without the greeks of our own model. */
+function withoutModelGreeks(q: OptionQuote): OptionQuote {
+    const out: OptionQuote = { ...q, delta: null, gamma: null, theta: null, vega: null, rho: null, greeksSource: null };
+    for (const k of HIGHER_ORDER_GREEK_KEYS) out[k] = null;
+    return out;
 }
 
 /**

@@ -1,5 +1,5 @@
 /// <reference lib="esnext" />
-import { enrichChainResult, enrichQuotesWithModelGreeks, hasFirstOrderGreeks, hasHigherOrderGreeks, isExpired, isFuturesPricedSymbol } from '../greeks';
+import { enrichChainResult, enrichQuotesWithModelGreeks, hasFirstOrderGreeks, hasHigherOrderGreeks, isExpired, isFuturesPricedSymbol, PLACEHOLDER_IV_REASON } from '../greeks';
 import { bulkCache, bulkKey, bulkRawKey, cacheGet, cacheSet, pricingKeySuffix } from '../settings-store';
 import { isAsOfProviderId } from './asof';
 import type { ChainMeta, ChainResult, DataProvider, OptionQuote, ProviderContext } from '../types';
@@ -10,13 +10,18 @@ import { dbg, num } from '../utils';
 // ============================================================================
 
 
+/** True when this quote went through the model greeks: it has them, or its failed-solve IV could not be replaced. */
+function wasEnriched(q: OptionQuote): boolean {
+    return hasHigherOrderGreeks(q) || q.greeksSource === 'black-scholes' || q.greeksSource === 'black-76' || q.greeksMissingReason === PLACEHOLDER_IV_REASON;
+}
+
 /** True when a bulk ChainResult already has model/higher-order greeks on quotes. */
 export function chainLooksEnriched(result: ChainResult): boolean {
     const qs = result.quotes;
     if (!qs.length) return true;
     // Sample a few rows — static cache & post-enrichment results fill higher-order.
     for (let i = 0; i < qs.length && i < 12; i++) {
-        if (hasHigherOrderGreeks(qs[i]) || qs[i].greeksSource === 'black-scholes' || qs[i].greeksSource === 'black-76') return true;
+        if (wasEnriched(qs[i])) return true;
     }
     // If every sampled row has no IV and no first-order, enrichment cannot help
     // (e.g. NASDAQ) — treat as "done" so we don't re-walk on every cache hit.
@@ -167,7 +172,7 @@ async function loadLazyExpiration(provider: DataProvider, symbol: string, expira
     if (hit) {
         dbg('cache hit (lazy)', key);
         // Re-enrich legacy cache entries that predate client-side BS/Black-76.
-        if (hit.some((q) => hasHigherOrderGreeks(q) || q.greeksSource === 'black-scholes' || q.greeksSource === 'black-76')) return hit;
+        if (hit.some(wasEnriched)) return hit;
         const enriched = enrichQuotesWithModelGreeks(hit, meta?.underlyingPrice ?? null, symbol, vixFuturesPricing);
         if (enriched !== hit) await cacheSet(key, { fetchedAt, quotes: enriched });
         return enriched;
