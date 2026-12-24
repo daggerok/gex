@@ -123,7 +123,7 @@ describe('live mode: event stream', () => {
 });
 
 describe('live mode: the session is handled by itself', () => {
-    const expired: WatcherStatus = { state: 'expired', message: 'session expired -> run bun run tv:session', until: null, since: 0 };
+    const expired: WatcherStatus = { state: 'expired', message: 'session expired -> run ./scripts/tv/session.ts', until: null, since: 0 };
 
     test('expired at start: imports from Chrome once and starts again with the new session', async () => {
         const made: FakeWatcher[] = [];
@@ -140,7 +140,7 @@ describe('live mode: the session is handled by itself', () => {
         expect(imports).toBe(1);
         expect(made).toHaveLength(2);
         expect(engine.status.state).toBe('live');
-        // the token's expiry time is in the status (bun run status), the token itself never
+        // the token's expiry time is in the status (./scripts/status.ts), the token itself never
         expect(engine.statusJson()).toMatchObject({ state: 'live', roots: ['ES'], tokenValidUntil: 1_800_000_000_000 });
     });
 
@@ -167,7 +167,7 @@ describe('live mode: the session is handled by itself', () => {
         let imports = 0;
         const engine = new TvLiveEngine({
             roots: ['ES'], log: () => {}, retryMs: 10_000,
-            makeWatcher: (_r, hooks) => new FakeWatcher(hooks, { state: 'no-session', message: 'no session -> run bun run tv:session', until: null, since: 0 }),
+            makeWatcher: (_r, hooks) => new FakeWatcher(hooks, { state: 'no-session', message: 'no session -> run ./scripts/tv/session.ts', until: null, since: 0 }),
             fingerprint: () => null,
             importSession: async (): Promise<ImportResult> => { imports++; return { ok: false, reason: 'x' }; },
         });

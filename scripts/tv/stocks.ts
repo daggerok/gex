@@ -4,7 +4,7 @@
 /**
  * The option chains of the default tickers from the owner's TradingView session, for the LOCAL app only (owner 2026-12-22:
  * "locally fetch data not from cboe but use my local tradingview instead"). Started by
- * `bun run data:run partial --tradingview` (scripts/data-local.ts) and by the workspace `scripts/update-data.sh gex
+ * `./scripts/data-local.ts run partial --tradingview` (scripts/data-local.ts) and by the workspace `scripts/update-data.sh gex
  * --tradingview`. One run = one round over all tickers:
  *
  *   TradingView  one websocket quote session: price of the underlying and its option series (`options-info`);
@@ -304,7 +304,7 @@ export function roundTickers(env: Record<string, string | undefined>): { tickers
     return { tickers: names.map((s) => canonical(s)), futures };
 }
 
-/** One pass over the roots with the reader of `bun run tv:futures --once`, written to `dir` and `distDir`. */
+/** One pass over the roots with the reader of `./scripts/tv/futures.ts --once`, written to `dir` and `distDir`. */
 async function readFuturesOnce(roots: readonly string[], dir: string, distDir: string, log: (line: string) => void): Promise<WatcherStatus> {
     const watcher = new FuturesWatcher({ roots: [...roots], once: true, watchMs: WATCH_MIN_MS, refreshMs: DEFAULT_REFRESH_MS, help: false }, { log }, { dir, distDir });
     await watcher.runOnce();
@@ -323,7 +323,7 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
     };
     const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 8);
 
-    if (!session) throw new Error('no TradingView session: log in to tradingview.com in Chrome, then run bun run tv:session');
+    if (!session) throw new Error('no TradingView session: log in to tradingview.com in Chrome, then run ./scripts/tv/session.ts');
     const state = readJson<PauseState>(statePath) ?? { hits: 0, until: 0 };
     if (Date.now() < state.until) throw new Error(`TradingView limited the requests earlier: paused until ${clock(state.until)}, nothing asked`);
     const holder = existsSync(lockPath) ? readJson<{ pid: number }>(lockPath)?.pid : undefined;
@@ -354,7 +354,7 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
             const auth = await fetchAuthToken(session);
             if (auth.status === 429 || auth.status === 403) throw new Error(limited(`tradingview.com answered ${auth.status}`));
             if (auth.status >= 400) throw new Error(`tradingview.com answered ${auth.status}`);
-            if (!auth.token || !auth.loggedIn) throw new Error('the TradingView session expired: log in to tradingview.com in Chrome, then run bun run tv:session');
+            if (!auth.token || !auth.loggedIn) throw new Error('the TradingView session expired: log in to tradingview.com in Chrome, then run ./scripts/tv/session.ts');
             feed = await Underlyings.open(session, auth.token, auth.isPro === true, o.tickers);
             const underlyings = feed;
 

@@ -276,7 +276,7 @@ describe('paths and help', () => {
     const pkg = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
     const cmds = Object.keys(pkg.scripts).filter((k) => k.startsWith('data:'));
     expect(cmds.length).toBe(8);
-    for (const c of cmds) expect(HELP).toContain(`bun run ${c}`);
+    for (const c of cmds) expect(HELP).toContain(`./scripts/data-local.ts ${c.slice('data:'.length)}`);
   });
 
   test('help lists -l and -p with their env vars, -l says for tests', () => {

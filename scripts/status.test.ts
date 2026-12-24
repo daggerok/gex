@@ -54,9 +54,9 @@ const off = (): Partial<Probe> => ({
 
 describe('status: parsing', () => {
     test('ps lines, tv:futures watchers, the pm2 daemon', () => {
-        const procs = parsePs('  101 bun scripts/tv/futures.ts --watch 2m\n  102 /bin/zsh -c bun scripts/tv/futures.ts\n 103 PM2 v7.0.1: God Daemon (/Users/u/.pm2)\n\n 104 bun ./scripts/options-local-proxy.ts\n');
-        expect(procs).toHaveLength(4);
-        expect(findWatchers(procs).map((p) => p.pid)).toEqual([101]);
+        const procs = parsePs('  101 bun scripts/tv/futures.ts --watch 2m\n  102 /bin/zsh -c bun scripts/tv/futures.ts\n 103 PM2 v7.0.1: God Daemon (/Users/u/.pm2)\n\n 104 bun ./scripts/options-local-proxy.ts\n 105 bun --no-env-file ./scripts/tv/futures.ts --watch\n');
+        expect(procs).toHaveLength(5);
+        expect(findWatchers(procs).map((p) => p.pid)).toEqual([101, 105]);
         expect(pm2DaemonRuns(procs)).toBe(true);
         expect(pm2DaemonRuns(procs.filter((p) => p.pid !== 103))).toBe(false);
     });
@@ -121,7 +121,7 @@ describe('status: words', () => {
         const login = engineWords(engine({ state: 'expired' }), NOW, TZ);
         expect(login.level).toBe('off');
         expect(login.state).toContain('login needed');
-        expect(login.fix).toContain('bun run tv:session');
+        expect(login.fix).toContain('./scripts/tv/session.ts');
         expect(engineWords(engine({ state: 'rate-limited', until: NOW + 10 * 60_000 }), NOW, TZ).state).toBe('rate limited by TradingView, retries at 14:40');
         expect(engineWords(engine({ engine: false, state: 'off' }), NOW, TZ).fix).toContain('GEX_TV=0');
         expect(engineWords(engine({ state: 'error', message: 'boom' }), NOW, TZ).state).toBe('error: boom');
@@ -158,16 +158,16 @@ describe('status: the screen', () => {
         expect(fix('App')).toContain('bun run all');
         expect(fix('Local proxy')).toBe('bun run proxy');
         expect(fix('TradingView live')).toBe('bun run proxy');
-        expect(fix('TradingView session')).toBe('bun run tv:session');
-        expect(fix('Data runner')).toBe('bun run data:setup');
+        expect(fix('TradingView session')).toBe('./scripts/tv/session.ts');
+        expect(fix('Data runner')).toBe('./scripts/data-local.ts setup');
         expect(fix('pm2')).toContain('bun run start');
-        expect(fix('tv:futures')).toContain('bun run tv:futures --watch');
+        expect(fix('tv:futures')).toContain('./scripts/tv/futures.ts --watch');
     });
 
     test('a tv:futures watcher next to the live proxy is a warning; a paused schedule says data:resume', () => {
         const rows = buildRows(probe({ watchers: [{ pid: 7, command: 'bun scripts/tv/futures.ts' }], runner: { ...probe().runner, loaded: false } }), TZ);
         expect(rows.find((r) => r.label === 'tv:futures')?.level).toBe('warn');
-        expect(rows.find((r) => r.label === 'Data runner')?.fix).toBe('bun run data:resume');
+        expect(rows.find((r) => r.label === 'Data runner')?.fix).toBe('./scripts/data-local.ts resume');
     });
 
     test('pm2 app stopped -> restart', () => {

@@ -107,11 +107,11 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 
 **Data and automation**
 - GitHub Actions refresh the cache of the 27 default tickers and the rest of the cached tickers, and deploy the site
-- A local data runner on a Mac keeps the hourly refreshes going (`bun run data:setup`)
+- A local data runner on a Mac keeps the hourly refreshes going (`./scripts/data-local.ts setup`)
 - After its push the runner squashes the data commits at the tip of `main`: 10 in a row become one, after 16:30 New York time 2 are enough (`SQUASH_AFTER=N` changes the limit, 0 = never); code commits are never rewritten
 - Daily archive zips and on-demand backtest backups
 - A data run repeats until Ctrl-C with `--watch`, with a pause of N minutes between runs with `--interval=N`
-- `bun run status` shows what runs: app, proxy, TradingView live mode, data runner
+- `./scripts/status.ts` shows what runs: app, proxy, TradingView live mode, data runner
 
 [back to contents](#toc)
 
@@ -126,14 +126,14 @@ bun test        # unit tests
 bun run build   # production build
 ```
 
-- Stack: React 19, TypeScript, Tailwind CSS v4, Recharts, lightweight-charts, Parcel 2, Bun; `bun run app` or `bun run proxy` start one part, `bun run status` shows what runs
+- Stack: React 19, TypeScript, Tailwind CSS v4, Recharts, lightweight-charts, Parcel 2, Bun; `bun run app` or `bun run proxy` start one part, `./scripts/status.ts` shows what runs
 - Data: `scripts/options-data.ts` writes `api/options/*.json` from Cboe, Yahoo and NASDAQ; by hand `TICKERS="PLTR HOOD" ./scripts/options-data.ts`
-- Updates: GitHub Actions refresh the cache, `bun run data:setup` starts the same hourly refreshes on a Mac (`bun run data:status`); every push to `main` deploys through `github-pages.yml`
-- Flags of both data scripts (`-h` for help): `-l N` (`--limit N`, for tests: at most N tickers in the whole run, sets `MAX_FETCHES`, `CHART_MAX_FETCHES` and `ROTATE_STALE=0`) and `-p N` (`--parallel N`, `CONCURRENCY`), e.g. `./scripts/options-data.ts -l 3` or `bun run data:run partial -l 3 -p 2`; a limited `data:run` commits and deploys nothing and discards the data it wrote; `bun run data:run partial --no-push` commits what a manual run commits but does not push, request the Pages deploy or reset the runner, so the commit stays in the runner worktree (push it with `git -C <runner> push origin HEAD:main`; the next run refuses until it is pushed or dropped)
-- Live locally: `bun run live` checks the TradingView session (renews it from Chrome when missing or expired), then starts the app (port 1234, `APP_PORT`) and the proxy (port 8787, `PORT`) together; Ctrl+C stops both, `bun run status` shows what runs
-- Futures live mode by steps: `bun run tv:session` saves your TradingView session outside the repository, `bun run tv:check` tests it
-- Local cache from your TradingView session: `bun run data:run partial --tradingview` reads the default tickers and the futures /ES, /NQ, /YM and /RTY (every option value from TradingView, the daily candles from Yahoo) once: greeks, IV, bid, ask and the price from TradingView, open interest, volume and last from Yahoo, nothing from Cboe. The files go only to the gitignored `dist/` (each one names its `sources`), never to `api/`, a commit or the site, unless you add `--publish`. Run `bun run app` next to it and choose Settings -> Data source -> Advanced -> Source -> Always cache; an open page takes a newer file within 2 minutes. A ticker line says `updated` when its options or candles changed since the last round, else `unchanged` (only the time of the check is new). It stops with an error when TradingView is not signed in (`bun run tv:session`) and pauses for 15 minutes or more after a 429 or 403
-- Publish that data when you need it: `bun run data:run partial --tradingview --publish` commits and pushes the tickers of the round to this public repository, folds the data commits and deploys the site. It runs on your machine only, never on GitHub Actions. Nothing is deleted: every other ticker keeps its files, and a ticker of the round keeps the later expirations the round did not read. A run without `--tradingview` never asks for or changes the futures, and changes only the tickers it is asked for. For an hour after the last round GitHub's own refreshes leave the published tickers alone (`api/tradingview.json`), then Cboe and Yahoo take over again. Own tickers: `DEFAULT_TICKERS="TSLA PLTR"` (only these) or `TICKERS="TSLA PLTR"` (on top of the default list)
+- Updates: GitHub Actions refresh the cache, `./scripts/data-local.ts setup` starts the same hourly refreshes on a Mac (`./scripts/data-local.ts status`); every push to `main` deploys through `github-pages.yml`
+- Flags of both data scripts (`-h` for help): `-l N` (`--limit N`, for tests: at most N tickers in the whole run, sets `MAX_FETCHES`, `CHART_MAX_FETCHES` and `ROTATE_STALE=0`) and `-p N` (`--parallel N`, `CONCURRENCY`), e.g. `./scripts/options-data.ts -l 3` or `./scripts/data-local.ts run partial -l 3 -p 2`; a limited `data:run` commits and deploys nothing and discards the data it wrote; `./scripts/data-local.ts run partial --no-push` commits what a manual run commits but does not push, request the Pages deploy or reset the runner, so the commit stays in the runner worktree (push it with `git -C <runner> push origin HEAD:main`; the next run refuses until it is pushed or dropped)
+- Live locally: `bun run live` checks the TradingView session (renews it from Chrome when missing or expired), then starts the app (port 1234, `APP_PORT`) and the proxy (port 8787, `PORT`) together; Ctrl+C stops both, `./scripts/status.ts` shows what runs
+- Futures live mode by steps: `./scripts/tv/session.ts` saves your TradingView session outside the repository, `./scripts/tv/check.ts` tests it
+- Local cache from your TradingView session: `./scripts/data-local.ts run partial --tradingview` reads the default tickers and the futures /ES, /NQ, /YM and /RTY (every option value from TradingView, the daily candles from Yahoo) once: greeks, IV, bid, ask and the price from TradingView, open interest, volume and last from Yahoo, nothing from Cboe. The files go only to the gitignored `dist/` (each one names its `sources`), never to `api/`, a commit or the site, unless you add `--publish`. Run `bun run app` next to it and choose Settings -> Data source -> Advanced -> Source -> Always cache; an open page takes a newer file within 2 minutes. A ticker line says `updated` when its options or candles changed since the last round, else `unchanged` (only the time of the check is new). It stops with an error when TradingView is not signed in (`./scripts/tv/session.ts`) and pauses for 15 minutes or more after a 429 or 403
+- Publish that data when you need it: `./scripts/data-local.ts run partial --tradingview --publish` commits and pushes the tickers of the round to this public repository, folds the data commits and deploys the site. It runs on your machine only, never on GitHub Actions. Nothing is deleted: every other ticker keeps its files, and a ticker of the round keeps the later expirations the round did not read. A run without `--tradingview` never asks for or changes the futures, and changes only the tickers it is asked for. For an hour after the last round GitHub's own refreshes leave the published tickers alone (`api/tradingview.json`), then Cboe and Yahoo take over again. Own tickers: `DEFAULT_TICKERS="TSLA PLTR"` (only these) or `TICKERS="TSLA PLTR"` (on top of the default list)
 - Before a PR: `bun test`, `bun run test:e2e`, `bun run build` pass, `api/` has no changes you did not mean, every UI string has `en` and `ru` in `src/i18n.tsx`
 - The data workflow and the local runner can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
 
@@ -149,23 +149,23 @@ All four index families with their ETFs and futures (the Dow index options are `
 | Dow Jones | `DJX` | `DIA` | `/YM` |
 | Russell 2000 | `RUT` | `IWM` | `/RTY` |
 
-Sign in once with `bun run tv:session`, then pick a run:
+Sign in once with `./scripts/tv/session.ts`, then pick a run:
 
 ```bash
 # try it: one ticker, local only, nothing committed or published
-DEFAULT_TICKERS="SPY" bun run data:run partial --tradingview
+DEFAULT_TICKERS="SPY" ./scripts/data-local.ts run partial --tradingview
 
 # one ticker and one future, local only
-DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview
+DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview
 
 # all of them, published to the public site
-DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" bun run data:run partial --tradingview --publish
+DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" ./scripts/data-local.ts run partial --tradingview --publish
 
 # round after round until Ctrl-C, the next one starts at once (30 s after a failed one)
-DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview --watch
+DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview --watch
 
 # the same with 5 minutes between rounds
-DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview --watch --interval=5
+DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview --watch --interval=5
 ```
 
 - `--watch` repeats a `data:run` job and `--interval=N` sets the pause in minutes after each run ends (default 0: the next run starts at once, 30 s after a failed or skipped one). A failed run does not stop the loop
@@ -300,11 +300,11 @@ To change what is printed or how a round works: `scripts/tv/stocks.ts` (ticker l
 
 **Данные и автоматизация**
 - GitHub Actions обновляют кэш 27 тикеров по умолчанию и остальных кэшированных тикеров и публикуют сайт
-- Локальный раннер данных на Mac держит почасовые обновления (`bun run data:setup`)
+- Локальный раннер данных на Mac держит почасовые обновления (`./scripts/data-local.ts setup`)
 - Раннер после push сжимает коммиты данных на вершине `main`: 10 подряд в один, после 16:30 по Нью-Йорку хватает 2 (`SQUASH_AFTER=N` меняет порог, 0 выключает); коммиты кода не переписываются
 - Ежедневные архивы zip и бэкапы для бэктеста по запросу
 - Запуск данных повторяется до Ctrl-C с `--watch`, с паузой N минут между запусками с `--interval=N`
-- `bun run status` показывает, что запущено: приложение, прокси, живой режим TradingView, раннер данных
+- `./scripts/status.ts` показывает, что запущено: приложение, прокси, живой режим TradingView, раннер данных
 
 [к оглавлению](#toc)
 
@@ -319,14 +319,14 @@ bun test        # юнит-тесты
 bun run build   # production-сборка
 ```
 
-- Стек: React 19, TypeScript, Tailwind CSS v4, Recharts, lightweight-charts, Parcel 2, Bun; `bun run app` или `bun run proxy` запускают одну часть, `bun run status` показывает, что запущено
+- Стек: React 19, TypeScript, Tailwind CSS v4, Recharts, lightweight-charts, Parcel 2, Bun; `bun run app` или `bun run proxy` запускают одну часть, `./scripts/status.ts` показывает, что запущено
 - Данные: `scripts/options-data.ts` пишет `api/options/*.json` из Cboe, Yahoo и NASDAQ; вручную `TICKERS="PLTR HOOD" ./scripts/options-data.ts`
-- Обновления: GitHub Actions обновляют кэш, `bun run data:setup` запускает такие же почасовые обновления на Mac (`bun run data:status`); каждый push в `main` публикуется через `github-pages.yml`
-- Флаги обоих скриптов данных (`-h` для справки): `-l N` (`--limit N`, для проверок: не больше N тикеров за весь запуск, задаёт `MAX_FETCHES`, `CHART_MAX_FETCHES` и `ROTATE_STALE=0`) и `-p N` (`--parallel N`, `CONCURRENCY`), например `./scripts/options-data.ts -l 3` или `bun run data:run partial -l 3 -p 2`; ограниченный `data:run` ничего не коммитит и не публикует и отбрасывает записанные данные; `bun run data:run partial --no-push` коммитит то же, что ручной запуск, но не делает push, не просит публикацию Pages и не сбрасывает раннер, поэтому коммит остаётся в worktree раннера (отправь его через `git -C <runner> push origin HEAD:main`; следующий запуск откажется работать, пока коммит не отправлен или не удалён)
-- Живые данные локально: `bun run live` проверяет сессию TradingView (обновляет её из Chrome, если её нет или она истекла), затем запускает приложение (порт 1234, `APP_PORT`) и прокси (порт 8787, `PORT`) вместе; Ctrl+C останавливает оба, `bun run status` показывает, что запущено
-- Живые фьючерсы по шагам: `bun run tv:session` сохраняет твою сессию TradingView вне репозитория, `bun run tv:check` проверяет её
-- Локальный кэш из твоей сессии TradingView: `bun run data:run partial --tradingview` один раз читает тикеры по умолчанию и фьючерсы /ES, /NQ, /YM и /RTY (все значения опционов из TradingView, дневные свечи из Yahoo): греки, IV, bid, ask и цена из TradingView, открытый интерес, объём и last из Yahoo, из Cboe ничего. Файлы попадают только в `dist/`, который в gitignore (каждый называет свои `sources`), и никогда в `api/`, коммит или на сайт, если не добавить `--publish`. Запусти рядом `bun run app` и выбери Settings -> Data source -> Advanced -> Source -> Always cache; открытая страница подхватывает более новый файл в течение 2 минут. Строка тикера пишет `updated`, когда его опционы или свечи изменились с прошлого раунда, иначе `unchanged` (новое только время проверки). Запуск останавливается с ошибкой, если в TradingView не выполнен вход (`bun run tv:session`), и делает паузу 15 минут или больше после 429 или 403
-- Публикация этих данных, когда нужно: `bun run data:run partial --tradingview --publish` коммитит и отправляет тикеры раунда в этот публичный репозиторий, сжимает коммиты данных и публикует сайт. Работает только на твоём компьютере, не на GitHub Actions. Ничего не удаляется: остальные тикеры сохраняют свои файлы, а тикер раунда сохраняет дальние экспирации, которые раунд не читал. Запуск без `--tradingview` не запрашивает и не меняет фьючерсы и меняет только запрошенные тикеры. Час после последнего раунда обновления самого GitHub не трогают опубликованные тикеры (`api/tradingview.json`), потом снова берут верх Cboe и Yahoo. Свои тикеры: `DEFAULT_TICKERS="TSLA PLTR"` (только они) или `TICKERS="TSLA PLTR"` (в дополнение к списку по умолчанию)
+- Обновления: GitHub Actions обновляют кэш, `./scripts/data-local.ts setup` запускает такие же почасовые обновления на Mac (`./scripts/data-local.ts status`); каждый push в `main` публикуется через `github-pages.yml`
+- Флаги обоих скриптов данных (`-h` для справки): `-l N` (`--limit N`, для проверок: не больше N тикеров за весь запуск, задаёт `MAX_FETCHES`, `CHART_MAX_FETCHES` и `ROTATE_STALE=0`) и `-p N` (`--parallel N`, `CONCURRENCY`), например `./scripts/options-data.ts -l 3` или `./scripts/data-local.ts run partial -l 3 -p 2`; ограниченный `data:run` ничего не коммитит и не публикует и отбрасывает записанные данные; `./scripts/data-local.ts run partial --no-push` коммитит то же, что ручной запуск, но не делает push, не просит публикацию Pages и не сбрасывает раннер, поэтому коммит остаётся в worktree раннера (отправь его через `git -C <runner> push origin HEAD:main`; следующий запуск откажется работать, пока коммит не отправлен или не удалён)
+- Живые данные локально: `bun run live` проверяет сессию TradingView (обновляет её из Chrome, если её нет или она истекла), затем запускает приложение (порт 1234, `APP_PORT`) и прокси (порт 8787, `PORT`) вместе; Ctrl+C останавливает оба, `./scripts/status.ts` показывает, что запущено
+- Живые фьючерсы по шагам: `./scripts/tv/session.ts` сохраняет твою сессию TradingView вне репозитория, `./scripts/tv/check.ts` проверяет её
+- Локальный кэш из твоей сессии TradingView: `./scripts/data-local.ts run partial --tradingview` один раз читает тикеры по умолчанию и фьючерсы /ES, /NQ, /YM и /RTY (все значения опционов из TradingView, дневные свечи из Yahoo): греки, IV, bid, ask и цена из TradingView, открытый интерес, объём и last из Yahoo, из Cboe ничего. Файлы попадают только в `dist/`, который в gitignore (каждый называет свои `sources`), и никогда в `api/`, коммит или на сайт, если не добавить `--publish`. Запусти рядом `bun run app` и выбери Settings -> Data source -> Advanced -> Source -> Always cache; открытая страница подхватывает более новый файл в течение 2 минут. Строка тикера пишет `updated`, когда его опционы или свечи изменились с прошлого раунда, иначе `unchanged` (новое только время проверки). Запуск останавливается с ошибкой, если в TradingView не выполнен вход (`./scripts/tv/session.ts`), и делает паузу 15 минут или больше после 429 или 403
+- Публикация этих данных, когда нужно: `./scripts/data-local.ts run partial --tradingview --publish` коммитит и отправляет тикеры раунда в этот публичный репозиторий, сжимает коммиты данных и публикует сайт. Работает только на твоём компьютере, не на GitHub Actions. Ничего не удаляется: остальные тикеры сохраняют свои файлы, а тикер раунда сохраняет дальние экспирации, которые раунд не читал. Запуск без `--tradingview` не запрашивает и не меняет фьючерсы и меняет только запрошенные тикеры. Час после последнего раунда обновления самого GitHub не трогают опубликованные тикеры (`api/tradingview.json`), потом снова берут верх Cboe и Yahoo. Свои тикеры: `DEFAULT_TICKERS="TSLA PLTR"` (только они) или `TICKERS="TSLA PLTR"` (в дополнение к списку по умолчанию)
 - Перед PR: `bun test`, `bun run test:e2e`, `bun run build` проходят, в `api/` нет случайных изменений, у каждой строки интерфейса есть `en` и `ru` в `src/i18n.tsx`
 - Workflow данных и локальный раннер могут сжимать коммиты данных на вершине `main`: начинай работу с `git fetch origin && git switch -c <branch> origin/main`
 
@@ -342,23 +342,23 @@ bun run build   # production-сборка
 | Dow Jones | `DJX` | `DIA` | `/YM` |
 | Russell 2000 | `RUT` | `IWM` | `/RTY` |
 
-Один раз войди через `bun run tv:session`, затем выбери запуск:
+Один раз войди через `./scripts/tv/session.ts`, затем выбери запуск:
 
 ```bash
 # проба: один тикер, только локально, ничего не коммитится и не публикуется
-DEFAULT_TICKERS="SPY" bun run data:run partial --tradingview
+DEFAULT_TICKERS="SPY" ./scripts/data-local.ts run partial --tradingview
 
 # один тикер и один фьючерс, только локально
-DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview
+DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview
 
 # все сразу, с публикацией на публичный сайт
-DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" bun run data:run partial --tradingview --publish
+DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" ./scripts/data-local.ts run partial --tradingview --publish
 
 # раунд за раундом до Ctrl-C, следующий стартует сразу (после ошибки через 30 с)
-DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview --watch
+DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview --watch
 
 # то же с паузой 5 минут между раундами
-DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview --watch --interval=5
+DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview --watch --interval=5
 ```
 
 - `--watch` повторяет задание `data:run`, а `--interval=N` задаёт паузу в минутах после конца каждого запуска (по умолчанию 0: следующий запуск сразу, после неудачного или пропущенного через 30 с). Неудачный запуск не останавливает цикл

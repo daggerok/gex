@@ -1,14 +1,14 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 /// <reference types="node" />
 /// <reference types="bun" />
 /**
- * bun run tv:check - is the TradingView session usable for futures options GEX? Runs on the owner's machine. README
+ * ./scripts/tv/check.ts - is the TradingView session usable for futures options GEX? Runs on the owner's machine. README
  * "Local proxy and TradingView live mode", table "Status lines of tv:check and tv:futures".
  * Requests: 1 GET tradingview.com/chart/ (auth token), 1 websocket with 3 symbols, 1 scanner POST (2 rows).
  * Prints one status line, then details:
  *   ok
- *   no session -> run bun run tv:session
- *   session expired -> run bun run tv:session
+ *   no session -> run ./scripts/tv/session.ts
+ *   session expired -> run ./scripts/tv/session.ts
  *   no CME entitlement (OI empty)                  the option quote or its OI did not arrive
  *   no realtime CME entitlement (10 min delayed)   OI works, prices are delayed
  *   rate limited                                   429 / 403: wait, do not retry in a loop
@@ -21,7 +21,7 @@ import { fetchAuthToken, randomId, TvSocket } from './ws';
 
 const CONTINUOUS = 'CME_MINI:ES1!';
 
-export type CheckStatus = 'ok' | 'no session -> run bun run tv:session' | 'session expired -> run bun run tv:session' | 'no CME entitlement (OI empty)' | 'no realtime CME entitlement (10 min delayed)' | 'rate limited' | 'error';
+export type CheckStatus = 'ok' | 'no session -> run ./scripts/tv/session.ts' | 'session expired -> run ./scripts/tv/session.ts' | 'no CME entitlement (OI empty)' | 'no realtime CME entitlement (10 min delayed)' | 'rate limited' | 'error';
 
 function finish(status: CheckStatus, details: string[], session: TvSession | null): void {
     console.log(status);
@@ -32,11 +32,11 @@ function finish(status: CheckStatus, details: string[], session: TvSession | nul
 async function main(): Promise<void> {
     const details: string[] = [];
     const session = loadTvSession();
-    if (!session) return finish('no session -> run bun run tv:session', [`${TV_ENV_PATH} has no TV_SESSIONID`], null);
+    if (!session) return finish('no session -> run ./scripts/tv/session.ts', [`${TV_ENV_PATH} has no TV_SESSIONID`], null);
 
     const auth = await fetchAuthToken(session);
     if (auth.status === 429 || auth.status === 403) return finish('rate limited', [`tradingview.com answered ${auth.status}`], session);
-    if (!auth.token || !auth.loggedIn) return finish('session expired -> run bun run tv:session', ['the logged-in page has no auth token (sessionid rejected)'], session);
+    if (!auth.token || !auth.loggedIn) return finish('session expired -> run ./scripts/tv/session.ts', ['the logged-in page has no auth token (sessionid rejected)'], session);
     details.push(`login ok, pro plan ${auth.isPro ?? 'unknown'}, sessionid_sign ${session.sessionidSign ? 'present' : 'absent (not needed)'}`);
 
     const values = new Map<string, QuoteValues>();

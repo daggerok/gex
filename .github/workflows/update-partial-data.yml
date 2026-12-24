@@ -7,7 +7,7 @@
 # The full refresh stays in update-data.yml.
 #
 # WHEN: Mon-Fri at 9:45 and 16:45 New York time (since 2026-10-26; the hourly slots 8:45 .. 16:45 and 17:15, 18:15, 19:15 run
-# on the owner's Mac through `bun run data:setup`, see docs/automations.md "Local data runner"). The schedule has its own time zone (`timezone: America/New_York`, the owner's fix,
+# on the owner's Mac through `./scripts/data-local.ts setup`, see docs/automations.md "Local data runner"). The schedule has its own time zone (`timezone: America/New_York`, the owner's fix,
 # 2026-10-12), so the summer and winter time switch needs no extra UTC slots and no skipped runs. The "Market window" step
 # below stays as a guard: it skips a scheduled run that starts before 8:40 or after midnight New York time. GitHub drops
 # many scheduled runs and starts others late (review GEX-H7: no archive for 2026-10-13, 10-16 and 10-19, the runs came at

@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 /**
  * Local data runner (owner, 2026-10-26): the frequent data work runs on the owner's Mac, GitHub keeps only rare schedules.
  *
@@ -10,7 +10,7 @@
  * WHERE IT RUNS: a dedicated worktree on origin/main (default `<parent of the checkout>/.worktrees/<repo>/data-runner`, a
  * detached HEAD), never the owner's checkout. Every run resets it to origin/main first (only when it holds no unpushed commit).
  *
- * COMMANDS (package.json `data:*`, `bun scripts/data-local.ts help`):
+ * COMMANDS (package.json `data:*`, `./scripts/data-local.ts help`):
  *   setup                 first time and repair: checks bun, git, gh and the network, creates or repairs the runner worktree,
  *                         writes and loads the launchd agent, runs a dry check of the partial job, prints the status
  *   status                schedule, next and last run per job, last pushed data commit, lock, log size
@@ -409,7 +409,7 @@ function moveFile(from: string, to: string): void {
 export function migrateLegacy(p: Paths, legacy: ReturnType<typeof legacyPaths>, log: (s: string) => void): boolean {
     const lock = lockDecision(readText(legacy.lock), pidAlive);
     if (lock.action === "held") {
-        log(`migrate: a run of the old setup is going on (pid ${lock.info?.pid}); run bun run data:setup again when it ends`);
+        log(`migrate: a run of the old setup is going on (pid ${lock.info?.pid}); run ./scripts/data-local.ts setup again when it ends`);
         return false;
     }
     const plan = migrationPlan(p, legacy, existsSync);
@@ -469,7 +469,7 @@ export function ensureRunner(p: Paths, log: (s: string) => void): void {
     if (!top.ok || top.out !== p.runner.replace(/\/$/, "")) {
         const repaired = git(p.checkout, ["worktree", "repair", p.runner]);
         if (!repaired.ok || !git(p.runner, ["rev-parse", "--show-toplevel"]).ok) {
-            throw new Error(`${p.runner} exists but is not a worktree of ${p.checkout}. Move it away (it is not deleted for you) and run \`bun run data:setup\` again`);
+            throw new Error(`${p.runner} exists but is not a worktree of ${p.checkout}. Move it away (it is not deleted for you) and run \`./scripts/data-local.ts setup\` again`);
         }
         log(`runner: repaired the worktree link of ${p.runner}`);
     }
@@ -621,7 +621,7 @@ async function watchRuns(argv: string[], interval: number): Promise<void> {
     for (let n = 1; !stopped; n++) {
         console.log(`watch: run ${n} starts at ${new Date().toLocaleString()}`);
         const code = await new Promise<number>((done) => {
-            child = spawn(process.execPath, [__filename, ...argv], { stdio: "inherit", env: { ...process.env, DATA_WATCH: "1" } });
+            child = spawn(process.execPath, ["--no-env-file", __filename, ...argv], { stdio: "inherit", env: { ...process.env, DATA_WATCH: "1" } });
             child.on("error", () => done(1));
             child.on("close", (c) => done(c ?? 1));
         });
@@ -1052,12 +1052,12 @@ function status(p: Paths): void {
     const tz = localTimeZone();
     const installed = existsSync(p.plist);
     const loaded = installed && agentLoaded(p);
-    console.log(`schedule   ${installed ? (loaded ? "installed and running" : "installed but PAUSED (bun run data:resume)") : "not installed (bun run data:setup)"}`);
+    console.log(`schedule   ${installed ? (loaded ? "installed and running" : "installed but PAUSED (./scripts/data-local.ts resume)") : "not installed (./scripts/data-local.ts setup)"}`);
     console.log(`           plist ${p.plist}`);
-    console.log(`runner     ${existsSync(p.runner) ? p.runner : `${p.runner} (missing, data:setup creates it)`}`);
+    console.log(`runner     ${existsSync(p.runner) ? p.runner : `${p.runner} (missing, ./scripts/data-local.ts setup creates it)`}`);
     console.log(`state dir  ${p.home}${existsSync(p.home) ? "" : " (created by the first run)"}`);
     const old = migrationPlan(p, legacyPaths(homedir()), existsSync);
-    if (old.moves.length) console.log(`           old files to move: ${old.moves.map((m) => m.from).join(", ")} (bun run data:setup moves them)`);
+    if (old.moves.length) console.log(`           old files to move: ${old.moves.map((m) => m.from).join(", ")} (./scripts/data-local.ts setup moves them)`);
     const next = nextRun(partialSlotsNy(), new Date());
     const state = readState(p);
     console.log("jobs");
@@ -1088,15 +1088,15 @@ function status(p: Paths): void {
     } catch {
         /* no log */
     }
-    console.log(`log        ${p.log} (${size}; bun run data:logs)`);
+    console.log(`log        ${p.log} (${size}; ./scripts/data-local.ts logs)`);
 }
 
 export const HELP = `gex local data runner (scripts/data-local.ts)
 
-  bun run data:setup              first time and repair: checks, runner worktree, schedule, dry check, status
-  bun run data:status             schedule, next and last run per job, last data commit, lock, log size
-  bun run data:logs [-n 200]      follow the log (-n N: the last N lines)
-  bun run data:run <job>          run a job now with live output: partial | weekly | backup [tickers] | deps  (--dry-run: fetch nothing, commit nothing)
+  ./scripts/data-local.ts setup              first time and repair: checks, runner worktree, schedule, dry check, status
+  ./scripts/data-local.ts status             schedule, next and last run per job, last data commit, lock, log size
+  ./scripts/data-local.ts logs [-n 200]      follow the log (-n N: the last N lines)
+  ./scripts/data-local.ts run <job>          run a job now with live output: partial | weekly | backup [tickers] | deps  (--dry-run: fetch nothing, commit nothing)
       -l N, --limit N             for tests: at most N tickers (MAX_FETCHES=N, CHART_MAX_FETCHES=N, ROTATE_STALE=0, beat the job's own values); commits and deploys nothing, then discards the data it wrote
       --no-push                   a manual run commits what it commits but pushes nothing, requests no deploy and keeps the commit in the runner (push it: git -C <runner> push origin HEAD:main); the next run refuses until it is pushed or dropped
       --tradingview               partial only: the chains from your TradingView session (greeks, IV, bid, ask, price) and Yahoo (open interest, volume, last), no Cboe,
@@ -1111,13 +1111,13 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
                                   30 s after a failed or skipped one)
       in gex -l and -p count tickers (options and charts)
       SQUASH_AFTER=N              env: after a push, N data commits in a row at the tip of main become one (default 10, 0 = never; from 16:30 New York time 2 are enough)
-  bun run data:pause              stop the schedule, keep it installed (data:resume starts it again)
-  bun run data:resume             load the schedule again
-  bun run data:uninstall          remove the schedule
-  bun run data:help               this list (-h or --help anywhere does the same)
-  bun run status                  the whole local stack on one screen (app, proxy, TradingView, pm2, this runner)
+  ./scripts/data-local.ts pause              stop the schedule, keep it installed (resume starts it again)
+  ./scripts/data-local.ts resume             load the schedule again
+  ./scripts/data-local.ts uninstall          remove the schedule
+  ./scripts/data-local.ts help               this list (-h or --help anywhere does the same)
+  ./scripts/status.ts                        the whole local stack on one screen (app, proxy, TradingView, pm2, this runner)
 
-  advanced: bun scripts/data-local.ts install [--no-load] | unlock | runner | migrate   (setup does all four)
+  advanced: ./scripts/data-local.ts install [--no-load] | unlock | runner | migrate   (setup does all four)
 `;
 
 async function main(argv: string[]): Promise<void> {
@@ -1141,7 +1141,7 @@ async function main(argv: string[]): Promise<void> {
     } else if (cmd === "status") {
         status(p);
     } else if (cmd === "logs") {
-        if (!existsSync(p.log)) return fail(`no log yet at ${p.log}; it appears after the first run (bun run data:run partial --dry-run)`);
+        if (!existsSync(p.log)) return fail(`no log yet at ${p.log}; it appears after the first run (./scripts/data-local.ts run partial --dry-run)`);
         const n = rest.indexOf("-n") >= 0 ? rest[rest.indexOf("-n") + 1] : null;
         spawnSync("tail", n ? ["-n", n, p.log] : ["-n", "50", "-f", p.log], { stdio: "inherit" });
     } else if (cmd === "run") {
@@ -1150,7 +1150,7 @@ async function main(argv: string[]): Promise<void> {
             outputPrefixConsole();
         }
         const job = args[0] as Job;
-        if (!JOBS.includes(job)) return fail(`unknown job '${args[0] ?? ""}'; one of ${JOBS.join(", ")} (bun run data:help)`);
+        if (!JOBS.includes(job)) return fail(`unknown job '${args[0] ?? ""}'; one of ${JOBS.join(", ")} (./scripts/data-local.ts help)`);
         const publish = has("--publish");
         const wrong = publish ? publishError({ tradingView: has("--tradingview"), limit: shared.limit, noPush: has("--no-push") }) : null;
         if (wrong) return fail(wrong);
@@ -1177,7 +1177,7 @@ async function main(argv: string[]): Promise<void> {
             noPush: has("--no-push"),
         });
         if (r === "failed") {
-            console.error(`next: see the lines above or bun run data:logs -n 200; bun run data:status shows the reason`);
+            console.error(`next: see the lines above or ./scripts/data-local.ts logs -n 200; ./scripts/data-local.ts status shows the reason`);
             process.exitCode = 1;
         } else if (r === "skipped" && process.env.DATA_WATCH) {
             process.exitCode = WATCH_SKIPPED;
@@ -1186,15 +1186,15 @@ async function main(argv: string[]): Promise<void> {
         if (!install(p, has("--no-load"))) process.exitCode = 1;
     } else if (cmd === "pause" || cmd === "resume" || cmd === "uninstall") {
         const dry = has("--dry-run");
-        if (!existsSync(p.plist)) return fail(`no schedule at ${p.plist}; install it with bun run data:setup`);
+        if (!existsSync(p.plist)) return fail(`no schedule at ${p.plist}; install it with ./scripts/data-local.ts setup`);
         if (cmd === "resume") {
             if (!dry && agentLoaded(p)) return console.log("already running");
-            if (!launchctl(["bootstrap", domain(), p.plist], dry)) return fail(`launchctl bootstrap failed; run bun run data:setup to rewrite and load the plist`);
+            if (!launchctl(["bootstrap", domain(), p.plist], dry)) return fail(`launchctl bootstrap failed; run ./scripts/data-local.ts setup to rewrite and load the plist`);
             console.log("schedule running again");
         } else {
             if (dry || agentLoaded(p)) launchctl(["bootout", `${domain()}/${p.label}`], dry);
             if (cmd === "uninstall" && !dry) unlinkSync(p.plist);
-            console.log(cmd === "pause" ? "schedule paused (bun run data:resume to start it again)" : `schedule removed${dry ? " (dry run, plist kept)" : ""}`);
+            console.log(cmd === "pause" ? "schedule paused (./scripts/data-local.ts resume to start it again)" : `schedule removed${dry ? " (dry run, plist kept)" : ""}`);
         }
     } else if (cmd === "migrate") {
         if (!migrateLegacy(p, legacyPaths(homedir()), (s) => console.log(s))) process.exitCode = 1;

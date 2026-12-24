@@ -34,7 +34,7 @@ function runCheck(): { status: number; firstLine: string } {
 function main(): void {
     let check = runCheck();
     if (check.status !== 0 && actionAfterCheck(check.firstLine) === 'renew-session') {
-        console.log('live: renewing the TradingView session from Chrome (bun run tv:session)');
+        console.log('live: renewing the TradingView session from Chrome (./scripts/tv/session.ts)');
         const s = spawnSync('bun', ['scripts/tv/session.ts'], { cwd: ROOT, stdio: 'inherit' });
         if (s.status === 0) check = runCheck();
         else console.log('live: the session was not renewed, futures stay off, the rest works');

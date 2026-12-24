@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 /// <reference types="node" />
 /// <reference types="bun" />
 /**
@@ -13,11 +13,10 @@
  * docs/repos/gex/spec-backtest.md).
  *
  * USAGE
- *   bun scripts/backtest-backup.ts                 # the PRESET of required tickers (DEFAULT_SYMBOLS, scripts/options-data.ts)
- *   bun scripts/backtest-backup.ts all             # ALL available data: every ticker file of api/options
- *   bun scripts/backtest-backup.ts SPY NDX         # only these tickers (space or comma separated)
- *   bun scripts/backtest-backup.ts SPY,QQQ
- *   bun run backtest:backup SPY NDX                # the same through package.json
+ *   ./scripts/backtest-backup.ts                 # the PRESET of required tickers (DEFAULT_SYMBOLS, scripts/options-data.ts)
+ *   ./scripts/backtest-backup.ts all             # ALL available data: every ticker file of api/options
+ *   ./scripts/backtest-backup.ts SPY NDX         # only these tickers (space or comma separated)
+ *   ./scripts/backtest-backup.ts SPY,QQQ
  *
  * In CI (agentic-workspace docs/repos/gex/spec-backtest.md): .github/workflows/backtest-backup.yml runs it by hand with
  * the tickers you type (empty = the preset of required tickers, `all` = everything), and update-partial-data.yml runs it every hour when the repository variable
@@ -121,7 +120,7 @@ export function createBackup(opts: { optionsDir: string; historyDir: string; sym
 function main(): void {
     const args = parseArgs(process.argv.slice(2));
     if (args.help) {
-        console.log("usage: bun scripts/backtest-backup.ts [TICKER ... | all]   (no tickers = the preset of required tickers, all = all available data)");
+        console.log("usage: ./scripts/backtest-backup.ts [TICKER ... | all]   (no tickers = the preset of required tickers, all = all available data)");
         return;
     }
     let symbols = args.tickers;

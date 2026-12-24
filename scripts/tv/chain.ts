@@ -2,7 +2,7 @@
 /// <reference types="bun" />
 /**
  * TradingView futures options (ES, NQ, YM, RTY and the micros) as gex cache files, made on the owner's machine from the
- * owner's own TradingView session (never in CI); the files are committed by hand and published with the site (owner 2026-10-25). Pure helpers of `bun run tv:futures` (futures.ts):
+ * owner's own TradingView session (never in CI); the files are committed by hand and published with the site (owner 2026-10-25). Pure helpers of `./scripts/tv/futures.ts` (futures.ts):
  * which option symbols to watch, the scanner request for the greeks, and the cache file in exactly the schema
  * scripts/options-data.ts writes (its own Payload / Quote types and its Python-compatible JSON writer).
  *

@@ -115,7 +115,7 @@ describe('a lazy expiration is fetched once while a request for it runs', () => 
   });
 });
 
-describe('CACHE provider: local futures files (bun run tv:futures, never in index.json)', () => {
+describe('CACHE provider: local futures files (./scripts/tv/futures.ts, never in index.json)', () => {
   const ES_FILE = { symbol: 'ES', updated: '2026-10-25T10:00:00-04:00', date: '2026-10-23', underlyingPrice: 7672.5, expirations: ['2026-10-30'], quotes: [{ symbol: 'EW261030C07650', expiration: '2026-10-30', side: 'call', strike: 7650, gamma: 0.004, openInterest: 10 }] };
   const EVERSOURCE = { ...SPX, symbol: 'ES', underlyingPrice: 70 };
 
@@ -145,7 +145,7 @@ describe('CACHE provider: local futures files (bun run tv:futures, never in inde
 
   test('a missing futures file says how to make it, not "not in the static cache"', async () => {
     serve({ 'api/options/index.json': INDEX });
-    await expect(staticProvider.fetchAll!('/NQ', ctx)).rejects.toThrow('bun run tv:futures');
+    await expect(staticProvider.fetchAll!('/NQ', ctx)).rejects.toThrow('./scripts/tv/futures.ts');
   });
 
   test('futuresFile maps only the futures forms', () => {
