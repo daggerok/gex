@@ -447,6 +447,13 @@ export function unpushedCommits(repo: string): { ok: boolean; out: string; list:
  * Creates or repairs the runner worktree and puts it on the newest origin/main. Throws with a readable message (and the next
  * step) when it holds commits that are not on origin/main: those are never thrown away.
  */
+/** The updaters import app code from src/, which needs the packages of package.json, and a worktree has none of its own. */
+export function installRunnerDeps(dir: string): void {
+    if (!existsSync(join(dir, "package.json"))) return;
+    const r = spawnSync(process.execPath, ["install", "--frozen-lockfile"], { cwd: dir, encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`bun install failed in the runner ${dir}: ${(r.stderr || "").trim()}`);
+}
+
 export function ensureRunner(p: Paths, log: (s: string) => void): void {
     if (!git(p.checkout, ["fetch", "-q", "origin", "main"]).ok) throw new Error(`git fetch origin main failed in ${p.checkout}; check the network and \`git -C ${p.checkout} remote -v\``);
     if (!existsSync(p.runner)) {
@@ -455,6 +462,7 @@ export function ensureRunner(p: Paths, log: (s: string) => void): void {
         const r = git(p.checkout, ["worktree", "add", "-f", "--detach", p.runner, "origin/main"]);
         if (!r.ok) throw new Error(`could not create the runner worktree ${p.runner}: ${r.err}`);
         log(`runner: created ${p.runner} on origin/main`);
+        installRunnerDeps(p.runner);
         return;
     }
     const top = git(p.runner, ["rev-parse", "--show-toplevel"]);
@@ -477,6 +485,7 @@ export function ensureRunner(p: Paths, log: (s: string) => void): void {
     // only data the runner itself wrote can be here: put it back on origin/main
     git(p.runner, ["reset", "-q", "--hard", "origin/main"]);
     git(p.runner, ["clean", "-fdq", "--", "api"]);
+    installRunnerDeps(p.runner);
 }
 
 // ---- Jobs -----------------------------------------------------------------------------------
@@ -569,34 +578,36 @@ export function publishError(o: { tradingView: boolean; limit?: number; noPush: 
     return null;
 }
 
-/** `--watch` (30 minutes, or no pause with --tradingview) and `--watch=N` (N minutes); `rest` keeps every other argument. Pure. */
-export function watchFlags(argv: readonly string[]): { watch: boolean; minutes: number | null; rest: string[]; error: string | null } {
-    const out: { watch: boolean; minutes: number | null; rest: string[]; error: string | null } = { watch: false, minutes: null, rest: [], error: null };
+/** Exit code of a watched run that did nothing (offline, another run holds the lock): the loop waits instead of spinning. */
+export const WATCH_SKIPPED = 75;
+
+/** `--watch` repeats the run, `--interval=N` is the pause after each one in minutes (default 0); `rest` keeps every other argument. Pure. */
+export function watchFlags(argv: readonly string[]): { watch: boolean; interval: number; rest: string[]; error: string | null } {
+    const out: { watch: boolean; interval: number; rest: string[]; error: string | null } = { watch: false, interval: 0, rest: [], error: null };
+    let interval: string | undefined;
     for (const arg of argv) {
-        const m = /^--watch(?:=(.*))?$/.exec(arg);
-        if (!m) {
-            out.rest.push(arg);
-            continue;
-        }
-        out.watch = true;
-        if (m[1] === undefined) continue;
-        if (!/^[1-9][0-9]*$/.test(m[1])) return { ...out, error: `--watch=N needs a positive number of minutes, got '${m[1]}'` };
-        out.minutes = Number(m[1]);
+        if (arg === "--watch") out.watch = true;
+        else if (arg.startsWith("--watch=")) return { ...out, error: "--watch takes no value; the pause is --interval=N (minutes)" };
+        else if (arg === "--interval" || arg.startsWith("--interval=")) interval = arg.slice("--interval=".length);
+        else out.rest.push(arg);
     }
+    if (interval === undefined) return out;
+    if (!/^[0-9]+$/.test(interval)) return { ...out, error: `--interval=N needs a whole number of minutes, got '${interval}'` };
+    if (!out.watch) return { ...out, error: "--interval=N works with --watch only" };
+    out.interval = Number(interval);
     return out;
 }
 
-/** The pause after a watched run. N minutes when given; else a TradingView round follows a good one at once and a failed one
- *  after 30 s (so a broken network or a rate limit does not spin), and any other job waits 30 minutes. Pure. */
-export function watchPauseMs(o: { minutes: number | null; tradingView: boolean; ok: boolean }): number {
-    if (o.minutes !== null) return o.minutes * 60_000;
-    if (o.tradingView) return o.ok ? 0 : 30_000;
-    return 30 * 60_000;
+/** The pause after a watched run: the interval; with interval 0 the next run starts at once after a good one and after 30 s
+ *  when it failed or was skipped (so a broken network or a rate limit does not spin). Pure. */
+export function watchPauseMs(o: { interval: number; ok: boolean }): number {
+    if (o.interval > 0) return o.interval * 60_000;
+    return o.ok ? 0 : 30_000;
 }
 
 /** Runs this script again and again with the same arguments, one run after the other, until Ctrl-C. Every run is a new
  *  process, so a failed one does not stop the loop. */
-async function watchRuns(argv: string[], minutes: number | null, tradingView: boolean): Promise<void> {
+async function watchRuns(argv: string[], interval: number): Promise<void> {
     let stopped = false;
     let child: ReturnType<typeof spawn> | null = null;
     let wake = () => {};
@@ -610,15 +621,15 @@ async function watchRuns(argv: string[], minutes: number | null, tradingView: bo
     for (let n = 1; !stopped; n++) {
         console.log(`watch: run ${n} starts at ${new Date().toLocaleString()}`);
         const code = await new Promise<number>((done) => {
-            child = spawn(process.execPath, [__filename, ...argv], { stdio: "inherit" });
+            child = spawn(process.execPath, [__filename, ...argv], { stdio: "inherit", env: { ...process.env, DATA_WATCH: "1" } });
             child.on("error", () => done(1));
             child.on("close", (c) => done(c ?? 1));
         });
         child = null;
         if (stopped) break;
-        const pause = watchPauseMs({ minutes, tradingView, ok: code === 0 });
+        const pause = watchPauseMs({ interval, ok: code === 0 });
         const wait = pause === 0 ? "now" : pause < 60_000 ? `in ${pause / 1000} s` : `in ${pause / 60_000} min`;
-        console.log(`watch: run ${n} ended with exit ${code}; next run ${wait} (Ctrl-C stops)`);
+        console.log(`watch: run ${n} ${code === WATCH_SKIPPED ? "was skipped" : `ended with exit ${code}`}; next run ${wait} (Ctrl-C stops)`);
         if (pause > 0) {
             await new Promise<void>((done) => {
                 const timer = setTimeout(done, pause);
@@ -1095,8 +1106,9 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
       --publish                   with --tradingview only: after the round commit and push the tickers that came to the PUBLIC repository and deploy the site; for an hour after a
                                   ticker was last checked GitHub's own refreshes leave it alone (api/tradingview.json), then they take it back
       -p N, --parallel N          N tickers at the same time (CONCURRENCY=N, beats the job's own value)
-      --watch, --watch=N          run again and again until Ctrl-C, never two at once; a failed run does not stop the loop. --watch=N: N minutes after each run ends
-                                  --watch alone: every 30 minutes; with --tradingview the next round starts at once, 30 s after a failed one
+      --watch                     run again and again until Ctrl-C, never two at once; a failed run does not stop the loop
+      --interval=N                with --watch only: N minutes of pause after each run ends (default 0: the next one starts at once,
+                                  30 s after a failed or skipped one)
       in gex -l and -p count tickers (options and charts)
       SQUASH_AFTER=N              env: after a push, N data commits in a row at the tip of main become one (default 10, 0 = never; from 16:30 New York time 2 are enough)
   bun run data:pause              stop the schedule, keep it installed (data:resume starts it again)
@@ -1148,7 +1160,7 @@ async function main(argv: string[]): Promise<void> {
             // checked here, so wrong flags stop at once instead of failing in every run
             const plan = has("--tradingview") ? tradingViewPlan(job, shared.limit) : null;
             if (typeof plan === "string") return fail(plan);
-            return watchRuns(watch.rest, watch.minutes, has("--tradingview"));
+            return watchRuns(watch.rest, watch.interval);
         }
         if (has("--tradingview")) {
             const plan = tradingViewPlan(job, shared.limit);
@@ -1167,6 +1179,8 @@ async function main(argv: string[]): Promise<void> {
         if (r === "failed") {
             console.error(`next: see the lines above or bun run data:logs -n 200; bun run data:status shows the reason`);
             process.exitCode = 1;
+        } else if (r === "skipped" && process.env.DATA_WATCH) {
+            process.exitCode = WATCH_SKIPPED;
         }
     } else if (cmd === "install") {
         if (!install(p, has("--no-load"))) process.exitCode = 1;

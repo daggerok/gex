@@ -1911,7 +1911,7 @@ function buildWorkQueue(universe: string[]): WorkQueue {
     // published from the owner's TradingView session within the last hour: GitHub leaves it alone like a fresh file (tv/hold.ts);
     // a run on the owner's machine was asked for, it refreshes what it was told to
     const held = process.env.GITHUB_ACTIONS ? heldTickers(dirname(DATA_DIR)) : new Set<string>();
-    if (held.size) console.log(`${outputLabel("held")} ${held.size} ticker(s) published from TradingView within the last hour, not fetched: ${[...held].join(" ")}`);
+    if (held.size) console.log(`${outputLabel("held")} ${held.size} ticker(s) published from TradingView within the last hour, not fetched: ${Array.from(held).join(" ")}`);
     const isFreshSym = (s: string) => (held.has(s) && cached.includes(s)) || isFresh(join(DATA_DIR, `${s}.json`));
     const updatedOf = (s: string) => fileUpdated(join(DATA_DIR, `${s}.json`));
     // with `all` the stale phase already cycles every cached file oldest first, ROTATE_STALE only matters for a fixed list
