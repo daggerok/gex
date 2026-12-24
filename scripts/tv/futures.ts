@@ -25,7 +25,7 @@
  *  4. in the background the options join the websocket 50 per message, the most important first (subscriptionOrder:
  *     the page's root, its selected expirations, strikes nearest the forward of the nearest expirations); each one
  *     streams OI (`oi`), volume, bid, ask and last from its first answer on (mergeOption: websocket over scanner)
- *  5. with --watch, every --interval minutes (0: WATCH_MIN_MS) the latest values are written to api/futures/<ROOT>.json (and dist/api/futures/ when dist/api
+ *  5. with --watch, when the subscription is done and then every --interval minutes (0: WATCH_MIN_MS) the latest values are written to api/futures/<ROOT>.json (and dist/api/futures/ when dist/api
  *     exists, which is what `bun run start` serves), atomically, in exactly the fetcher's schema (chain.ts buildPayload)
  *  6. a dropped socket reconnects with backoff (RECONNECT_MIN_MS doubling to RECONNECT_MAX_MS); a 429 or 403 from
  *     TradingView pauses every HTTP request for RATE_LIMIT_BACKOFF_MS; the last values keep being written meanwhile
@@ -48,6 +48,11 @@ import { fetchAuthToken, randomId, type TvMessage, TvSocket } from './ws';
 /** The rewrite period of --watch with --interval=0 (the default): the one the proxy's live mode writes with. */
 export const WATCH_MIN_MS = 15_000;
 export const DEFAULT_REFRESH_MS = 5 * 60_000;
+/**
+ * How often --watch looks at the token, the socket and --refresh. Its own timer: the rewrite period (--interval) may be
+ * hours and none of these wait for it.
+ */
+export const HOUSEKEEP_MS = 15_000;
 /** Get a new auth token this long before the old one expires. */
 export const AUTH_REFRESH_BEFORE_MS = 15 * 60_000;
 /** A failed token renewal (session expired, network) is tried again after this long. */
@@ -256,6 +261,8 @@ export interface WatcherOptions {
     distDir?: string | null;
     batchPauseMs?: number;
     batchTimeoutMs?: number;
+    /** default HOUSEKEEP_MS */
+    tickMs?: number;
 }
 
 export class FuturesWatcher {
@@ -276,6 +283,9 @@ export class FuturesWatcher {
     private reconnectDelay = RECONNECT_MIN_MS;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private tickTimer: ReturnType<typeof setInterval> | null = null;
+    private writeTimer: ReturnType<typeof setInterval> | null = null;
+    /** runWatch wrote after a finished subscription: from then on the rewrite period counts */
+    private firstWriteDone = false;
     private lastRefresh = 0;
     private busy = false;
     /** connect() runs (first connection or a reconnect): the periodic refresh waits, so nothing subscribes twice */
@@ -429,7 +439,10 @@ export class FuturesWatcher {
         }
     }
 
-    /** --watch: keep running until stop(), the files are rewritten every watchMs. */
+    /**
+     * --watch: keep running until stop(). The first files are written as soon as the subscription is done, then every
+     * watchMs; the token, the socket and the refresh are looked at every HOUSEKEEP_MS whatever watchMs is.
+     */
     async runWatch(): Promise<void> {
         await this.authenticate(true);
         try {
@@ -438,16 +451,34 @@ export class FuturesWatcher {
             this.log(`connect failed: ${this.redact(err)}`);
             this.scheduleReconnect();
         }
-        this.writeAll();
+        if (this.stopping) return;
         this.lastRefresh = Date.now();
-        this.tickTimer = setInterval(() => { void this.tick(); }, this.args.watchMs);
+        // also before the first subscription is done: a reconnecting start still writes what it has
+        if (!this.writeTimer) this.startWrites();
+        this.tickTimer = setInterval(() => { void this.tick(); }, this.opts.tickMs ?? HOUSEKEEP_MS);
+    }
+
+    /** (Re)start the rewrite timer: the next write is watchMs from now. */
+    private startWrites(): void {
+        if (this.writeTimer) clearInterval(this.writeTimer);
+        this.writeTimer = setInterval(() => this.writeSafely(), this.args.watchMs);
+    }
+
+    private writeSafely(): void {
+        try {
+            this.writeAll();
+        } catch (err) {
+            this.log(`writing the files failed: ${this.redact(err)}`);
+        }
     }
 
     stop(): void {
         this.stopping = true;
         if (this.tickTimer) clearInterval(this.tickTimer);
+        if (this.writeTimer) clearInterval(this.writeTimer);
         if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
         this.tickTimer = null;
+        this.writeTimer = null;
         this.reconnectTimer = null;
         this.sock?.close();
         this.sock = null;
@@ -606,6 +637,14 @@ export class FuturesWatcher {
         const s = sock;
         this.draining = this.drain(s).then(() => {
             const st = this.statusNow.state;
+            // --watch: the files right away, not one rewrite period later (runOnce writes by itself)
+            if (!this.args.once && this.sock === s && !s.closed && !this.stopping) {
+                this.writeSafely();
+                if (!this.firstWriteDone) {
+                    this.firstWriteDone = true;
+                    this.startWrites();
+                }
+            }
             if (this.sock === s && !s.closed && !this.paused() && (st === 'live' || st === 'starting' || st === 'reconnecting')) this.setStatus('live', this.liveMessage(), null, undefined, this.subscribedCounts());
         }).catch((err: unknown) => this.log(`subscription: ${this.redact(err)}`));
     }
@@ -861,22 +900,19 @@ export class FuturesWatcher {
     }
 
     /**
-     * Every watchMs: write the files; renew the token when due; every --refresh re-read the window and the greeks (while
-     * the background subscription runs: the scanner only, so the options not streaming yet stay fresh).
+     * Every HOUSEKEEP_MS: drop a silent socket; renew the token when due; every --refresh re-read the window and the greeks
+     * (while the background subscription runs: the scanner only, so the options not streaming yet stay fresh).
      */
     private async tick(): Promise<void> {
-        try {
-            this.writeAll();
-        } catch (err) {
-            this.log(`writing the files failed: ${this.redact(err)}`);
-        }
-        if (this.busy || this.stopping) return;
+        if (this.stopping) return;
+        // before the busy check: a long refresh must not hide a dead socket
         const sock = this.sock;
         if (sock && !sock.closed && !this.connecting && Date.now() - sock.lastFrameAt > SILENT_SOCKET_MS) {
             this.log(`websocket silent for ${Math.round((Date.now() - sock.lastFrameAt) / 1000)} s, dropping it`);
             sock.drop();
             return;
         }
+        if (this.busy) return;
         this.busy = true;
         try {
             // like the refresh below: the timer may fire a few ms before a renewal that is due now
@@ -895,6 +931,8 @@ export class FuturesWatcher {
                     for (const feed of this.feeds) if (feed.wanted.length && this.sock === s) await this.refreshGreeks(feed);
                     return;
                 }
+                // the next window is centered on the spot of now, not of the last write (that may be --interval old)
+                for (const feed of this.feeds) if (feed.ready) this.updateSpot(feed, this.payloadOf(feed, new Date()).stats);
                 for (const feed of this.feeds) {
                     if (!this.sock || this.sock.closed) break;
                     try {
@@ -908,6 +946,10 @@ export class FuturesWatcher {
         } finally {
             this.busy = false;
         }
+    }
+
+    private updateSpot(feed: RootFeed, stats: { spot: number | null; spotSource: string }): void {
+        if (stats.spot != null && stats.spotSource === 'parity') feed.lastSpot = stats.spot;
     }
 
     /** Write the file of every ready root; returns how many were written. */
@@ -932,7 +974,7 @@ export class FuturesWatcher {
                 mkdirSync(distDir, { recursive: true });
                 writeFileAtomic(join(distDir, `${feed.root}.json`), text);
             }
-            if (stats.spot != null && stats.spotSource === 'parity') feed.lastSpot = stats.spot;
+            this.updateSpot(feed, stats);
             const mode = String(feed.wanted.map((w) => feed.values.get(w.symbol)?.update_mode).filter(Boolean)[0] ?? '');
             const live = mode === 'streaming' ? 'realtime' : mode.startsWith('delayed') ? 'DELAYED (no realtime CME entitlement)' : mode || 'update mode unknown';
             this.log(`${feed.root.padEnd(3)} wrote ${relative(REPO, path)}${distDir ? ' + dist' : ''}: ${feed.front?.split(':')[1]} spot ${stats.spot?.toFixed(2) ?? '-'} (${stats.spotSource}), ${stats.expirations} exps, ${stats.quotes} quotes, OI ${stats.withOi}, gamma ${stats.withGamma} (greeks of ${feed.greeksAt ? clock(new Date(feed.greeksAt)) : 'never'}), ${live}`);

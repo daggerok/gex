@@ -3,7 +3,7 @@
 // Ctrl-C of `tv:futures --watch`: the real CLI in its own process against a local fake TradingView (fake-tv.ts), no
 // session and no request leaves the machine.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { startFakeTv, type FakeTv } from './fake-tv';
 
@@ -33,10 +33,10 @@ describe('tv:futures --watch', () => {
             for await (const chunk of child.stdout) out += dec.decode(chunk, { stream: true });
         })();
         try {
-            // the chain is subscribed, the next rewrite is an hour away: the process is idle and keeps running
+            // the first file comes with the subscription; the next rewrite is an hour away: the process is idle and keeps running
             const deadline = Date.now() + 15_000;
-            while (!/ES: subscribed \d+ options/.test(out)) {
-                if (Date.now() > deadline || child.exitCode != null) throw new Error(`not subscribed:\n${out}`);
+            while (!existsSync(join(DIR, 'ES.json'))) {
+                if (Date.now() > deadline || child.exitCode != null) throw new Error(`no first file:\n${out}`);
                 await Bun.sleep(20);
             }
             expect(child.exitCode).toBeNull();
