@@ -656,7 +656,8 @@ async function runTradingView(p: Paths, plan: JobPlan, o: { dryRun: boolean; pub
         return "ok";
     }
     const since = new Date();
-    const code = await runLive(plan.command, dirname(__dirname), plan.env, null);
+    // a round to publish takes nothing from TradingView that would end up in a public file (candles, open interest, volume, last)
+    const code = await runLive(plan.command, dirname(__dirname), o.publish ? { ...plan.env, TV_PUBLISH: "1" } : plan.env, null);
     let published = "";
     if (o.publish) {
         try {
@@ -1099,7 +1100,7 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
   ./scripts/data-local.ts run <job>          run a job now with live output: partial | weekly | backup [tickers] | deps  (--dry-run: fetch nothing, commit nothing)
       -l N, --limit N             for tests: at most N tickers (MAX_FETCHES=N, CHART_MAX_FETCHES=N, ROTATE_STALE=0, beat the job's own values); commits and deploys nothing, then discards the data it wrote
       --no-push                   a manual run commits what it commits but pushes nothing, requests no deploy and keeps the commit in the runner (push it: git -C <runner> push origin HEAD:main); the next run refuses until it is pushed or dropped
-      --tradingview               partial only: the chains from your TradingView session (greeks, IV, bid, ask, price) and Yahoo (open interest, volume, last), no Cboe,
+      --tradingview               partial only: the chains from your TradingView session (greeks, IV, bid, ask, price; candles, open interest, volume, last first, else Yahoo), no Cboe,
                                   for the local app only: written to dist/ of this checkout, never committed, pushed or deployed; fails when TradingView is not signed in
                                   (DEFAULT_TICKERS="TSLA PLTR": only these tickers; TICKERS="TSLA PLTR": these on top of the default list)
                                   the futures /ES /NQ /YM /RTY are in the default list of this mode only (all values from TradingView); a run without it never asks for or changes them

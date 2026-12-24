@@ -40,6 +40,12 @@ export interface FakeTv {
     added: { symbol: string; at: number }[];
     /** scanner POSTs answered */
     scans: number;
+    /** `create_series` messages of the chart sessions, the symbols they asked for */
+    series: string[];
+    /** the close of the last daily bar */
+    lastClose: number;
+    /** symbols the chart session refuses */
+    noBars: Set<string>;
     /** the expiration dates (YYYYMMDD) of the fake chain */
     dates: number[];
     close(): void;
@@ -81,7 +87,7 @@ function scanQuote(forward: number, side: 'call' | 'put', strike: number): { bid
 }
 
 /** `answerMs`: delay of every websocket answer; `scanMs`: delay of every scanner page (timing runs) */
-export function startFakeTv(roots: Record<string, FakeRoot>, opts: { answerMs?: number; scanMs?: number; now?: Date } = {}): FakeTv {
+export function startFakeTv(roots: Record<string, FakeRoot>, opts: { answerMs?: number; scanMs?: number; now?: Date; tune?: (symbol: string, values: Record<string, unknown>) => Record<string, unknown> } = {}): FakeTv {
     const t0 = Date.now();
     const dates = fakeDates(opts.now ?? new Date(), Math.max(...Object.values(roots).map((r) => r.dates)));
     const byContinuous = new Map<string, { root: FakeRoot; families: Family[] }>();
@@ -94,7 +100,7 @@ export function startFakeTv(roots: Record<string, FakeRoot>, opts: { answerMs?: 
         }
     }
     const fronts = new Map(Object.values(roots).map((r) => [r.underlying ?? `${r.continuous.slice(0, r.continuous.indexOf(':'))}:${r.front}`, r]));
-    const fake: FakeTv = { chartUrl: '', wsUrl: '', scanUrl: '', added: [], scans: 0, dates, close: () => server.stop(true) };
+    const fake: FakeTv = { chartUrl: '', wsUrl: '', scanUrl: '', added: [], scans: 0, series: [], lastClose: 2, noBars: new Set(), dates, close: () => server.stop(true) };
     const answer = (ws: { send(data: string): unknown }, qs: string, sym: string) => {
         const send = (m: string, p: unknown[]) => ws.send(encodeFrame(JSON.stringify({ m, p })));
         const cont = byContinuous.get(sym);
@@ -104,11 +110,31 @@ export function startFakeTv(roots: Record<string, FakeRoot>, opts: { answerMs?: 
         else if (front) send('qsd', [qs, { n: sym, s: 'ok', v: { lp: front.forward, bid: front.forward - 0.25, ask: front.forward + 0.25 } }]);
         else if (opt) {
             const q = scanQuote(opt.root.forward, opt.side, opt.strike);
-            send('qsd', [qs, { n: sym, s: 'ok', v: { bid: q.bid + WS_BID_SHIFT, ask: q.ask + WS_BID_SHIFT, lp: q.bid, volume: 7, oi: { time: Math.floor(t0 / 1000), value: 100 + (opt.strike % 50) }, update_mode: 'streaming' } }]);
+            send('qsd', [qs, { n: sym, s: 'ok', v: (opts.tune ?? ((_, v) => v))(sym, { bid: q.bid + WS_BID_SHIFT, ask: q.ask + WS_BID_SHIFT, lp: q.bid, volume: 7, oi: { time: Math.floor(t0 / 1000), value: 100 + (opt.strike % 50) }, update_mode: 'streaming' }) }]);
         } else {
             send('qsd', [qs, { n: sym, s: 'error', v: {} }]);
         }
         send('quote_completed', [qs, sym]);
+    };
+    /** symbol of every chart session, from resolve_symbol */
+    const resolved = new Map<string, string>();
+    const chart = (ws: { send(data: string): unknown }, m: string, p: unknown[]) => {
+        const send = (name: string, params: unknown[]) => ws.send(encodeFrame(JSON.stringify({ m: name, p: params })));
+        const cs = String(p[0]);
+        if (m === 'resolve_symbol') {
+            const { symbol } = JSON.parse(String(p[2]).slice(1)) as { symbol: string };
+            if (!byContinuous.has(symbol) || fake.noBars.has(symbol)) return send('symbol_error', [cs, 'sym1', 'invalid symbol']);
+            resolved.set(cs, symbol);
+            send('symbol_resolved', [cs, 'sym1', { exchange: symbol.slice(0, symbol.indexOf(':')) }]);
+        } else if (m === 'create_series') {
+            const symbol = resolved.get(cs);
+            if (!symbol) return;
+            fake.series.push(symbol);
+            const day = Math.floor(t0 / 86_400_000) * 86_400 + 52_200; // 14:30 UTC
+            const bars = [[day - 86_400, 1, 1, 1, 1, 1], [day, 2, 2, 2, fake.lastClose, 2]];
+            send('timescale_update', [cs, { s1: { s: bars.map((v, i) => ({ i, v })) } }]);
+            send('series_completed', [cs, 's1']);
+        }
     };
     const server = Bun.serve({
         port: 0,
@@ -141,6 +167,7 @@ export function startFakeTv(roots: Record<string, FakeRoot>, opts: { answerMs?: 
                 for (const payload of decodeFrames(String(data))) {
                     if (payload.startsWith('~h~')) continue;
                     const msg = JSON.parse(payload) as { m: string; p: unknown[] };
+                    if (msg.m === 'resolve_symbol' || msg.m === 'create_series') chart(ws, msg.m, msg.p);
                     if (msg.m !== 'quote_add_symbols') continue;
                     const [qs, ...syms] = msg.p as string[];
                     for (const s of syms) if (options.has(s)) fake.added.push({ symbol: s, at: Date.now() - t0 });

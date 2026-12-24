@@ -48,6 +48,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - An Auto switch in the top bar turns the proxy discovery on or off
 - Settings -> Data source -> Advanced fixes one source (always cache, or one provider) and sets the proxy URL
 - Futures `/ES`, `/NQ`, `/YM`, `/RTY` run live through your TradingView account with the local proxy, stocks and indices there show 15 minute delayed quotes
+- A local round on your machine takes daily candles and part of the open interest, volume and last from your TradingView account, the rest from Yahoo
 
 **Desk tab**
 - The Calls | Strike | Puts chain with bid, mid, ask, IV, volume, open interest and greeks
@@ -132,8 +133,8 @@ bun run build   # production build
 - Flags of both data scripts (`-h` for help): `-l N` (`--limit N`, for tests: at most N tickers in the whole run, sets `MAX_FETCHES`, `CHART_MAX_FETCHES` and `ROTATE_STALE=0`) and `-p N` (`--parallel N`, `CONCURRENCY`), e.g. `./scripts/options-data.ts -l 3` or `./scripts/data-local.ts run partial -l 3 -p 2`; a limited `data:run` commits and deploys nothing and discards the data it wrote; `./scripts/data-local.ts run partial --no-push` commits what a manual run commits but does not push, request the Pages deploy or reset the runner, so the commit stays in the runner worktree (push it with `git -C <runner> push origin HEAD:main`; the next run refuses until it is pushed or dropped)
 - Live locally: `bun run live` checks the TradingView session (renews it from Chrome when missing or expired), then starts the app (port 1234, `APP_PORT`) and the proxy (port 8787, `PORT`) together; Ctrl+C stops both, `./scripts/status.ts` shows what runs
 - Futures live mode by steps: `./scripts/tv/session.ts` saves your TradingView session outside the repository, `./scripts/tv/check.ts` tests it
-- Local cache from your TradingView session: `./scripts/data-local.ts run partial --tradingview` reads the default tickers and the futures /ES, /NQ, /YM and /RTY (every option value from TradingView, the daily candles from Yahoo) once: greeks, IV, bid, ask and the price from TradingView, open interest, volume and last from Yahoo, nothing from Cboe. The files go only to the gitignored `dist/` (each one names its `sources`), never to `api/`, a commit or the site, unless you add `--publish`. Run `bun run app` next to it and choose Settings -> Data source -> Advanced -> Source -> Always cache; an open page takes a newer file within 2 minutes. A ticker line says `updated` when its options or candles changed since the last round, else `unchanged` (only the time of the check is new). It stops with an error when TradingView is not signed in (`./scripts/tv/session.ts`) and pauses for 15 minutes or more after a 429 or 403
-- Publish that data when you need it: `./scripts/data-local.ts run partial --tradingview --publish` commits and pushes the tickers of the round to this public repository, folds the data commits and deploys the site. It runs on your machine only, never on GitHub Actions. Nothing is deleted: every other ticker keeps its files, and a ticker of the round keeps the later expirations the round did not read. A run without `--tradingview` never asks for or changes the futures, and changes only the tickers it is asked for. For an hour after the last round GitHub's own refreshes leave the published tickers alone (`api/tradingview.json`), then Cboe and Yahoo take over again. Own tickers: `DEFAULT_TICKERS="TSLA PLTR"` (only these) or `TICKERS="TSLA PLTR"` (on top of the default list)
+- Local cache from your TradingView session: `./scripts/data-local.ts run partial --tradingview` reads the default tickers and the futures /ES, /NQ, /YM and /RTY (every option value from TradingView) once: greeks, IV, bid, ask, the price and the daily candles from TradingView, open interest, volume and last of the nearest expirations too (6,000 contracts a round), Yahoo for what TradingView did not give, nothing from Cboe. Open interest counts as TradingView's only from the previous trading day on, an expiration with less than 95% of such values takes it from Yahoo. The files go only to the gitignored `dist/` (each one names its `sources`), never to `api/`, a commit or the site, unless you add `--publish`. Run `bun run app` next to it and choose Settings -> Data source -> Advanced -> Source -> Always cache; an open page takes a newer file within 2 minutes. A ticker line says `updated` when its options or candles changed since the last round, else `unchanged` (only the time of the check is new). It stops with an error when TradingView is not signed in (`./scripts/tv/session.ts`) and pauses for 15 minutes or more after a 429 or 403
+- Publish that data when you need it: `./scripts/data-local.ts run partial --tradingview --publish` commits and pushes the tickers of the round to this public repository, folds the data commits and deploys the site. It runs on your machine only, never on GitHub Actions. A round to publish takes the candles, open interest, volume and last from Yahoo only. Nothing is deleted: every other ticker keeps its files, and a ticker of the round keeps the later expirations the round did not read. A run without `--tradingview` never asks for or changes the futures, and changes only the tickers it is asked for. For an hour after the last round GitHub's own refreshes leave the published tickers alone (`api/tradingview.json`), then Cboe and Yahoo take over again. Own tickers: `DEFAULT_TICKERS="TSLA PLTR"` (only these) or `TICKERS="TSLA PLTR"` (on top of the default list)
 - Before a PR: `bun test`, `bun run test:e2e`, `bun run build` pass, `api/` has no changes you did not mean, every UI string has `en` and `ru` in `src/i18n.tsx`
 - The data workflow and the local runner can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
 
@@ -174,7 +175,7 @@ DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview --wa
 - Only one round runs at a time: a second one started meanwhile fails with `another TradingView round is running`
 - To see a local round, run `bun run app` and choose Settings -> Data source -> Advanced -> Source -> Always cache
 
-How to read a ticker line, e.g. `4/8 QQQ updated source=tradingview expirations=23 quotes=8038 greeks=8038 yahooOI=6038 yahooOnly=0 scans=2 in=4.9s`:
+How to read a ticker line, e.g. `4/8 QQQ updated source=tradingview expirations=23 quotes=8038 greeks=8038 oi=6038:mixed chart=tradingview yahooOnly=0 scans=2 in=4.9s`:
 
 | Field | Meaning |
 |---|---|
@@ -182,7 +183,8 @@ How to read a ticker line, e.g. `4/8 QQQ updated source=tradingview expirations=
 | `updated`, `unchanged`, `failed` | options or candles differ from the previous round, are the same, or the ticker was not read (the reason follows) |
 | `expirations`, `quotes` | expiration dates and contracts read |
 | `greeks` | contracts with gamma |
-| `yahooOI` | contracts with open interest from Yahoo |
+| `oi` | contracts with open interest, then where it came from: `tradingview`, `yahoo` or `mixed` |
+| `chart` | source of the daily candles: `tradingview` or `yahoo` |
 | `yahooOnly` | contracts Yahoo has and TradingView does not |
 | `scans` | groups the request to the TradingView scanner was split into |
 | `in` | time the ticker took |
@@ -194,7 +196,7 @@ The other lines of a round:
 | Line | Meaning |
 |---|---|
 | `[ ...Z ] partial: start` | the round started, this time is UTC |
-| `TradingView, local only: N ticker(s) ...` | what will be read and from where: greeks, IV, bid, ask and price from TradingView, open interest, volume and last from Yahoo |
+| `TradingView, local only: N ticker(s) ...` | what will be read and from where: greeks, IV, bid, ask and price from TradingView, candles, open interest, volume and last from TradingView first, else Yahoo |
 | `futures auth token received` | the token of your TradingView session, until when it is valid and when it is renewed |
 | `scanner snapshot`, `subscribed ... in N quote session(s)` | a fast first read of all futures options, then the live subscription, at most 3000 contracts per session |
 | `TradingView round: N updated, N unchanged, N failed` | the total of the round |
@@ -241,6 +243,7 @@ To change what is printed or how a round works: `scripts/tv/stocks.ts` (ticker l
 - Переключатель Auto в верхней панели включает и выключает поиск прокси
 - Settings -> Data source -> Advanced фиксирует один источник (только кэш или один провайдер) и задаёт адрес прокси
 - Фьючерсы `/ES`, `/NQ`, `/YM`, `/RTY` идут вживую через твой аккаунт TradingView и локальный прокси, акции и индексы там показываются с задержкой 15 минут
+- Локальный раунд на твоей машине берёт дневные свечи и часть открытого интереса, объёма и last из твоего аккаунта TradingView, остальное из Yahoo
 
 **Вкладка Desk**
 - Цепочка Calls | Strike | Puts с bid, mid, ask, IV, объёмом, открытым интересом и греками
@@ -325,8 +328,8 @@ bun run build   # production-сборка
 - Флаги обоих скриптов данных (`-h` для справки): `-l N` (`--limit N`, для проверок: не больше N тикеров за весь запуск, задаёт `MAX_FETCHES`, `CHART_MAX_FETCHES` и `ROTATE_STALE=0`) и `-p N` (`--parallel N`, `CONCURRENCY`), например `./scripts/options-data.ts -l 3` или `./scripts/data-local.ts run partial -l 3 -p 2`; ограниченный `data:run` ничего не коммитит и не публикует и отбрасывает записанные данные; `./scripts/data-local.ts run partial --no-push` коммитит то же, что ручной запуск, но не делает push, не просит публикацию Pages и не сбрасывает раннер, поэтому коммит остаётся в worktree раннера (отправь его через `git -C <runner> push origin HEAD:main`; следующий запуск откажется работать, пока коммит не отправлен или не удалён)
 - Живые данные локально: `bun run live` проверяет сессию TradingView (обновляет её из Chrome, если её нет или она истекла), затем запускает приложение (порт 1234, `APP_PORT`) и прокси (порт 8787, `PORT`) вместе; Ctrl+C останавливает оба, `./scripts/status.ts` показывает, что запущено
 - Живые фьючерсы по шагам: `./scripts/tv/session.ts` сохраняет твою сессию TradingView вне репозитория, `./scripts/tv/check.ts` проверяет её
-- Локальный кэш из твоей сессии TradingView: `./scripts/data-local.ts run partial --tradingview` один раз читает тикеры по умолчанию и фьючерсы /ES, /NQ, /YM и /RTY (все значения опционов из TradingView, дневные свечи из Yahoo): греки, IV, bid, ask и цена из TradingView, открытый интерес, объём и last из Yahoo, из Cboe ничего. Файлы попадают только в `dist/`, который в gitignore (каждый называет свои `sources`), и никогда в `api/`, коммит или на сайт, если не добавить `--publish`. Запусти рядом `bun run app` и выбери Settings -> Data source -> Advanced -> Source -> Always cache; открытая страница подхватывает более новый файл в течение 2 минут. Строка тикера пишет `updated`, когда его опционы или свечи изменились с прошлого раунда, иначе `unchanged` (новое только время проверки). Запуск останавливается с ошибкой, если в TradingView не выполнен вход (`./scripts/tv/session.ts`), и делает паузу 15 минут или больше после 429 или 403
-- Публикация этих данных, когда нужно: `./scripts/data-local.ts run partial --tradingview --publish` коммитит и отправляет тикеры раунда в этот публичный репозиторий, сжимает коммиты данных и публикует сайт. Работает только на твоём компьютере, не на GitHub Actions. Ничего не удаляется: остальные тикеры сохраняют свои файлы, а тикер раунда сохраняет дальние экспирации, которые раунд не читал. Запуск без `--tradingview` не запрашивает и не меняет фьючерсы и меняет только запрошенные тикеры. Час после последнего раунда обновления самого GitHub не трогают опубликованные тикеры (`api/tradingview.json`), потом снова берут верх Cboe и Yahoo. Свои тикеры: `DEFAULT_TICKERS="TSLA PLTR"` (только они) или `TICKERS="TSLA PLTR"` (в дополнение к списку по умолчанию)
+- Локальный кэш из твоей сессии TradingView: `./scripts/data-local.ts run partial --tradingview` один раз читает тикеры по умолчанию и фьючерсы /ES, /NQ, /YM и /RTY (все значения опционов из TradingView): греки, IV, bid, ask, цена и дневные свечи из TradingView, открытый интерес, объём и last ближайших экспираций тоже (6000 контрактов за раунд), Yahoo только там, где TradingView не дал, из Cboe ничего. Открытый интерес TradingView считается только с предыдущего торгового дня, экспирация, где таких значений меньше 95%, берёт его из Yahoo. Файлы попадают только в `dist/`, который в gitignore (каждый называет свои `sources`), и никогда в `api/`, коммит или на сайт, если не добавить `--publish`. Запусти рядом `bun run app` и выбери Settings -> Data source -> Advanced -> Source -> Always cache; открытая страница подхватывает более новый файл в течение 2 минут. Строка тикера пишет `updated`, когда его опционы или свечи изменились с прошлого раунда, иначе `unchanged` (новое только время проверки). Запуск останавливается с ошибкой, если в TradingView не выполнен вход (`./scripts/tv/session.ts`), и делает паузу 15 минут или больше после 429 или 403
+- Публикация этих данных, когда нужно: `./scripts/data-local.ts run partial --tradingview --publish` коммитит и отправляет тикеры раунда в этот публичный репозиторий, сжимает коммиты данных и публикует сайт. Работает только на твоём компьютере, не на GitHub Actions. Раунд для публикации берёт свечи, открытый интерес, объём и last только из Yahoo. Ничего не удаляется: остальные тикеры сохраняют свои файлы, а тикер раунда сохраняет дальние экспирации, которые раунд не читал. Запуск без `--tradingview` не запрашивает и не меняет фьючерсы и меняет только запрошенные тикеры. Час после последнего раунда обновления самого GitHub не трогают опубликованные тикеры (`api/tradingview.json`), потом снова берут верх Cboe и Yahoo. Свои тикеры: `DEFAULT_TICKERS="TSLA PLTR"` (только они) или `TICKERS="TSLA PLTR"` (в дополнение к списку по умолчанию)
 - Перед PR: `bun test`, `bun run test:e2e`, `bun run build` проходят, в `api/` нет случайных изменений, у каждой строки интерфейса есть `en` и `ru` в `src/i18n.tsx`
 - Workflow данных и локальный раннер могут сжимать коммиты данных на вершине `main`: начинай работу с `git fetch origin && git switch -c <branch> origin/main`
 
@@ -367,7 +370,7 @@ DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview --wa
 - Одновременно идёт только один раунд: второй, запущенный в это время, падает с `another TradingView round is running`
 - Чтобы посмотреть локальный раунд, запусти `bun run app` и выбери Settings -> Data source -> Advanced -> Source -> Always cache
 
-Как читать строку тикера, например `4/8 QQQ updated source=tradingview expirations=23 quotes=8038 greeks=8038 yahooOI=6038 yahooOnly=0 scans=2 in=4.9s`:
+Как читать строку тикера, например `4/8 QQQ updated source=tradingview expirations=23 quotes=8038 greeks=8038 oi=6038:mixed chart=tradingview yahooOnly=0 scans=2 in=4.9s`:
 
 | Поле | Значение |
 |---|---|
@@ -375,7 +378,8 @@ DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview --wa
 | `updated`, `unchanged`, `failed` | опционы или свечи отличаются от прошлого раунда, совпадают или тикер не прочитан (дальше идёт причина) |
 | `expirations`, `quotes` | прочитанные даты экспирации и контракты |
 | `greeks` | контракты с гаммой |
-| `yahooOI` | контракты с открытым интересом из Yahoo |
+| `oi` | контракты с открытым интересом, затем откуда он: `tradingview`, `yahoo` или `mixed` |
+| `chart` | источник дневных свечей: `tradingview` или `yahoo` |
 | `yahooOnly` | контракты, которые есть в Yahoo и нет в TradingView |
 | `scans` | на сколько групп разбит запрос к сканеру TradingView |
 | `in` | сколько времени занял тикер |
@@ -387,7 +391,7 @@ DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview --wa
 | Строка | Значение |
 |---|---|
 | `[ ...Z ] partial: start` | раунд начался, это время в UTC |
-| `TradingView, local only: N ticker(s) ...` | что и откуда будет прочитано: греки, IV, bid, ask и цена из TradingView, открытый интерес, объём и last из Yahoo |
+| `TradingView, local only: N ticker(s) ...` | что и откуда будет прочитано: греки, IV, bid, ask и цена из TradingView, свечи, открытый интерес, объём и last сначала из TradingView, иначе из Yahoo |
 | `futures auth token received` | токен твоей сессии TradingView, до какого времени он действует и когда обновляется |
 | `scanner snapshot`, `subscribed ... in N quote session(s)` | быстрое первое чтение всех опционов на фьючерсы, затем живая подписка, не больше 3000 контрактов на сессию |
 | `TradingView round: N updated, N unchanged, N failed` | итог раунда |

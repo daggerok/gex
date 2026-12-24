@@ -7,10 +7,13 @@
  * `./scripts/data-local.ts run partial --tradingview` (scripts/data-local.ts) and by the workspace `scripts/update-data.sh gex
  * --tradingview`. One run = one round over all tickers:
  *
- *   TradingView  one websocket quote session: price of the underlying and its option series (`options-info`);
+ *   TradingView  one websocket quote session: price of the underlying, its option series (`options-info`) and open
+ *                interest, volume and last of the nearest expirations (TV_ROUND_CONTRACTS a round, on the websocket all
+ *                of them would take about 32 minutes); the daily candles of the Chart tab (bars.ts);
  *                the scanner: bid, ask, iv and greeks of every contract, one request at a time, at most one a second
- *   Yahoo        open interest, volume and last (on TradingView only the websocket has them, about 32 minutes for all
- *                tickers) and the daily candles of the Chart tab
+ *   Yahoo        what TradingView did not give: the candles of a symbol it refused, open interest of every expiration
+ *                with less than FRESH_OI_SHARE fresh values, volume and last where TradingView had none. With
+ *                TV_PUBLISH=1 (`--publish`) the candles, open interest, volume and last all come from Yahoo
  *   Cboe         nothing, never asked
  *
  * The files have the schema of scripts/options-data.ts plus `sources` (which value came from where) and go only into
@@ -22,18 +25,19 @@
  * Tickers: DEFAULT_TICKERS and TICKERS like scripts/options-data.ts; `-l N` takes the first N. The futures /ES, /NQ, /YM and
  * /RTY belong to the default list of this mode only (owner 2026-12-23), with an own DEFAULT_TICKERS they are read when named:
  * one pass of the futures reader (futures.ts, every option value from TradingView) after the other tickers, into
- * `futures/<ROOT>.json` of the same two folders, and their daily candles from Yahoo into `charts/<ROOT>=F.json`. What a round is not asked for keeps its file.
+ * `futures/<ROOT>.json` of the same two folders, and their daily candles into `charts/<ROOT>=F.json`. What a round is not asked for keeps its file.
  */
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { futuresRoot } from '../../src/gex';
 import {
-    canonical, classifyPayload, dateIso, defaultSymbols, expirationRuleOn, extraTickers, fetchChartFile, isoWithOffset, marketDay, mid, PyInt, pyJsonDumps, resolveOptions,
-    rowsFromChain, selectDefaultExpirations, todayDate, universeRequest, YahooRateLimitError, YahooShapeError, type Payload, type Quote,
+    canonical, classifyPayload, dateIso, defaultSymbols, expirationRuleOn, extraTickers, fetchChartFile, isoWithOffset, lastTradingDay, marketDay, mid, PyInt, pyJsonDumps,
+    resolveOptions, rowsFromChain, selectDefaultExpirations, todayDate, universeRequest, YahooRateLimitError, YahooShapeError, type ChartFile, type Payload, type Quote,
 } from '../options-data';
+import { chartFileFromBars, openBarsReader, type BarsReader } from './bars';
 import {
-    DEFAULT_ROOTS, familiesOf, futuresPrice, isoDate, occSymbol, optionSymbol, QUOTE_FIELDS, scanGreeks, scanUnderlyings, TvRateLimitError, WS_BATCH,
-    WS_BATCH_PAUSE_MS, WS_BATCH_TIMEOUT_MS, type Family, type QuoteValues, type ScanRow, type WantedOption,
+    DEFAULT_ROOTS, familiesOf, futuresPrice, isoDate, occSymbol, oiDay, optionSymbol, QUOTE_FIELDS, QUOTE_SESSION_LIMIT, scanGreeks, scanUnderlyings, TV_ROOTS,
+    TvRateLimitError, WS_BATCH, WS_BATCH_PAUSE_MS, WS_BATCH_TIMEOUT_MS, type Family, type QuoteValues, type ScanRow, type WantedOption,
 } from './chain';
 import { loadTvSession, redact, sleep, type TvSession } from './env';
 import { DEFAULT_REFRESH_MS, FuturesWatcher, WATCH_MIN_MS, rateLimitPauseMs, type WatcherStatus } from './futures';
@@ -55,15 +59,27 @@ export const MAX_TV_FAILURES = 3;
 export const ROUND_DEADLINE_MS = 15 * 60_000;
 /** Nearest expirations of a ticker outside the default list (MAX_EXPIRATIONS of the partial job). */
 const OTHER_EXPIRATIONS = 15;
+/** Option contracts a round asks on the quote session for open interest, volume and last (120 messages, about 60 s). */
+export const TV_ROUND_CONTRACTS = 6000;
+/** An expiration with this share of fresh TradingView open interest needs no Yahoo request. */
+export const FRESH_OI_SHARE = 0.95;
+/** Daily bars asked for one chart, more than the sessions of a year. */
+const BARS_COUNT = 300;
+
+export type ValueSource = 'tradingview' | 'yahoo' | 'mixed';
+
+/** What the quote session said about one option; `oi` only when it is fresh. */
+export interface OptionValues { oi: number | null; volume: number | null; last: number | null }
 
 /** Where every value of a file came from (only in these local files). */
 export interface LocalSources {
     quotes: 'tradingview';
     greeks: 'tradingview';
     underlyingPrice: 'tradingview';
-    openInterest: 'yahoo';
-    volume: 'yahoo';
-    last: 'yahoo';
+    openInterest: ValueSource;
+    volume: ValueSource;
+    last: ValueSource;
+    chart: 'tradingview' | 'yahoo';
     /** TradingView's `update_mode` of the underlying, e.g. `streaming` or `delayed_streaming_900` */
     underlyingMode: string | null;
 }
@@ -131,9 +147,52 @@ export interface MergeInput {
     scan: ReadonlyMap<string, ScanRow>;
     /** Yahoo rows by OCC symbol */
     yahoo: ReadonlyMap<string, Quote>;
+    /** TradingView quote values by OCC symbol */
+    tv?: ReadonlyMap<string, OptionValues>;
+    /** expirations Yahoo was asked for, they take its open interest; all of them when left out */
+    yahooDates?: ReadonlySet<string>;
     price: number;
     underlyingMode: string | null;
     now: Date;
+}
+
+const sourceOf = (tv: number, yahoo: number): ValueSource => (tv && yahoo ? 'mixed' : tv ? 'tradingview' : 'yahoo');
+
+/**
+ * How many of its nearest expirations each ticker asks TradingView for: one expiration per ticker in turn until `budget`
+ * contracts are given out. `sizes` holds the contracts of every expiration of every ticker, nearest first.
+ */
+export function shareContracts(sizes: readonly (readonly number[])[], budget: number): number[] {
+    const out = sizes.map(() => 0);
+    let left = budget;
+    for (let depth = 0; sizes.some((s) => depth < s.length); depth++) {
+        sizes.forEach((s, i) => {
+            if (out[i] !== depth || depth >= s.length || s[depth] > left) return;
+            left -= s[depth];
+            out[i]++;
+        });
+    }
+    return out;
+}
+
+const finiteOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** The contracts of one expiration, one per OCC symbol. */
+const contractsOf = (wanted: readonly WantedOption[], date: string): Map<string, WantedOption> =>
+    new Map(wanted.filter((w) => isoDate(w.exp) === date).map((w) => [occSymbol(occRoot(w.root), w.exp, w.side, w.strike), w]));
+
+/** TradingView's answers by OCC symbol; `oi` counts only from the previous trading day on (older values stay for weeks). */
+export function optionValues(wanted: ReadonlyMap<string, WantedOption>, answers: ReadonlyMap<string, QuoteValues>, now: Date): Map<string, OptionValues> {
+    const oldest = dateIso(lastTradingDay(todayDate(new Date(now.getTime() - 86_400_000))));
+    const out = new Map<string, OptionValues>();
+    wanted.forEach((w, occ) => {
+        const v = answers.get(w.symbol);
+        if (!v) return;
+        const oi = v.oi as { time?: unknown; value?: unknown } | undefined;
+        const time = finiteOrNull(oi?.time);
+        out.set(occ, { oi: time != null && oiDay(time) >= oldest ? finiteOrNull(oi?.value) : null, volume: finiteOrNull(v.volume), last: finiteOrNull(v.lp) });
+    });
+    return out;
 }
 
 /** One local file. Throws when TradingView's chain is not complete enough to pass for one. */
@@ -142,6 +201,12 @@ export function localPayload(i: MergeInput): { payload: LocalPayload; withGamma:
     const seen = new Set<string>();
     let withGamma = 0;
     let withOi = 0;
+    const used = { oi: [0, 0], volume: [0, 0], last: [0, 0] }; // [from TradingView, from Yahoo]
+    const pick = (count: number[], tv: number | null | undefined, yahoo: number | null | undefined): number | null => {
+        if (tv != null) count[0]++;
+        else if (yahoo != null) count[1]++;
+        return tv ?? yahoo ?? null;
+    };
     for (const w of i.wanted) {
         const occ = occSymbol(occRoot(w.root), w.exp, w.side, w.strike);
         const g = i.scan.get(occ);
@@ -150,12 +215,15 @@ export function localPayload(i: MergeInput): { payload: LocalPayload; withGamma:
         const y = i.yahoo.get(occ);
         const complete = g.delta != null && g.gamma != null;
         if (g.gamma != null) withGamma++;
-        if (y?.openInterest != null) withOi++;
+        const t = i.tv?.get(occ);
+        const fromYahoo = !i.yahooDates || i.yahooDates.has(isoDate(w.exp));
+        const openInterest = fromYahoo ? pick(used.oi, null, y?.openInterest) : pick(used.oi, t?.oi, null);
+        if (openInterest != null) withOi++;
         const bid = g.bid ?? null;
         const ask = g.ask ?? null;
         quotes.push({
             symbol: occ, expiration: isoDate(w.exp), side: w.side, strike: w.strike, bid, ask, mid: mid(bid, ask),
-            last: y?.last ?? null, volume: y?.volume ?? null, openInterest: y?.openInterest ?? null,
+            last: pick(used.last, t?.last, y?.last), volume: pick(used.volume, t?.volume, y?.volume), openInterest,
             iv: g.iv, delta: g.delta, gamma: g.gamma, theta: g.theta, vega: g.vega, rho: g.rho,
             greeksSource: complete ? 'tradingview' : null, greeksMissingReason: complete ? null : 'tradingview_missing',
         });
@@ -164,7 +232,8 @@ export function localPayload(i: MergeInput): { payload: LocalPayload; withGamma:
     if (!total || quotes.length < total * MIN_COVERAGE) throw new Error(`TradingView answered ${quotes.length} of ${total} contracts`);
     if (withGamma < quotes.length / 2) throw new Error(`TradingView has greeks for ${withGamma} of ${quotes.length} contracts`);
     const yahooOnly = Array.from(i.yahoo.keys()).filter((k) => !seen.has(k)).length;
-    if (!i.yahoo.size || i.yahoo.size - yahooOnly < i.yahoo.size * MIN_COVERAGE) throw new Error(`only ${i.yahoo.size - yahooOnly} of ${i.yahoo.size} Yahoo contracts (open interest) were found on TradingView`);
+    const askedYahoo = !i.yahooDates || i.yahooDates.size > 0;
+    if (askedYahoo && (!i.yahoo.size || i.yahoo.size - yahooOnly < i.yahoo.size * MIN_COVERAGE)) throw new Error(`only ${i.yahoo.size - yahooOnly} of ${i.yahoo.size} Yahoo contracts (open interest) were found on TradingView`);
     quotes.sort((a, b) => a.expiration.localeCompare(b.expiration) || Number(a.strike) - Number(b.strike) || a.side.localeCompare(b.side) || a.symbol.localeCompare(b.symbol));
     return {
         withGamma, withOi, yahooOnly,
@@ -177,7 +246,10 @@ export function localPayload(i: MergeInput): { payload: LocalPayload; withGamma:
             },
             expirations: Array.from(new Set(quotes.map((q) => q.expiration))),
             quotes,
-            sources: { quotes: 'tradingview', greeks: 'tradingview', underlyingPrice: 'tradingview', openInterest: 'yahoo', volume: 'yahoo', last: 'yahoo', underlyingMode: i.underlyingMode },
+            sources: {
+                quotes: 'tradingview', greeks: 'tradingview', underlyingPrice: 'tradingview', openInterest: sourceOf(used.oi[0], used.oi[1]),
+                volume: sourceOf(used.volume[0], used.volume[1]), last: sourceOf(used.last[0], used.last[1]), chart: 'yahoo', underlyingMode: i.underlyingMode,
+            },
         },
     };
 }
@@ -205,6 +277,10 @@ class Underlyings {
     private readonly done = new Set<string>();
     private readonly qs = randomId('qs_');
     private problem = '';
+    /** the quote session of the options and how many symbols it got */
+    private optionSession = '';
+    private optionCount = 0;
+    private nextOptionsAt = 0;
     private constructor(private readonly sock: TvSocket) {}
 
     static async open(session: TvSession, token: string, pro: boolean, tickers: readonly string[]): Promise<Underlyings> {
@@ -248,6 +324,34 @@ class Underlyings {
         else if (m === 'critical_error' || m === 'protocol_error') this.problem = `websocket ${m}`;
     }
 
+    /** Open interest, volume and last of option symbols; a symbol TradingView did not answer in time is left out. */
+    async options(symbols: readonly string[], pauseMs: number): Promise<Map<string, QuoteValues>> {
+        for (let i = 0; i < symbols.length && !this.problem; i += WS_BATCH) {
+            const batch = symbols.slice(i, i + WS_BATCH);
+            const wait = this.nextOptionsAt - Date.now();
+            if (wait > 0) await sleep(wait);
+            if (!this.optionSession || this.optionCount + batch.length > QUOTE_SESSION_LIMIT) {
+                if (this.optionSession) this.sock.send('quote_delete_session', [this.optionSession]);
+                this.optionSession = randomId('qs_');
+                this.optionCount = 0;
+                this.sock.send('quote_create_session', [this.optionSession]);
+                this.sock.send('quote_set_fields', [this.optionSession, 'oi', 'volume', 'lp']);
+            }
+            batch.forEach((n) => this.done.delete(n));
+            this.optionCount += batch.length;
+            this.sock.send('quote_add_symbols', [this.optionSession, ...batch]);
+            const until = Date.now() + WS_BATCH_TIMEOUT_MS;
+            while (Date.now() < until && !this.problem && !batch.every((n) => this.done.has(n))) await sleep(50);
+            this.nextOptionsAt = Date.now() + pauseMs;
+        }
+        const out = new Map<string, QuoteValues>();
+        symbols.forEach((s) => {
+            const v = this.values.get(s);
+            if (v) out.set(s, v);
+        });
+        return out;
+    }
+
     /** The first candidate with options, with its price now. */
     find(ticker: string): { name: string; families: Family[]; price: number; mode: string | null } {
         if (this.problem) throw new Error(this.problem);
@@ -280,6 +384,12 @@ export interface RoundOptions {
     dist?: string;
     session?: TvSession | null;
     scanIntervalMs?: number;
+    /** `--publish`: the candles, open interest, volume and last come from Yahoo only (default: TV_PUBLISH=1) */
+    publish?: boolean;
+    /** option contracts a round may ask on the quote session (tests) */
+    tvContracts?: number;
+    /** between two option quote messages (tests: 0) */
+    quotePauseMs?: number;
     log?: (line: string) => void;
 }
 export interface RoundResult { updated: string[]; unchanged: string[]; failed: { ticker: string; why: string }[] }
@@ -340,6 +450,35 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
         return stop;
     };
 
+    const publish = o.publish ?? process.env.TV_PUBLISH === '1';
+    let barsReader: Promise<BarsReader> | null = null;
+    let barFailures = 0;
+    /** The candles of one chart file: TradingView first (`symbols` in turn), Yahoo when it refused them or failed. */
+    const localChart = async (name: string, symbols: readonly string[], futures: boolean): Promise<{ file: ChartFile | null; source: LocalSources['chart'] }> => {
+        if (!publish && !stop) {
+            try {
+                barsReader = barsReader ?? openBarsReader(session);
+                const reader = await barsReader;
+                for (const symbol of symbols) {
+                    const answer = await reader.read(symbol, BARS_COUNT);
+                    if (!answer) continue;
+                    const previous = readJson<ChartFile>(join(dist, 'api', 'charts', `${name}.json`)) ?? readJson<ChartFile>(join(dist, LOCAL_DIR, 'charts', `${name}.json`));
+                    const file = chartFileFromBars(name, answer, previous, new Date());
+                    if (!file.timestamp.length) continue;
+                    barFailures = 0;
+                    return { file, source: 'tradingview' };
+                }
+            } catch (e) {
+                if (e instanceof TvRateLimitError) say(limited(e.message));
+                else {
+                    say(`[           ] ${futures ? `/${name.slice(0, -2)}` : name} candles from Yahoo, TradingView: ${(e as Error).message}`);
+                    if (++barFailures >= MAX_TV_FAILURES) stop = stop || `TradingView failed ${barFailures} times in a row`;
+                }
+            }
+        }
+        return { file: await fetchChartFile(name), source: 'yahoo' };
+    };
+
     let feed: Underlyings | null = null;
     try {
         const result: RoundResult = { updated: [], unchanged: [], failed: [] };
@@ -392,6 +531,30 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                 }
             });
 
+            // one contract count per wanted expiration of every ticker, to share the round's budget
+            const sizes = o.tickers.map((ticker) => {
+                if (publish) return [];
+                try {
+                    const { families } = underlyings.find(ticker);
+                    const dates = localExpirations(families, new Date(), byRule.has(ticker));
+                    const wanted = scanGroups(families, dates, new Date()).flat();
+                    return dates.map((date) => contractsOf(wanted, date).size);
+                } catch {
+                    return []; // the worker reports it
+                }
+            });
+            const shares = shareContracts(sizes, o.tvContracts ?? TV_ROUND_CONTRACTS);
+            // the websocket too: one request at a time
+            let quoteTurn: Promise<unknown> = Promise.resolve();
+            const readOptions = (symbols: string[]) => {
+                const mine = quoteTurn.then(() => {
+                    if (stop) throw new Error(stop);
+                    return underlyings.options(symbols, o.quotePauseMs ?? WS_BATCH_PAUSE_MS);
+                });
+                quoteTurn = mine.catch(() => undefined);
+                return mine;
+            };
+
             let next = 0;
             const worker = async () => {
                 while (next < o.tickers.length) {
@@ -406,24 +569,38 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                         const series = underlyings.find(ticker);
                         const dates = localExpirations(series.families, new Date(), byRule.has(ticker));
                         const groups = scanGroups(series.families, dates, new Date());
-                        const yahoo = await yahooRows(ticker, dates);
+                        const wanted = groups.flat();
+                        const askDates = dates.slice(0, shares[n - 1]);
+                        const perDate = askDates.map((date) => ({ date, contracts: contractsOf(wanted, date) }));
+                        const asked = new Map<string, WantedOption>();
+                        perDate.forEach((d) => d.contracts.forEach((w, occ) => asked.set(occ, w)));
+                        const tv = asked.size ? optionValues(asked, await readOptions(Array.from(asked.values(), (w) => w.symbol)), new Date()) : new Map<string, OptionValues>();
+                        const covered = new Set(perDate.filter((d) => d.contracts.size > 0
+                            && Array.from(d.contracts.keys()).filter((occ) => tv.get(occ)?.oi != null).length >= d.contracts.size * FRESH_OI_SHARE).map((d) => d.date));
+                        const yahooDates = new Set(dates.filter((d) => !covered.has(d)));
+                        const yahoo = yahooDates.size ? await yahooRows(ticker, Array.from(yahooDates)) : new Map<string, Quote>();
                         const scan = await readScan(scanUnderlyings(series.name, series.families), groups);
                         const now = underlyings.find(ticker);
-                        const built = localPayload({ symbol: ticker, wanted: groups.flat(), scan, yahoo, price: now.price, underlyingMode: now.mode, now: new Date() });
+                        const built = localPayload({ symbol: ticker, wanted, scan, yahoo, tv, yahooDates, price: now.price, underlyingMode: now.mode, now: new Date() });
+                        let chart: ChartFile | null = null;
+                        try {
+                            // the candidate that lists the options is the underlying, its candles are asked under the same name
+                            const answer = await localChart(ticker, [now.name], false);
+                            chart = answer.file;
+                            built.payload.sources.chart = answer.source;
+                        } catch (e) {
+                            say(`${tag} no chart   Yahoo: ${(e as Error).message} (the earlier candles stay)`);
+                        }
                         changed = save('options', ticker, pyJsonDumps(built.payload));
-                        detail = `source=tradingview expirations=${built.payload.expirations.length} quotes=${built.payload.quotes.length} greeks=${built.withGamma} yahooOI=${built.withOi} yahooOnly=${built.yahooOnly} scans=${groups.length} in=${((Date.now() - started) / 1000).toFixed(1)}s`;
+                        if (chart) changed = save('charts', ticker, JSON.stringify(chart)) || changed;
+                        const src = built.payload.sources;
+                        detail = `source=tradingview expirations=${built.payload.expirations.length} quotes=${built.payload.quotes.length} greeks=${built.withGamma} oi=${built.withOi}:${src.openInterest} chart=${src.chart} yahooOnly=${built.yahooOnly} scans=${groups.length} in=${((Date.now() - started) / 1000).toFixed(1)}s`;
                     } catch (e) {
                         const why = (e as Error).message;
                         if (e instanceof YahooRateLimitError) stop = stop || 'Yahoo limited the requests';
                         result.failed.push({ ticker, why });
                         say(`${tag} failed     ${why}`);
                         continue;
-                    }
-                    try {
-                        const chart = await fetchChartFile(ticker);
-                        if (chart) changed = save('charts', ticker, JSON.stringify(chart)) || changed;
-                    } catch (e) {
-                        say(`${tag} no chart   Yahoo: ${(e as Error).message} (the earlier candles stay)`);
                     }
                     const status = changed ? 'updated' : 'unchanged';
                     result[status].push(ticker);
@@ -464,7 +641,7 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                 }
                 let changed = classifyPayload(before.get(root) ?? null, text) !== 'unchanged';
                 try {
-                    const chart = await fetchChartFile(futuresChartSymbol(root));
+                    const { file: chart } = await localChart(futuresChartSymbol(root), TV_ROOTS[root] ? [TV_ROOTS[root].continuous] : [], true);
                     if (chart) changed = save('charts', futuresChartSymbol(root), JSON.stringify(chart)) || changed;
                 } catch (e) {
                     say(`${tag} no chart   Yahoo: ${(e as Error).message} (the earlier candles stay)`);
@@ -478,6 +655,7 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
         return result;
     } finally {
         feed?.close();
+        (barsReader as Promise<BarsReader> | null)?.then((reader) => reader.close(), () => undefined);
         rmSync(lockPath, { force: true });
     }
 }
@@ -502,7 +680,7 @@ async function main(): Promise<void> {
         process.exit(1);
     }, ROUND_DEADLINE_MS).unref();
     const started = Date.now();
-    console.log(`TradingView, local only: ${tickers.length} ticker(s)${futures.length ? ` and ${futures.map((r) => `/${r}`).join(' ')}` : ''} -> dist/api (gitignored); greeks, IV, bid, ask and price from TradingView, open interest, volume and last from Yahoo, no Cboe`);
+    console.log(`TradingView, local only: ${tickers.length} ticker(s)${futures.length ? ` and ${futures.map((r) => `/${r}`).join(' ')}` : ''} -> dist/api (gitignored); greeks, IV, bid, ask and price from TradingView, ${process.env.TV_PUBLISH === '1' ? 'candles, open interest, volume and last from Yahoo (--publish)' : 'candles, open interest, volume and last from TradingView first, else Yahoo'}, no Cboe`);
     const r = await runRound({ tickers, futures });
     console.log(`TradingView round: ${r.updated.length} updated, ${r.unchanged.length} unchanged, ${r.failed.length} failed in ${((Date.now() - started) / 1000).toFixed(1)}s${r.failed.length ? `: ${r.failed.map((f) => f.ticker).join(' ')} keep their earlier file` : ''}`);
     if (r.failed.length) process.exitCode = 1;
