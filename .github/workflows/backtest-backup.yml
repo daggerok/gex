@@ -85,24 +85,13 @@ jobs:
           # unquoted on purpose: the script splits the list and refuses anything that is not a ticker name
           bun scripts/backtest-backup.ts $BACKUP_TICKERS | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The shared block scripts/data-commit.ts (etf-std, the same file in every data repo): commits what changed with the one
+      # message `chore(data): update data` ([skip ci] in the body), pushes, and when main moved meanwhile (also when another
+      # run squashed it) replays only this commit on the new tip and retries. No squash here (SQUASH_AFTER 0)
       - name: Commit the backup
+        env:
+          SQUASH_AFTER: "0"
         run: |
           git config user.name  "Maksim Kostromin"
           git config user.email "daggerok@gmail.com"
-          git add api/ || true
-          if git diff --staged --quiet; then
-            echo "Nothing to commit."
-          else
-            git commit -m "chore(data): backtest backup [skip ci]"
-            git push && exit 0
-            # The clone is shallow: deepen it so the rebase finds the common ancestor
-            for attempt in 1 2 3; do
-              git fetch --deepen=100 origin "${GITHUB_REF_NAME}" \
-                && git rebase -X theirs "origin/${GITHUB_REF_NAME}" \
-                && git push && exit 0
-              echo "Push attempt $attempt failed, retrying"
-              git rebase --abort 2>/dev/null || true
-              sleep 5
-            done
-            echo "Push failed after 3 attempts" && exit 1
-          fi
+          bun ./scripts/data-commit.ts --skip-ci api

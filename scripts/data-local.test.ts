@@ -586,4 +586,53 @@ describe('squash of the data commits at the tip after a push', () => {
       t.done();
     }
   });
+
+  // finding G-5: another run squashes main and a pull request is merged while this run works
+  const xy = (x: number, y: number) => JSON.stringify({ x, gap: Array.from({ length: 12 }, (_, i) => i), y }, null, 2);
+  const otherRun = (t: ReturnType<typeof place>, squash: number) => {
+    const other = join(t.root, 'other');
+    git(t.root, 'clone', '-q', join(t.root, 'remote.git'), other);
+    git(other, 'config', 'user.name', 'Demo');
+    git(other, 'config', 'user.email', 'demo@example.invalid');
+    if (squash) {
+      git(other, 'reset', '-q', '--soft', `HEAD~${squash}`);
+      git(other, 'commit', '-q', '-m', `chore(data): update data (squash of ${squash})`);
+    }
+    write(other, xy(11, 0));
+    git(other, 'commit', '-q', '-am', 'chore(data): update data');
+    writeFileSync(join(other, 'app.ts'), 'merged');
+    git(other, 'add', '-A');
+    git(other, 'commit', '-q', '-m', 'feat: merged');
+    git(other, 'push', '-q', '--force', 'origin', 'HEAD:main');
+  };
+
+  for (const squash of [0, 4]) {
+    test(`main moved ${squash ? 'and was squashed' : 'without a squash'} before our push: its fresh data and code stay, only our commit is replayed`, () => {
+      const t = place('worktree', 3);
+      try {
+        expect(t.run(xy(3, 0), {}).why).toBe('pushed'); // the 4th data commit, readable JSON
+        otherRun(t, squash);
+        expect(t.run(xy(3, 7), {}).why).toBe('pushed after a rebase');
+        expect(JSON.parse(t.show('main:api/cache.json'))).toMatchObject({ x: 11, y: 7 });
+        expect(t.show('main:app.ts')).toBe('merged');
+        expect(t.subjects().length).toBe(squash ? 6 : 9); // 2 code, the old row or its squash, the other run, the merge, ours
+      } finally {
+        t.done();
+      }
+    });
+  }
+
+  test('a refused push on top of an earlier commit that was never pushed stops: nothing is dropped, nothing is pushed', () => {
+    const t = place('worktree', 3);
+    try {
+      expect(t.run(xy(3, 0), { noPush: true }).pushed).toBe(false);
+      otherRun(t, 0);
+      const moved = t.tip();
+      expect(() => t.run(xy(3, 7), {})).toThrow('never pushed');
+      expect(t.tip()).toBe(moved);
+      expect(unpushedCommits(t.runner).out).toBe('2');
+    } finally {
+      t.done();
+    }
+  });
 });
