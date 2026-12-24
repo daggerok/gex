@@ -4,14 +4,12 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 
 <a id="toc"></a>
 
-**Contents | Оглавление**
-
-- [English](#english)
+- [Contents](#english)
   - [How to use](#how-to-use)
   - [Features](#features)
   - [Getting started](#getting-started)
   - [TradingView rounds by hand](#tradingview-rounds)
-- [Русский](#russian)
+- [Оглавление](#russian)
   - [Как пользоваться](#kak-polzovatsya)
   - [Возможности](#vozmozhnosti)
   - [Запуск для разработки](#zapusk)
