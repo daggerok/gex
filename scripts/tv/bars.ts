@@ -38,8 +38,9 @@ function newYorkOffset(now: Date): number {
 }
 
 /**
- * The chart file of the last year. `symbol` is the name of the file. A date `previous` has keeps its volume; a new date takes
- * TradingView's, unless the bars come from the partial exchange.
+ * The chart file of the last year. `symbol` is the name of the file. A day before the last one keeps the volume `previous`
+ * has; the last day (it may still be trading) and a new date take TradingView's, unless the bars come from the partial
+ * exchange: then the last day keeps the stored volume and a new date has none.
  */
 export function chartFileFromBars(symbol: string, answer: BarsAnswer, previous: ChartFile | null, now: Date): ChartFile {
     const today = todayDate(now);
@@ -47,6 +48,7 @@ export function chartFileFromBars(symbol: string, answer: BarsAnswer, previous: 
     const volumes = new Map<string, number | null>();
     previous?.timestamp?.forEach((t, i) => volumes.set(tradeDate(t, false), previous.volume?.[i] ?? null));
     const out: ChartFile = { symbol, updated: isoWithOffset(now), gmtoffset: newYorkOffset(now), timestamp: [], open: [], high: [], low: [], close: [], volume: [] };
+    const last = answer.bars.at(-1);
     for (const bar of answer.bars) {
         if (bar.date < from) continue;
         out.timestamp.push(openStamp(bar.date));
@@ -54,7 +56,9 @@ export function chartFileFromBars(symbol: string, answer: BarsAnswer, previous: 
         out.high.push(round4(bar.high));
         out.low.push(round4(bar.low));
         out.close.push(round4(bar.close));
-        out.volume.push(volumes.has(bar.date) ? volumes.get(bar.date)! : answer.exchange === PARTIAL_EXCHANGE ? null : bar.volume);
+        const fresh = answer.exchange === PARTIAL_EXCHANGE ? null : bar.volume;
+        const stored = volumes.get(bar.date);
+        out.volume.push(bar === last ? fresh ?? stored ?? null : stored !== undefined ? stored : fresh);
     }
     return out;
 }

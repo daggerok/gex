@@ -32,6 +32,15 @@ describe('bars', () => {
         expect(chartFileFromBars('SPY', answer, previous, NOW).volume).toEqual([999, null]);
     });
 
+    test('the last day takes the volume of this round, the days before keep theirs', () => {
+        const previous = { timestamp: [day('2026-12-21T14:30Z'), day('2026-12-22T14:30Z')], volume: [999, 100] } as ChartFile;
+        const bars = [bar('2026-12-21', 1, 5), bar('2026-12-22', 2, 700)];
+        expect(chartFileFromBars('SPY', { bars, exchange: 'NYSE Arca' }, previous, NOW).volume).toEqual([999, 700]);
+        // no full market value in this round: the stored one stays
+        expect(chartFileFromBars('SPY', { bars, exchange: 'Cboe One' }, previous, NOW).volume).toEqual([999, 100]);
+        expect(chartFileFromBars('SPY', { bars: [bars[0]!, bar('2026-12-22', 2, null)], exchange: 'NYSE Arca' }, previous, NOW).volume).toEqual([999, 100]);
+    });
+
     test('the reader answers the bars of a symbol and null for a refused one', async () => {
         const tv = startFakeTv({ SPY: { continuous: 'NASDAQ:SPY', front: 'SPY', forward: 100, strikeStep: 1, families: ['SPY'], dates: 1 } });
         const real = { ws: TV_HTTP.wsUrl, pro: TV_HTTP.proWsUrl };
