@@ -210,22 +210,55 @@ bun run build   # production build
 - Futures live mode by steps: `bun run tv:session` saves your TradingView session outside the repository, `bun run tv:check` tests it
 - Local cache from your TradingView session: `bun run data:run partial --tradingview` reads the default tickers and the futures /ES, /NQ, /YM and /RTY (every option value from TradingView, the daily candles from Yahoo) once: greeks, IV, bid, ask and the price from TradingView, open interest, volume and last from Yahoo, nothing from Cboe. The files go only to the gitignored `dist/` (each one names its `sources`), never to `api/`, a commit or the site, unless you add `--publish`. Run `bun run app` next to it and choose Settings -> Data source -> Advanced -> Source -> Always cache; an open page takes a newer file within 2 minutes. A ticker line says `updated` when its options or candles changed since the last round, else `unchanged` (only the time of the check is new). It stops with an error when TradingView is not signed in (`bun run tv:session`) and pauses for 15 minutes or more after a 429 or 403
 - Publish that data when you need it: `bun run data:run partial --tradingview --publish` commits and pushes the tickers of the round to this public repository, folds the data commits and deploys the site. It runs on your machine only, never on GitHub Actions. Nothing is deleted: every other ticker keeps its files, and a ticker of the round keeps the later expirations the round did not read. A run without `--tradingview` never asks for or changes the futures, and changes only the tickers it is asked for. For an hour after the last round GitHub's own refreshes leave the published tickers alone (`api/tradingview.json`), then Cboe and Yahoo take over again. Own tickers: `DEFAULT_TICKERS="TSLA PLTR"` (only these) or `TICKERS="TSLA PLTR"` (on top of the default list)
-- All four index families with their ETFs and futures, published in one round (the Dow index options are `DJX`, `DJI` has none):
-
-  | Family | Index | ETF | Future |
-  |---|---|---|---|
-  | S&P 500 | `SPX` | `SPY` | `/ES` |
-  | Nasdaq 100 | `NDX` | `QQQ` | `/NQ` |
-  | Dow Jones | `DJX` | `DIA` | `/YM` |
-  | Russell 2000 | `RUT` | `IWM` | `/RTY` |
-
-  ```bash
-  DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" bun run data:run partial --tradingview --publish
-  ```
-
-  To repeat it round after round until Ctrl+C, from the workspace folder that holds this clone: `DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" ./scripts/update-data.sh gex --watch --tradingview --publish`
 - Before a PR: `bun test`, `bun run test:e2e`, `bun run build` pass, `api/` has no changes you did not mean, every UI string has `en` and `ru` in `src/i18n.tsx`
 - The data workflow and the local runner can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
+
+### TradingView rounds by hand
+
+All four index families with their ETFs and futures (the Dow index options are `DJX`, `DJI` has none):
+
+| Family | Index | ETF | Future |
+|---|---|---|---|
+| S&P 500 | `SPX` | `SPY` | `/ES` |
+| Nasdaq 100 | `NDX` | `QQQ` | `/NQ` |
+| Dow Jones | `DJX` | `DIA` | `/YM` |
+| Russell 2000 | `RUT` | `IWM` | `/RTY` |
+
+Sign in once with `bun run tv:session`, then pick a run:
+
+```bash
+# try it: one ticker, local only, nothing committed or published
+DEFAULT_TICKERS="SPY" bun run data:run partial --tradingview
+
+# one ticker and one future, local only
+DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview
+
+# all of them, published to the public site
+DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" bun run data:run partial --tradingview --publish
+```
+
+To repeat the last one round after round until Ctrl+C, from the workspace folder that holds this clone: `DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" ./scripts/update-data.sh gex --watch --tradingview --publish`
+
+- `DEFAULT_TICKERS` replaces the default list, so a future is read only when you name it
+- Only one round runs at a time: stop the watch before a try, else it fails with `another TradingView round is running`
+- To see a local round, run `bun run app` and choose Settings -> Data source -> Advanced -> Source -> Always cache
+
+How to read a ticker line, e.g. `4/8 QQQ updated source=tradingview expirations=23 quotes=8038 greeks=8038 yahooOI=6038 yahooOnly=0 scans=2 in=4.9s`:
+
+| Field | Meaning |
+|---|---|
+| `4/8` | place of the ticker in your list, lines are printed as tickers finish |
+| `updated`, `unchanged`, `failed` | options or candles differ from the previous round, are the same, or the ticker was not read (the reason follows) |
+| `expirations`, `quotes` | expiration dates and contracts read |
+| `greeks` | contracts with gamma |
+| `yahooOI` | contracts with open interest from Yahoo |
+| `yahooOnly` | contracts Yahoo has and TradingView does not |
+| `scans` | groups the request to the TradingView scanner was split into |
+| `in` | time the ticker took |
+
+In a `futures ES wrote ...` line `ESH2027` is the front contract, `spot (parity)` is the price computed from the options by put-call parity, `OI` and `gamma` count the contracts that have them (not the total open interest), `greeks of` is when the greeks were read, `realtime` or `DELAYED` is the CME data you are entitled to
+
+The round ends with `TradingView round: N updated, N unchanged, N failed`. After a publish, `squash:` says whether the data commits were folded into one, `pages:` that a deploy was requested
 
 [к оглавлению](#toc)
 
