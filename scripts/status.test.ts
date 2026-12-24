@@ -161,7 +161,7 @@ describe('status: the screen', () => {
         expect(fix('TradingView session')).toBe('bun run tv:session');
         expect(fix('Data runner')).toBe('bun run data:setup');
         expect(fix('pm2')).toContain('bun run start');
-        expect(fix('tv:futures')).toContain('bun run tv:futures');
+        expect(fix('tv:futures')).toContain('bun run tv:futures --watch');
     });
 
     test('a tv:futures watcher next to the live proxy is a warning; a paused schedule says data:resume', () => {

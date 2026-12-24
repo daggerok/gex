@@ -13,7 +13,7 @@ import {
     TV_SCAN, TvRateLimitError, wantedOptions, type Family, type QuoteValues, type ScanRow, type WantedOption,
 } from './chain';
 import { cookieHeader, jwtExpiresAt, parseEnv, redact } from './env';
-import { AUTH_REFRESH_BEFORE_MS, DEFAULT_REFRESH_MS, DEFAULT_WATCH_MS, FuturesWatcher, parseArgs, parseDuration, RATE_LIMIT_BACKOFF_MS, RATE_LIMIT_MAX_MS, rateLimitPauseMs, renewDueAt } from './futures';
+import { AUTH_REFRESH_BEFORE_MS, DEFAULT_REFRESH_MS, FuturesWatcher, parseArgs, parseDuration, RATE_LIMIT_BACKOFF_MS, RATE_LIMIT_MAX_MS, rateLimitPauseMs, renewDueAt, WATCH_MIN_MS } from './futures';
 import { authTokenFromPage, decodeFrames, encodeFrame, fetchAuthToken, TV_HTTP, tvWsUrl, type TvMessage } from './ws';
 
 const fx = (name: string) => readFileSync(join(__dirname, 'fixtures', name), 'utf8');
@@ -248,9 +248,24 @@ describe('GEX on the recorded ES file', () => {
 });
 
 describe('tv:futures arguments', () => {
-    test('defaults: the four E-mini roots, a file every minute, greeks every 5 minutes', () => {
-        expect(parseArgs([])).toEqual({ roots: ['ES', 'NQ', 'YM', 'RTY'], once: false, watchMs: DEFAULT_WATCH_MS, refreshMs: DEFAULT_REFRESH_MS, help: false });
-        expect(DEFAULT_WATCH_MS).toBe(60_000);
+    test('defaults: the four E-mini roots, one pass, greeks every 5 minutes', () => {
+        expect(parseArgs([])).toEqual({ roots: ['ES', 'NQ', 'YM', 'RTY'], once: true, watchMs: WATCH_MIN_MS, refreshMs: DEFAULT_REFRESH_MS, help: false });
+    });
+
+    test('--watch repeats, --interval=N is the rewrite period in whole minutes (0: every 15 s)', () => {
+        expect(parseArgs(['--watch'])).toMatchObject({ once: false, watchMs: 15_000 });
+        expect(parseArgs(['--watch', '--interval=0', 'ES'])).toMatchObject({ roots: ['ES'], once: false, watchMs: 15_000 });
+        expect(parseArgs(['--interval=2', '--watch'])).toMatchObject({ once: false, watchMs: 120_000 });
+        expect(parseArgs(['--watch', 'ES']).roots).toEqual(['ES']);
+        for (const argv of [['--watch', '1m'], ['--watch', '5'], ['--watch=5'], ['--watch=']]) {
+            expect(() => parseArgs(argv)).toThrow('--watch takes no value; the pause is --interval=N');
+        }
+        for (const argv of [['--watch', '--interval'], ['--watch', '--interval='], ['--watch', '--interval=1.5'], ['--watch', '--interval=1m']]) {
+            expect(() => parseArgs(argv)).toThrow('needs a whole number of minutes');
+        }
+        expect(() => parseArgs(['--interval=1'])).toThrow('works with --watch only');
+        expect(() => parseArgs(['--once', '--interval=1'])).toThrow('works with --watch only');
+        expect(() => parseArgs(['--once', '--watch'])).toThrow('exclude each other');
     });
 
     test('token renewal: 15 minutes before it expires, sooner only with the debug TV_RENEW_EVERY_MS', () => {
@@ -272,11 +287,10 @@ describe('tv:futures arguments', () => {
     test('--micros, --once, roots in any form, durations', () => {
         expect(parseArgs(['--micros']).roots).toEqual(['ES', 'NQ', 'YM', 'RTY', 'MES', 'MNQ', 'MYM', 'M2K']);
         expect(parseArgs(['--once', '/es', 'NQ1!,ym']).roots).toEqual(['ES', 'NQ', 'YM']);
-        expect(parseArgs(['--watch', '2m', '--refresh', '90s']).watchMs).toBe(120_000);
         expect(parseArgs(['--refresh', '90s']).refreshMs).toBe(90_000);
         expect(parseDuration('1h')).toBe(3_600_000);
         expect(() => parseArgs(['XX'])).toThrow('unknown futures root');
-        expect(() => parseArgs(['--watch'])).toThrow('needs a duration');
+        expect(() => parseArgs(['--refresh'])).toThrow('needs a duration');
         expect(() => parseDuration('0.5')).toThrow('too short');
     });
 });

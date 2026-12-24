@@ -329,7 +329,7 @@ export function buildRows(p: Probe, tz?: string): Row[] {
             fix: both ? "stop it (Ctrl+C in its terminal, or kill <pid>): the proxy writes the files itself" : undefined,
         });
     } else {
-        rows.push({ level: "info", label: "tv:futures", state: "not running (the proxy's live mode does its work)", details: [], fix: p.proxy.health ? undefined : "bun run tv:futures (files only, without the proxy)" });
+        rows.push({ level: "info", label: "tv:futures", state: "not running (the proxy's live mode does its work)", details: [], fix: p.proxy.health ? undefined : "bun run tv:futures --watch (files only, without the proxy)" });
     }
     rows.push(
         p.session.present
