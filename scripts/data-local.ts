@@ -569,6 +569,69 @@ export function publishError(o: { tradingView: boolean; limit?: number; noPush: 
     return null;
 }
 
+/** `--watch` (30 minutes, or no pause with --tradingview) and `--watch=N` (N minutes); `rest` keeps every other argument. Pure. */
+export function watchFlags(argv: readonly string[]): { watch: boolean; minutes: number | null; rest: string[]; error: string | null } {
+    const out: { watch: boolean; minutes: number | null; rest: string[]; error: string | null } = { watch: false, minutes: null, rest: [], error: null };
+    for (const arg of argv) {
+        const m = /^--watch(?:=(.*))?$/.exec(arg);
+        if (!m) {
+            out.rest.push(arg);
+            continue;
+        }
+        out.watch = true;
+        if (m[1] === undefined) continue;
+        if (!/^[1-9][0-9]*$/.test(m[1])) return { ...out, error: `--watch=N needs a positive number of minutes, got '${m[1]}'` };
+        out.minutes = Number(m[1]);
+    }
+    return out;
+}
+
+/** The pause after a watched run. N minutes when given; else a TradingView round follows a good one at once and a failed one
+ *  after 30 s (so a broken network or a rate limit does not spin), and any other job waits 30 minutes. Pure. */
+export function watchPauseMs(o: { minutes: number | null; tradingView: boolean; ok: boolean }): number {
+    if (o.minutes !== null) return o.minutes * 60_000;
+    if (o.tradingView) return o.ok ? 0 : 30_000;
+    return 30 * 60_000;
+}
+
+/** Runs this script again and again with the same arguments, one run after the other, until Ctrl-C. Every run is a new
+ *  process, so a failed one does not stop the loop. */
+async function watchRuns(argv: string[], minutes: number | null, tradingView: boolean): Promise<void> {
+    let stopped = false;
+    let child: ReturnType<typeof spawn> | null = null;
+    let wake = () => {};
+    const stop = (signal: "SIGINT" | "SIGTERM") => {
+        stopped = true;
+        child?.kill(signal);
+        wake();
+    };
+    process.on("SIGINT", () => stop("SIGINT"));
+    process.on("SIGTERM", () => stop("SIGTERM"));
+    for (let n = 1; !stopped; n++) {
+        console.log(`watch: run ${n} starts at ${new Date().toLocaleString()}`);
+        const code = await new Promise<number>((done) => {
+            child = spawn(process.execPath, [__filename, ...argv], { stdio: "inherit" });
+            child.on("error", () => done(1));
+            child.on("close", (c) => done(c ?? 1));
+        });
+        child = null;
+        if (stopped) break;
+        const pause = watchPauseMs({ minutes, tradingView, ok: code === 0 });
+        const wait = pause === 0 ? "now" : pause < 60_000 ? `in ${pause / 1000} s` : `in ${pause / 60_000} min`;
+        console.log(`watch: run ${n} ended with exit ${code}; next run ${wait} (Ctrl-C stops)`);
+        if (pause > 0) {
+            await new Promise<void>((done) => {
+                const timer = setTimeout(done, pause);
+                wake = () => {
+                    clearTimeout(timer);
+                    done();
+                };
+            });
+        }
+    }
+    console.log("watch: stopped");
+}
+
 /**
  * One TradingView round in this checkout: no runner, no git, no lock or record of the partial job. With `publish` the tickers
  * that came are then committed and pushed from the runner worktree, also when another ticker of the round failed.
@@ -1032,6 +1095,8 @@ export const HELP = `gex local data runner (scripts/data-local.ts)
       --publish                   with --tradingview only: after the round commit and push the tickers that came to the PUBLIC repository and deploy the site; for an hour after a
                                   ticker was last checked GitHub's own refreshes leave it alone (api/tradingview.json), then they take it back
       -p N, --parallel N          N tickers at the same time (CONCURRENCY=N, beats the job's own value)
+      --watch, --watch=N          run again and again until Ctrl-C, never two at once; a failed run does not stop the loop. --watch=N: N minutes after each run ends
+                                  --watch alone: every 30 minutes; with --tradingview the next round starts at once, 30 s after a failed one
       in gex -l and -p count tickers (options and charts)
       SQUASH_AFTER=N              env: after a push, N data commits in a row at the tip of main become one (default 10, 0 = never; from 16:30 New York time 2 are enough)
   bun run data:pause              stop the schedule, keep it installed (data:resume starts it again)
@@ -1077,6 +1142,14 @@ async function main(argv: string[]): Promise<void> {
         const publish = has("--publish");
         const wrong = publish ? publishError({ tradingView: has("--tradingview"), limit: shared.limit, noPush: has("--no-push") }) : null;
         if (wrong) return fail(wrong);
+        const watch = watchFlags(argv);
+        if (watch.error) return fail(watch.error);
+        if (watch.watch) {
+            // checked here, so wrong flags stop at once instead of failing in every run
+            const plan = has("--tradingview") ? tradingViewPlan(job, shared.limit) : null;
+            if (typeof plan === "string") return fail(plan);
+            return watchRuns(watch.rest, watch.minutes, has("--tradingview"));
+        }
         if (has("--tradingview")) {
             const plan = tradingViewPlan(job, shared.limit);
             if (typeof plan === "string") return fail(plan);

@@ -28,8 +28,31 @@ import {
   squashTip,
   tzOffsetMinutes,
   unpushedCommits,
+  watchFlags,
+  watchPauseMs,
   zonedInstant,
 } from './data-local';
+
+describe('watch', () => {
+  test('--watch and --watch=N are taken out of the arguments', () => {
+    expect(watchFlags(['run', 'partial', '--tradingview', '--watch'])).toEqual({ watch: true, minutes: null, rest: ['run', 'partial', '--tradingview'], error: null });
+    expect(watchFlags(['run', 'partial', '--watch=5', '-l', '3'])).toEqual({ watch: true, minutes: 5, rest: ['run', 'partial', '-l', '3'], error: null });
+    expect(watchFlags(['run', 'partial'])).toMatchObject({ watch: false, minutes: null });
+  });
+
+  test('a wrong number of minutes is an error', () => {
+    expect(watchFlags(['run', 'partial', '--watch=0']).error).toBe("--watch=N needs a positive number of minutes, got '0'");
+    expect(watchFlags(['run', 'partial', '--watch=']).error).toBe("--watch=N needs a positive number of minutes, got ''");
+  });
+
+  test('the pause after a run', () => {
+    expect(watchPauseMs({ minutes: 5, tradingView: true, ok: true })).toBe(300_000);
+    expect(watchPauseMs({ minutes: 5, tradingView: false, ok: false })).toBe(300_000);
+    expect(watchPauseMs({ minutes: null, tradingView: true, ok: true })).toBe(0);
+    expect(watchPauseMs({ minutes: null, tradingView: true, ok: false })).toBe(30_000);
+    expect(watchPauseMs({ minutes: null, tradingView: false, ok: true })).toBe(1_800_000);
+  });
+});
 
 describe('slots', () => {
   test('partial: the old hourly GitHub slots, Mon-Fri 8:45 .. 16:45 and 17:15, 18:15, 19:15 New York time', () => {
