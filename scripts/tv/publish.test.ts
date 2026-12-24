@@ -120,6 +120,15 @@ describe('the files of a round', () => {
     });
 });
 
+describe('candles from TradingView', () => {
+    test('are not published, the chain of the ticker is', () => {
+        put(join(dist, 'tradingview', 'options', 'SPY.json'), JSON.stringify({ symbol: 'SPY', updated: ROUND, sources: { chart: 'tradingview' } }));
+        copy('charts', 'SPY', ROUND, 5);
+        expect(publish()).toEqual({ tickers: ['SPY'], files: 1 });
+        expect(existsSync(join(api, 'charts', 'SPY.json'))).toBe(false);
+    });
+});
+
 describe('expirations the round did not ask for', () => {
     const chain = (symbol: string, updated: string, bid: number, expirations: string[], source: string | null) => JSON.stringify({
         symbol, updated, greeks: { total: expirations.length, cboeMatched: source === 'cboe' ? expirations.length : 0, computed: 0, missing: 0, cboeContracts: 0 },

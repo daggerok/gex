@@ -11,7 +11,7 @@ import { resetYahooSession, type Quote } from '../options-data';
 import { TV_SCAN, type Family, type ScanRow } from './chain';
 import { startFakeTv, type FakeTv } from './fake-tv';
 import { assertLocal, DIST_DIR, restoreLocal, saveLocal } from './local-files';
-import { localPayload, occOfScanName, roundTickers, runRound, scanGroups } from './stocks';
+import { localPayload, occOfScanName, roundTickers, runRound, scanGroups, shareContracts } from './stocks';
 import { TV_HTTP } from './ws';
 
 const REPO = join(__dirname, '..', '..');
@@ -22,11 +22,23 @@ let tv: FakeTv;
 let hosts: string[] = [];
 let scanStatus = 0;
 let chartStatus = 0;
-let lastClose = 2;
 let callOi = 10;
+let yahooStrikes: number[] = [];
+/** age in days of TradingView's open interest of one option; weeks old by default, so Yahoo gives it */
+let oiAge: (symbol: string) => number = () => 30;
+let paths: string[] = [];
 let lines: string[] = [];
 
 const unix = (ymd: number) => Date.UTC(Math.floor(ymd / 10000), (Math.floor(ymd / 100) % 100) - 1, ymd % 100) / 1000;
+
+const startSpy = (over: Partial<Parameters<typeof startFakeTv>[0][string]> = {}) => {
+    tv = startFakeTv({ SPY: { continuous: 'NASDAQ:SPY', front: 'SPY', forward: 100, strikeStep: 1, families: ['SPY'], dates: 3, ...over } }, {
+        tune: (symbol, v) => ({ ...v, oi: { ...(v.oi as object), time: Math.floor(Date.now() / 1000) - oiAge(symbol) * 86_400 } }),
+    });
+    TV_HTTP.chartUrl = tv.chartUrl;
+    TV_HTTP.wsUrl = TV_HTTP.proWsUrl = tv.wsUrl;
+    TV_SCAN.url = tv.scanUrl;
+};
 
 /** Yahoo: the dates of the fake chain, every strike from 95 to 105 with OI 10 (calls) and 20 (puts). */
 function yahoo(url: URL): Response {
@@ -34,12 +46,12 @@ function yahoo(url: URL): Response {
         const date = Number(url.searchParams.get('date')) || unix(tv.dates[0]);
         const ymd = tv.dates.find((d) => unix(d) === date)!;
         const row = (side: 'C' | 'P', strike: number) => ({ contractSymbol: `SPY${String(ymd).slice(2)}${side}${String(strike * 1000).padStart(8, '0')}`, strike, lastPrice: 1.5, volume: 3, openInterest: side === 'C' ? callOi : 20, bid: 99, ask: 99, impliedVolatility: 9 });
-        const strikes = Array.from({ length: 11 }, (_, i) => 95 + i);
+        const strikes = yahooStrikes;
         return Response.json({ optionChain: { result: [{ expirationDates: tv.dates.map(unix), quote: {}, options: [{ calls: strikes.map((k) => row('C', k)), puts: strikes.map((k) => row('P', k)) }] }] } });
     }
     if (url.pathname.includes('/v8/finance/chart/')) {
         if (chartStatus) return new Response('no', { status: chartStatus });
-        return Response.json({ chart: { result: [{ meta: { gmtoffset: -18000 }, timestamp: [1, 2], indicators: { quote: [{ open: [1, 2], high: [1, 2], low: [1, 2], close: [1, lastClose], volume: [1, 2] }] } }] } });
+        return Response.json({ chart: { result: [{ meta: { gmtoffset: -18000 }, timestamp: [1, 2], indicators: { quote: [{ open: [1, 2], high: [1, 2], low: [1, 2], close: [1, 2], volume: [1, 2] }] } }] } });
     }
     return new Response('crumb', { headers: { 'set-cookie': 'a=b' } });
 }
@@ -47,20 +59,20 @@ function yahoo(url: URL): Response {
 beforeEach(() => {
     dist = join(mkdtempSync(join(tmpdir(), 'gex-tv-local-')), 'dist');
     mkdirSync(dist);
-    tv = startFakeTv({ SPY: { continuous: 'NASDAQ:SPY', front: 'SPY', forward: 100, strikeStep: 1, families: ['SPY'], dates: 3 } });
-    TV_HTTP.chartUrl = tv.chartUrl;
-    TV_HTTP.wsUrl = TV_HTTP.proWsUrl = tv.wsUrl;
-    TV_SCAN.url = tv.scanUrl;
+    oiAge = () => 30;
+    startSpy();
+    yahooStrikes = Array.from({ length: 11 }, (_, i) => 95 + i);
+    paths = [];
     hosts = [];
     lines = [];
     scanStatus = 0;
     chartStatus = 0;
-    lastClose = 2;
     callOi = 10;
     resetYahooSession();
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
         hosts.push(url.hostname);
+        paths.push(url.pathname);
         if (url.hostname.endsWith('yahoo.com')) return yahoo(url);
         if (url.hostname !== '127.0.0.1') throw new Error(`unexpected request to ${url.hostname}`);
         if (scanStatus && url.pathname === '/scan') return new Response('no', { status: scanStatus });
@@ -79,11 +91,11 @@ afterEach(() => {
     rmSync(join(dist, '..'), { recursive: true, force: true });
 });
 
-const round = (over: Partial<Parameters<typeof runRound>[0]> = {}) => runRound({ tickers: ['SPY'], dist, session: SESSION, scanIntervalMs: 0, log: (l) => { lines.push(l); }, ...over });
+const round = (over: Partial<Parameters<typeof runRound>[0]> = {}) => runRound({ tickers: ['SPY'], dist, session: SESSION, scanIntervalMs: 0, quotePauseMs: 0, log: (l) => { lines.push(l); }, ...over });
 const served = () => JSON.parse(readFileSync(join(dist, 'api', 'options', 'SPY.json'), 'utf8')) as { underlyingPrice: number; expirations: string[]; quotes: Quote[]; greeks: { primarySource: string }; sources: Record<string, string> };
 
 describe('one round', () => {
-    test('greeks, IV, bid and ask from TradingView, open interest, volume and last from Yahoo, no Cboe', async () => {
+    test('greeks, IV, bid, ask, volume, last and candles from TradingView, old open interest from Yahoo, no Cboe', async () => {
         const r = await round();
         expect(r).toEqual({ updated: ['SPY'], unchanged: [], failed: [] });
         const file = served();
@@ -92,12 +104,12 @@ describe('one round', () => {
         expect(file.quotes.length).toBe(3 * 21 * 2); // every listed strike, 90 to 110
         const call = file.quotes.find((q) => q.strike === 100 && q.side === 'call')!;
         expect(call.symbol).toMatch(/^SPY\d{6}C00100000$/);
-        expect(call).toMatchObject({ iv: 0.2, gamma: 0.001, openInterest: 10, volume: 3, last: 1.5, greeksSource: 'tradingview', greeksMissingReason: null });
+        expect(call).toMatchObject({ iv: 0.2, gamma: 0.001, openInterest: 10, volume: 7, greeksSource: 'tradingview', greeksMissingReason: null });
         expect(call.bid).toBeLessThan(5); // Yahoo said 99
         // listed on TradingView, unknown to Yahoo: no open interest, never a made-up 0
         expect(file.quotes.find((q) => q.strike === 90)!.openInterest).toBeNull();
         expect(file.greeks.primarySource).toBe('tradingview');
-        expect(file.sources).toMatchObject({ quotes: 'tradingview', greeks: 'tradingview', openInterest: 'yahoo' });
+        expect(file.sources).toMatchObject({ quotes: 'tradingview', greeks: 'tradingview', openInterest: 'yahoo', volume: 'tradingview', last: 'tradingview', chart: 'tradingview' });
         expect(existsSync(join(dist, 'api', 'charts', 'SPY.json'))).toBe(true);
         expect(hosts.filter((h) => h.includes('cboe'))).toEqual([]);
         expect(lines.join('\n')).not.toContain(SESSION.sessionid);
@@ -137,10 +149,7 @@ describe('one round', () => {
 
     test('the scanner knows the underlying under another symbol than the one listing its options (CBOE:RUT, CBOEFTSE:RUT)', async () => {
         tv.close();
-        tv = startFakeTv({ SPY: { continuous: 'NASDAQ:SPY', front: 'SPY', forward: 100, strikeStep: 1, families: ['SPY'], dates: 3, underlying: 'AMEX:SPY' } });
-        TV_HTTP.chartUrl = tv.chartUrl;
-        TV_HTTP.wsUrl = TV_HTTP.proWsUrl = tv.wsUrl;
-        TV_SCAN.url = tv.scanUrl;
+        startSpy({ underlying: 'AMEX:SPY' });
         expect(await round()).toEqual({ updated: ['SPY'], unchanged: [], failed: [] });
         expect(served().quotes.length).toBe(3 * 21 * 2);
     });
@@ -173,7 +182,7 @@ describe('updated or unchanged', () => {
         await round();
         callOi = 11;
         expect((await round()).updated).toEqual(['SPY']);
-        lastClose = 2.5;
+        tv.lastClose = 2.5;
         expect((await round()).updated).toEqual(['SPY']);
         expect((await round()).unchanged).toEqual(['SPY']);
     });
@@ -185,7 +194,8 @@ describe('updated or unchanged', () => {
         expect(served().quotes.length).toBe(3 * 21 * 2);
     });
 
-    test('no chart from Yahoo: the options decide', async () => {
+    test('no chart from TradingView or Yahoo: the options decide', async () => {
+        tv.noBars.add('NASDAQ:SPY');
         await round();
         chartStatus = 404;
         expect((await round()).unchanged).toEqual(['SPY']);
@@ -220,7 +230,9 @@ describe('futures', () => {
         expect(r).toEqual({ updated: ['/NQ'], unchanged: ['/ES'], failed: [{ ticker: '/YM', why: 'TradingView sent no complete chain' }] });
         for (const file of ['futures/ES.json', 'charts/ES=F.json', 'charts/NQ=F.json']) expect(existsSync(join(dist, 'api', file))).toBe(true);
         expect(existsSync(join(dist, 'api', 'charts', 'YM=F.json'))).toBe(false);
-        expect(hosts.every((h) => h.endsWith('yahoo.com'))).toBe(true);
+        // TradingView refuses the futures symbol of this fake, so the candles are Yahoo's
+        expect(hosts.every((h) => h === '127.0.0.1' || h.endsWith('yahoo.com'))).toBe(true);
+        expect(paths.filter((p) => p.includes('/v8/finance/chart/')).length).toBeGreaterThan(0);
     });
 
     test('the tickers of the round come before them; a rate limit pauses the next round', async () => {
@@ -290,6 +302,69 @@ describe('after api/ was copied over dist/api (the start of the app)', () => {
         writeFileSync(path, file('2026-12-22T16:00:00-05:00'));
         expect(restoreLocal(dist)).toBe(0);
         expect(readFileSync(path, 'utf8')).toContain('T16:00');
+    });
+});
+
+describe('TradingView first', () => {
+    const yahooOptionRequests = () => paths.filter((p) => p.includes('/v7/finance/options/')).length;
+    /** one expiration with the strikes 92 to 110 by 2: 20 contracts, of which `old` have an old open interest */
+    const twenty = async (old: number) => {
+        tv.close();
+        const stale: string[] = [];
+        oiAge = (symbol) => {
+            if (stale.length < old && !stale.includes(symbol)) stale.push(symbol);
+            return stale.includes(symbol) ? 30 : 0;
+        };
+        startSpy({ forward: 101, strikeStep: 2, dates: 1 });
+        yahooStrikes = Array.from({ length: 10 }, (_, i) => 92 + 2 * i);
+        expect(await round()).toEqual({ updated: ['SPY'], unchanged: [], failed: [] });
+        expect(served().quotes.length).toBe(20);
+    };
+
+    test('19 of 20 contracts with a fresh open interest: no Yahoo request, the old one stays empty', async () => {
+        await twenty(1);
+        expect(yahooOptionRequests()).toBe(0);
+        expect(served().quotes.filter((q) => q.openInterest === null).length).toBe(1);
+        expect(served().sources.openInterest).toBe('tradingview');
+    });
+
+    test('18 of 20: Yahoo gives the open interest of the whole expiration, volume stays TradingView\'s', async () => {
+        await twenty(2);
+        expect(yahooOptionRequests()).toBeGreaterThan(0);
+        expect(served().quotes.map((q) => q.openInterest).every((oi) => oi === 10 || oi === 20)).toBe(true);
+        expect(served().quotes.every((q) => q.volume === 7)).toBe(true);
+        expect(served().sources).toMatchObject({ openInterest: 'yahoo', volume: 'tradingview' });
+    });
+
+    test('refused candles: one Yahoo chart request and chart yahoo; a round of SPY leaves QQQ.json as it was', async () => {
+        const other = join(dist, 'api', 'options', 'QQQ.json');
+        mkdirSync(join(dist, 'api', 'options'), { recursive: true });
+        writeFileSync(other, '{"symbol": "QQQ", "updated": "2026-01-02T10:00:00-05:00"}');
+        tv.noBars.add('NASDAQ:SPY');
+        expect((await round()).failed).toEqual([]);
+        expect(paths.filter((p) => p.includes('/v8/finance/chart/')).length).toBe(1);
+        expect(served().sources.chart).toBe('yahoo');
+        expect(readFileSync(other, 'utf8')).toBe('{"symbol": "QQQ", "updated": "2026-01-02T10:00:00-05:00"}');
+    });
+
+    test('a round to publish asks no candles and no option quotes: Yahoo only', async () => {
+        oiAge = () => 0;
+        process.env.TV_PUBLISH = '1';
+        try {
+            expect((await round()).failed).toEqual([]);
+        } finally {
+            delete process.env.TV_PUBLISH;
+        }
+        expect(tv.series).toEqual([]);
+        expect(tv.added).toEqual([]);
+        expect(served().sources).toMatchObject({ openInterest: 'yahoo', volume: 'yahoo', last: 'yahoo', chart: 'yahoo' });
+    });
+
+    test('the contract budget goes out one expiration per ticker in turn, nearest first', () => {
+        expect(shareContracts([[10, 10, 10], [10, 10]], 100)).toEqual([3, 2]);
+        expect(shareContracts([[10, 10, 10], [10, 10]], 35)).toEqual([2, 1]);
+        expect(shareContracts([[50, 1], [10, 10]], 30)).toEqual([0, 2]);
+        expect(shareContracts([[], [10]], 6000)).toEqual([0, 1]);
     });
 });
 

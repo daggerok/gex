@@ -38,7 +38,9 @@ export function publishRound(o: { api: string; since: Date; dist?: string; now?:
     for (const name of namesIn('options')) {
         if (ofRound(join(copies, 'options', name)) === null) continue; // failed in this round, or not asked: its published file stays
         tickers.push(name.slice(0, -'.json'.length));
+        const tvChart = chartSource(join(copies, 'options', name)) === 'tradingview';
         for (const kind of LOCAL_KINDS) {
+            if (kind === 'charts' && tvChart) continue; // TradingView data stays local: the published candles stay
             const came = ofRound(join(copies, kind, name));
             if (came === null) continue;
             const target = join(o.api, kind, name);
@@ -80,6 +82,11 @@ export function publishRound(o: { api: string; since: Date; dist?: string; now?:
         writeFileAtomic(join(o.api, HOLD_FILE), `${JSON.stringify({ version: 1, tickers: next }, null, 2)}\n`);
     }
     return result;
+}
+
+/** `sources.chart` of a local option file. */
+function chartSource(path: string): unknown {
+    return (JSON.parse(readFileSync(path, 'utf8')) as { sources?: { chart?: unknown } }).sources?.chart;
 }
 
 /**
