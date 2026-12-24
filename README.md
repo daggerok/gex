@@ -258,7 +258,20 @@ How to read a ticker line, e.g. `4/8 QQQ updated source=tradingview expirations=
 
 In a `futures ES wrote ...` line `ESH2027` is the front contract, `spot (parity)` is the price computed from the options by put-call parity, `OI` and `gamma` count the contracts that have them (not the total open interest), `greeks of` is when the greeks were read, `realtime` or `DELAYED` is the CME data you are entitled to
 
-The round ends with `TradingView round: N updated, N unchanged, N failed`. After a publish, `squash:` says whether the data commits were folded into one, `pages:` that a deploy was requested
+The other lines of a round:
+
+| Line | Meaning |
+|---|---|
+| `[ ...Z ] partial: start` | the round started, this time is UTC |
+| `TradingView, local only: N ticker(s) ...` | what will be read and from where: greeks, IV, bid, ask and price from TradingView, open interest, volume and last from Yahoo |
+| `futures auth token received` | the token of your TradingView session, until when it is valid and when it is renewed |
+| `scanner snapshot`, `subscribed ... in N quote session(s)` | a fast first read of all futures options, then the live subscription, at most 3000 contracts per session |
+| `TradingView round: N updated, N unchanged, N failed` | the total of the round |
+| `squash:` | whether the data commits at the tip of `main` were folded into one |
+| `pages: deploy requested` | the site is being redeployed |
+| `partial: publish`, `partial: ok` | tickers and files pushed, the round succeeded |
+
+To change what is printed or how a round works: `scripts/tv/stocks.ts` (ticker lines and the total), `scripts/tv/futures.ts` (futures lines), `scripts/data-local.ts` (publish, squash and deploy)
 
 [к оглавлению](#toc)
 
