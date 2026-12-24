@@ -764,8 +764,9 @@ export function squashTip(repo: string, rule: { after: number; final: boolean },
 }
 
 /**
- * Commit and push with one retry after a rebase on origin/main (-X theirs: the commit being replayed, the fresh data, wins),
- * then the squash of the data commits at the tip (`squash`, see squashTip).
+ * Commit and push with one retry after a rebase on origin/main (-X theirs: the commit being replayed, the fresh data, wins).
+ * Only our own commit is replayed (--onto): when another run squashed main meanwhile, a plain rebase would replay the old data
+ * commits too and bring the old data back. Then the squash of the data commits at the tip (`squash`, see squashTip).
  */
 export function commitAndPush(
     p: Paths,
@@ -776,15 +777,22 @@ export function commitAndPush(
     const done = (why: string) => ({ pushed: true, why: opts.squash && squashTip(p.runner, opts.squash, log) ? `${why}, data commits squashed` : why });
     const paths = plan.commit.filter((x) => existsSync(join(p.runner, x)));
     if (!paths.length) return { pushed: false, why: "nothing to commit" };
+    // read before the push and the fetch: what HEAD holds now is the base of our commit
+    const base = git(p.runner, ["rev-parse", "HEAD"]);
+    const earlier = unpushedCommits(p.runner);
     git(p.runner, ["add", "--", ...paths]);
     if (git(p.runner, ["diff", "--staged", "--quiet"]).ok) return { pushed: false, why: "nothing changed" };
     const commit = git(p.runner, ["commit", "-q", "-m", plan.message]);
     if (!commit.ok) throw new Error(`git commit failed: ${commit.err}`);
     if (opts.noPush) return { pushed: false, why: `committed, not pushed (--no-push); push it with: git -C ${p.runner} push origin HEAD:main` };
     if (git(p.runner, ["push", "-q", "origin", "HEAD:main"]).ok) return done("pushed");
+    // ensureRunner lets no run start on top of such commits; replaying only ours would drop them
+    if (!base.ok || !earlier.ok || earlier.out !== "0") {
+        throw new Error(`push rejected and ${p.runner} holds earlier commits that were never pushed; the commit stays there, the next run stops until they are pushed or dropped`);
+    }
     log("push rejected, rebasing on origin/main and retrying once");
     git(p.runner, ["fetch", "-q", "origin", "main"]);
-    if (!git(p.runner, ["rebase", "-q", "-X", "theirs", "origin/main"]).ok) {
+    if (!git(p.runner, ["rebase", "-q", "-X", "theirs", "--onto", "origin/main", base.out]).ok) {
         git(p.runner, ["rebase", "--abort"]);
         throw new Error(`rebase on origin/main failed; the commit stays in ${p.runner}, the next run stops until it is pushed or dropped`);
     }
