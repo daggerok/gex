@@ -1,17 +1,17 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 /// <reference types="node" />
 /// <reference types="bun" />
 /**
- * bun run tv:futures - futures options GEX data from the owner's TradingView session (README "Local proxy and TradingView
+ * ./scripts/tv/futures.ts - futures options GEX data from the owner's TradingView session (README "Local proxy and TradingView
  * live mode"; the proxy runs the same FuturesWatcher in its live mode, scripts/tv/live.ts). Runs only on the owner's machine
  * (the session never goes to CI); the files api/futures/<ROOT>.json are committed by hand and published with the site
- * (owner 2026-10-25: `bun run tv:futures --once`, commit, push; may be removed later for space). The session
+ * (owner 2026-10-25: `./scripts/tv/futures.ts --once`, commit, push; may be removed later for space). The session
  * and the token never reach a file or a log line (env.ts redact()).
  *
- *   bun run tv:futures                 ES, NQ, YM, RTY; one pass, then exit (--once says the same)
- *   bun run tv:futures --watch         keep running, rewrite the files every 15 s until Ctrl-C
- *   bun run tv:futures --micros        also MES, MNQ, MYM, M2K (their option chains are separate)
- *   bun run tv:futures --watch --interval=2 --refresh 10m NQ
+ *   ./scripts/tv/futures.ts                 ES, NQ, YM, RTY; one pass, then exit (--once says the same)
+ *   ./scripts/tv/futures.ts --watch         keep running, rewrite the files every 15 s until Ctrl-C
+ *   ./scripts/tv/futures.ts --micros        also MES, MNQ, MYM, M2K (their option chains are separate)
+ *   ./scripts/tv/futures.ts --watch --interval=2 --refresh 10m NQ
  *
  * How (one websocket, one quote session per root, both kept open):
  *  1. the logged-in chart page gives the auth token (a 4 h JWT, refreshed AUTH_REFRESH_BEFORE_MS before it expires)
@@ -153,7 +153,7 @@ export function parseArgs(argv: readonly string[]): FuturesArgs {
     return out;
 }
 
-const HELP = `bun run tv:futures [ROOT ...] [--micros] [--watch [--interval=N]] [--refresh 5m]
+const HELP = `./scripts/tv/futures.ts [ROOT ...] [--micros] [--watch [--interval=N]] [--refresh 5m]
   ROOT          ES NQ YM RTY (default) MES MNQ MYM M2K; /ES and ES1! work too
   --micros      add MES MNQ MYM M2K
   --watch       keep running and rewrite the files until Ctrl-C (without it: one pass, then exit; --once says the same)
@@ -236,7 +236,7 @@ export interface WatcherStatus {
 }
 
 /**
- * Hooks of the proxy's live mode (scripts/tv/live.ts); the CLI (`bun run tv:futures`) uses none. All optional.
+ * Hooks of the proxy's live mode (scripts/tv/live.ts); the CLI (`./scripts/tv/futures.ts`) uses none. All optional.
  * - onStatus: every change of the state
  * - onValues: symbols of `root` whose values changed (websocket message or a new scanner read; called often, cheap)
  * - onWindow: a new snapshot of `root` is ready (scanner snapshot, window moved, reconnect)
@@ -538,7 +538,7 @@ export class FuturesWatcher {
         };
         if (this.paused()) return;
         const session = loadTvSession();
-        if (!session) return fail('no session -> run bun run tv:session', 'no-session');
+        if (!session) return fail('no session -> run ./scripts/tv/session.ts', 'no-session');
         this.session = session;
         const auth = await fetchAuthToken(session);
         if (auth.status === 429 || auth.status === 403) {
@@ -548,7 +548,7 @@ export class FuturesWatcher {
             this.setStatus('rate-limited', `tradingview.com answered ${auth.status}: rate limited`, this.pausedUntil);
             return fail(`tradingview.com answered ${auth.status}: rate limited, wait ${wait / 60_000} minutes`, 'rate-limited');
         }
-        if (!auth.token || !auth.loggedIn) return fail('session expired -> run bun run tv:session', 'expired');
+        if (!auth.token || !auth.loggedIn) return fail('session expired -> run ./scripts/tv/session.ts', 'expired');
         this.requestOk();
         const changed = auth.token !== this.token;
         this.token = auth.token;

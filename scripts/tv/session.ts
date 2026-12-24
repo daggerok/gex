@@ -1,8 +1,8 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 /// <reference types="node" />
 /// <reference types="bun" />
 /**
- * bun run tv:session - put the TradingView session cookies into ~/.config/gex/tradingview.env (mode 600). On the owner's machine only, the value is never printed.
+ * ./scripts/tv/session.ts - put the TradingView session cookies into ~/.config/gex/tradingview.env (mode 600). On the owner's machine only, the value is never printed.
  * README "Local proxy and TradingView live mode" -> "First-time setup". The proxy's live mode (scripts/tv/live.ts) uses
  * importSessionFromChrome and chromeSessionFingerprint below to import a new session by itself.
  *
@@ -16,7 +16,7 @@
  * Flags: --probe    list the profiles that hold a TradingView session (names and dates only, no Keychain, no values)
  *        --prompt   skip Chrome and ask
  *        --dry-run  do everything except writing the file
- * Never prints, logs or writes the values anywhere but the env file. Next step: bun run tv:check
+ * Never prints, logs or writes the values anywhere but the env file. Next step: ./scripts/tv/check.ts
  */
 import { createDecipheriv, createHash, pbkdf2Sync } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -150,7 +150,7 @@ export type ImportResult = { ok: true; changed: boolean; profile: string } | { o
  * the env file when the value differs. Never prints the value; `log` gets the same lines as tv:session.
  */
 export async function importSessionFromChrome(log: (line: string) => void = console.log, path: string = TV_ENV_PATH): Promise<ImportResult> {
-    if (process.platform !== 'darwin') return { ok: false, reason: 'automatic import works on macOS only: run bun run tv:session --prompt' };
+    if (process.platform !== 'darwin') return { ok: false, reason: 'automatic import works on macOS only: run ./scripts/tv/session.ts --prompt' };
     try {
         const r = await importFromChrome(log);
         if (!r) return { ok: false, reason: 'no Chrome profile holds a TradingView session: log in to tradingview.com in Chrome' };
@@ -251,7 +251,7 @@ async function main(): Promise<void> {
         return;
     }
     writeEnvFile(result);
-    console.log(`wrote ${TV_ENV_PATH} (mode 600): ${summary}. Next: bun run tv:check`);
+    console.log(`wrote ${TV_ENV_PATH} (mode 600): ${summary}. Next: ./scripts/tv/check.ts`);
 }
 
 if (require.main === module) {

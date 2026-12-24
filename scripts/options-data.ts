@@ -1548,7 +1548,7 @@ export function defaultSymbols(env: Record<string, string | undefined> = process
  * `discover` (the `all` argument) appends the discovered auto-universe after them.
  */
 export function universeRequest(env: Record<string, string | undefined> = process.env, argv: string[] = runArgs(process.argv.slice(2))): { fixed: string[]; discover: boolean; source: string } {
-    if (tickerWords(env.DEFAULT_TICKERS).length && !parseTickerList(env.DEFAULT_TICKERS).length) throw new Error(`DEFAULT_TICKERS=${env.DEFAULT_TICKERS} names futures only: they come from TradingView (bun run data:run partial --tradingview), never from this script`);
+    if (tickerWords(env.DEFAULT_TICKERS).length && !parseTickerList(env.DEFAULT_TICKERS).length) throw new Error(`DEFAULT_TICKERS=${env.DEFAULT_TICKERS} names futures only: they come from TradingView (./scripts/data-local.ts run partial --tradingview), never from this script`);
     const defaults = defaultSymbols(env);
     const extra = extraTickers(env);
     const fixed = dedupe([...defaults, ...extra]);

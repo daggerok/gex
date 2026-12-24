@@ -2,7 +2,7 @@
 /// <reference types="node" />
 /// <reference types="bun" />
 /**
- * Where the TradingView data of stocks and indices (`stocks.ts`, `bun run data:run partial --tradingview`) may go: only the
+ * Where the TradingView data of stocks and indices (`stocks.ts`, `./scripts/data-local.ts run partial --tradingview`) may go: only the
  * gitignored `dist/` of this checkout, never `api/`, so it cannot be committed, pushed or published. `writeLocal` is the only
  * writer of that mode and refuses every other place. Only the separate step `--publish` (publish.ts, the owner's decision of
  * 2026-12-23) copies a finished round into `api/` of the runner worktree.

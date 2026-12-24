@@ -170,7 +170,7 @@ export class HybridFeed {
     private async authenticate(): Promise<void> {
         const session = loadTvSession();
         if (!session) {
-            this.setStatus('no-session', 'no TradingView session: log in to tradingview.com in Chrome (the proxy imports it) or run bun run tv:session');
+            this.setStatus('no-session', 'no TradingView session: log in to tradingview.com in Chrome (the proxy imports it) or run ./scripts/tv/session.ts');
             throw new Error('no session');
         }
         this.session = session;

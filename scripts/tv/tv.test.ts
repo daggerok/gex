@@ -426,11 +426,11 @@ describe('HTTP errors from TradingView (local fake server, no real request)', ()
         expect(hits['/chart/']).toBe(1);
     });
 
-    test('auth page without a token (session expired): the "run bun run tv:session" message', async () => {
+    test('auth page without a token (session expired): the "run ./scripts/tv/session.ts" message', async () => {
         reset();
         answers['/chart/'] = { status: 200, body: '<html>"auth_token":"","is_pro":false</html>' };
         const w = watcher();
-        await expect(w.authenticate(true)).rejects.toThrow('session expired -> run bun run tv:session');
+        await expect(w.authenticate(true)).rejects.toThrow('session expired -> run ./scripts/tv/session.ts');
         expect((await fetchAuthToken({ sessionid: 'x', sessionidSign: null })).token).toBeNull();
     });
 });

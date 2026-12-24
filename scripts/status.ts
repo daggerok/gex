@@ -1,6 +1,6 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 /**
- * `bun run status` (owner, 2026-10-26): one screen that says what of the local stack runs, in plain words.
+ * `./scripts/status.ts` (owner, 2026-10-26): one screen that says what of the local stack runs, in plain words.
  *
  *   App                  Parcel on APP_PORT or 1234: pid, command, URL
  *   Local proxy          PORT or 8787: pid, whether /health answers
@@ -114,7 +114,7 @@ export function parsePs(output: string): ProcInfo[] {
     return out;
 }
 
-/** Standalone TradingView watchers (`bun run tv:futures`, `bun scripts/tv/futures.ts ...`), not the shell that runs them. */
+/** Standalone TradingView watchers (`./scripts/tv/futures.ts`, `bun scripts/tv/futures.ts ...`), not the shell that runs them. */
 export function findWatchers(procs: ProcInfo[]): ProcInfo[] {
     return procs.filter((p) => /scripts\/tv\/futures\.ts/.test(p.command) && !/^(\/bin\/)?(ba|z)?sh\b/.test(p.command));
 }
@@ -244,7 +244,7 @@ export function subscribedText(sub: Record<string, [number, number]> | null): st
     return Object.entries(sub).map(([root, [on, all]]) => `${root} ${n(on)}/${n(all)}`).join(", ");
 }
 
-const LOGIN_FIX = "log in to tradingview.com in Chrome (the proxy picks it up within 3 min), or run bun run tv:session";
+const LOGIN_FIX = "log in to tradingview.com in Chrome (the proxy picks it up within 3 min), or run ./scripts/tv/session.ts";
 
 /** The TradingView live mode's state in words: level, state, and the fix. */
 export function engineWords(e: EngineStatus, now: number, tz?: string): { level: Level; state: string; fix?: string } {
@@ -329,12 +329,12 @@ export function buildRows(p: Probe, tz?: string): Row[] {
             fix: both ? "stop it (Ctrl+C in its terminal, or kill <pid>): the proxy writes the files itself" : undefined,
         });
     } else {
-        rows.push({ level: "info", label: "tv:futures", state: "not running (the proxy's live mode does its work)", details: [], fix: p.proxy.health ? undefined : "bun run tv:futures --watch (files only, without the proxy)" });
+        rows.push({ level: "info", label: "tv:futures", state: "not running (the proxy's live mode does its work)", details: [], fix: p.proxy.health ? undefined : "./scripts/tv/futures.ts --watch (files only, without the proxy)" });
     }
     rows.push(
         p.session.present
             ? { level: "ok", label: "TradingView session", state: "file present", details: [p.session.path] }
-            : { level: "warn", label: "TradingView session", state: "file missing", details: [p.session.path, "the proxy imports it from Chrome by itself"], fix: "bun run tv:session" },
+            : { level: "warn", label: "TradingView session", state: "file missing", details: [p.session.path, "the proxy imports it from Chrome by itself"], fix: "./scripts/tv/session.ts" },
     );
 
     // pm2
@@ -363,16 +363,16 @@ export function buildRows(p: Probe, tz?: string): Row[] {
     const lastFailed = Object.values(r.last).some((x) => x?.result === "failed");
     rows.push(
         !r.installed
-            ? { level: "off", label: "Data runner", state: "schedule not installed", details: runnerDetails, fix: "bun run data:setup" }
+            ? { level: "off", label: "Data runner", state: "schedule not installed", details: runnerDetails, fix: "./scripts/data-local.ts setup" }
             : !r.loaded
-              ? { level: "warn", label: "Data runner", state: "schedule installed but paused", details: runnerDetails, fix: "bun run data:resume" }
-              : { level: lastFailed ? "warn" : "ok", label: "Data runner", state: lastFailed ? "scheduled, a last run failed" : "scheduled", details: runnerDetails, fix: lastFailed ? "bun run data:logs -n 200" : undefined },
+              ? { level: "warn", label: "Data runner", state: "schedule installed but paused", details: runnerDetails, fix: "./scripts/data-local.ts resume" }
+              : { level: lastFailed ? "warn" : "ok", label: "Data runner", state: lastFailed ? "scheduled, a last run failed" : "scheduled", details: runnerDetails, fix: lastFailed ? "./scripts/data-local.ts logs -n 200" : undefined },
     );
 
     // Futures files
     const f = p.futures;
     if (!f.files.length) {
-        rows.push({ level: "info", label: "Futures files", state: "none", details: [f.dir], fix: "bun run proxy (or bun run tv:futures --once)" });
+        rows.push({ level: "info", label: "Futures files", state: "none", details: [f.dir], fix: "bun run proxy (or ./scripts/tv/futures.ts --once)" });
     } else {
         const changed = f.files.filter((x) => x.git);
         // the data's own time ("updated" in the file) when it has one, else when the file was written
@@ -505,7 +505,7 @@ export async function probe(env: Record<string, string | undefined> = process.en
     const daemon = pm2DaemonRuns(procs);
     const pm2Bin = join(repo, "node_modules", "pm2", "bin", "pm2");
     // pm2 is asked only when its daemon already runs: `pm2 jlist` would start one
-    const pm2Out = daemon && existsSync(pm2Bin) ? run(process.execPath, [pm2Bin, "jlist"]) : Promise.resolve(null);
+    const pm2Out = daemon && existsSync(pm2Bin) ? run(process.execPath, ["--no-env-file", pm2Bin, "jlist"]) : Promise.resolve(null);
 
     // the futures files of the checkout the proxy runs in (else this one)
     const cwd = await proxyCwd;
@@ -559,7 +559,7 @@ export async function probe(env: Record<string, string | undefined> = process.en
 
 async function main(argv: string[]): Promise<void> {
     if (argv.includes("--help") || argv.includes("-h")) {
-        console.log("usage: bun run status [--json]   what of the local stack runs (app, proxy, TradingView, pm2, data runner); starts nothing");
+        console.log("usage: ./scripts/status.ts [--json]   what of the local stack runs (app, proxy, TradingView, pm2, data runner); starts nothing");
         return;
     }
     const p = await probe();
