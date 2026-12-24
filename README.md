@@ -237,10 +237,8 @@ DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview
 DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" bun run data:run partial --tradingview --publish
 ```
 
-To repeat the last one round after round until Ctrl+C, from the workspace folder that holds this clone: `DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" ./scripts/update-data.sh gex --watch --tradingview --publish`
-
 - `DEFAULT_TICKERS` replaces the default list, so a future is read only when you name it
-- Only one round runs at a time: stop the watch before a try, else it fails with `another TradingView round is running`
+- Only one round runs at a time: a second one started meanwhile fails with `another TradingView round is running`
 - To see a local round, run `bun run app` and choose Settings -> Data source -> Advanced -> Source -> Always cache
 
 How to read a ticker line, e.g. `4/8 QQQ updated source=tradingview expirations=23 quotes=8038 greeks=8038 yahooOI=6038 yahooOnly=0 scans=2 in=4.9s`:
