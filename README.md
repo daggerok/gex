@@ -110,6 +110,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - A local data runner on a Mac keeps the hourly refreshes going (`bun run data:setup`)
 - After its push the runner squashes the data commits at the tip of `main`: 10 in a row become one, after 16:30 New York time 2 are enough (`SQUASH_AFTER=N` changes the limit, 0 = never); code commits are never rewritten
 - Daily archive zips and on-demand backtest backups
+- A data run repeats until Ctrl-C with `--watch`, with a pause of N minutes between runs with `--interval=N`
 - `bun run status` shows what runs: app, proxy, TradingView live mode, data runner
 
 [back to contents](#toc)
@@ -159,7 +160,15 @@ DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview
 
 # all of them, published to the public site
 DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" bun run data:run partial --tradingview --publish
+
+# round after round until Ctrl-C, the next one starts at once (30 s after a failed one)
+DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview --watch
+
+# the same with 5 minutes between rounds
+DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview --watch --interval=5
 ```
+
+- `--watch` repeats a `data:run` job and `--interval=N` sets the pause in minutes after each run ends (default 0: the next run starts at once, 30 s after a failed or skipped one). A failed run does not stop the loop
 
 - `DEFAULT_TICKERS` replaces the default list, so a future is read only when you name it
 - Only one round runs at a time: a second one started meanwhile fails with `another TradingView round is running`
@@ -294,6 +303,7 @@ To change what is printed or how a round works: `scripts/tv/stocks.ts` (ticker l
 - Локальный раннер данных на Mac держит почасовые обновления (`bun run data:setup`)
 - Раннер после push сжимает коммиты данных на вершине `main`: 10 подряд в один, после 16:30 по Нью-Йорку хватает 2 (`SQUASH_AFTER=N` меняет порог, 0 выключает); коммиты кода не переписываются
 - Ежедневные архивы zip и бэкапы для бэктеста по запросу
+- Запуск данных повторяется до Ctrl-C с `--watch`, с паузой N минут между запусками с `--interval=N`
 - `bun run status` показывает, что запущено: приложение, прокси, живой режим TradingView, раннер данных
 
 [к оглавлению](#toc)
@@ -343,7 +353,15 @@ DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview
 
 # все сразу, с публикацией на публичный сайт
 DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" bun run data:run partial --tradingview --publish
+
+# раунд за раундом до Ctrl-C, следующий стартует сразу (после ошибки через 30 с)
+DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview --watch
+
+# то же с паузой 5 минут между раундами
+DEFAULT_TICKERS="SPY /ES" bun run data:run partial --tradingview --watch --interval=5
 ```
+
+- `--watch` повторяет задание `data:run`, а `--interval=N` задаёт паузу в минутах после конца каждого запуска (по умолчанию 0: следующий запуск сразу, после неудачного или пропущенного через 30 с). Неудачный запуск не останавливает цикл
 
 - `DEFAULT_TICKERS` заменяет список по умолчанию, поэтому фьючерс читается только если он назван
 - Одновременно идёт только один раунд: второй, запущенный в это время, падает с `another TradingView round is running`

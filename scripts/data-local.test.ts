@@ -2,7 +2,8 @@
 /// <reference types="node" />
 
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   afterCommit,
@@ -28,8 +29,48 @@ import {
   squashTip,
   tzOffsetMinutes,
   unpushedCommits,
+  watchFlags,
+  watchPauseMs,
+  installRunnerDeps,
   zonedInstant,
 } from './data-local';
+
+describe('watch', () => {
+  test('--watch and --interval=N are taken out of the arguments', () => {
+    expect(watchFlags(['run', 'partial', '--tradingview', '--watch'])).toEqual({ watch: true, interval: 0, rest: ['run', 'partial', '--tradingview'], error: null });
+    expect(watchFlags(['run', 'partial', '--interval=5', '--watch', '-l', '3'])).toEqual({ watch: true, interval: 5, rest: ['run', 'partial', '-l', '3'], error: null });
+    expect(watchFlags(['run', 'partial', '--watch', '--interval=0'])).toMatchObject({ interval: 0, error: null });
+    expect(watchFlags(['run', 'partial'])).toMatchObject({ watch: false, interval: 0, error: null });
+  });
+
+  test('wrong watch flags are an error', () => {
+    expect(watchFlags(['run', 'partial', '--watch=5']).error).toBe('--watch takes no value; the pause is --interval=N (minutes)');
+    expect(watchFlags(['run', 'partial', '--watch', '--interval']).error).toBe("--interval=N needs a whole number of minutes, got ''");
+    expect(watchFlags(['run', 'partial', '--watch', '--interval=-1']).error).toBe("--interval=N needs a whole number of minutes, got '-1'");
+    expect(watchFlags(['run', 'partial', '--interval=5']).error).toBe('--interval=N works with --watch only');
+  });
+
+  test('the pause after a run', () => {
+    expect(watchPauseMs({ interval: 5, ok: true })).toBe(300_000);
+    expect(watchPauseMs({ interval: 5, ok: false })).toBe(300_000);
+    expect(watchPauseMs({ interval: 0, ok: true })).toBe(0);
+    expect(watchPauseMs({ interval: 0, ok: false })).toBe(30_000);
+  });
+});
+
+describe('runner packages', () => {
+  test('a folder without package.json is left alone, a broken one is an error', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'runner-deps-'));
+    try {
+      installRunnerDeps(dir);
+      expect(existsSync(join(dir, 'node_modules'))).toBe(false);
+      writeFileSync(join(dir, 'package.json'), 'not json');
+      expect(() => installRunnerDeps(dir)).toThrow('bun install failed in the runner');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('slots', () => {
   test('partial: the old hourly GitHub slots, Mon-Fri 8:45 .. 16:45 and 17:15, 18:15, 19:15 New York time', () => {
@@ -321,8 +362,6 @@ describe('migration from ~/Library (first version)', () => {
 
 describe('unpushedCommits (the runner after a squash of main)', () => {
   const { spawnSync } = require('node:child_process') as typeof import('node:child_process');
-  const { mkdtempSync } = require('node:fs') as typeof import('node:fs');
-  const { tmpdir } = require('node:os') as typeof import('node:os');
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.com',
@@ -446,8 +485,6 @@ describe('unpushedCommits (the runner after a squash of main)', () => {
 
 describe('squash of the data commits at the tip after a push', () => {
   const { spawnSync } = require('node:child_process') as typeof import('node:child_process');
-  const { mkdtempSync } = require('node:fs') as typeof import('node:fs');
-  const { tmpdir } = require('node:os') as typeof import('node:os');
   const git = (cwd: string, ...args: string[]): string => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);

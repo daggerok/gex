@@ -114,7 +114,7 @@ export function withPublishedExpirations(came: string, published: string | null,
             missing: count('missing', old.filter((q) => q.greeksSource === null).length),
             cboeContracts: count('cboeContracts', 0),
         },
-        expirations: [...chain.expirations, ...kept].sort(),
+        expirations: [...chain.expirations, ...Array.from(kept)].sort(),
         quotes: [...chain.quotes, ...old].sort((a, b) => a.expiration.localeCompare(b.expiration)).map((q) => ({ ...q, strike: q.strike === 0 ? new PyInt(0) : q.strike })),
     });
 }
