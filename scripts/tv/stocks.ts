@@ -36,7 +36,7 @@ import {
     WS_BATCH_PAUSE_MS, WS_BATCH_TIMEOUT_MS, type Family, type QuoteValues, type ScanRow, type WantedOption,
 } from './chain';
 import { loadTvSession, redact, sleep, type TvSession } from './env';
-import { DEFAULT_REFRESH_MS, DEFAULT_WATCH_MS, FuturesWatcher, rateLimitPauseMs, type WatcherStatus } from './futures';
+import { DEFAULT_REFRESH_MS, FuturesWatcher, WATCH_MIN_MS, rateLimitPauseMs, type WatcherStatus } from './futures';
 import { underlyingCandidates } from './hybrid';
 import { assertLocal, DIST_DIR, FUTURES_KIND, futuresChartSymbol, LOCAL_DIR, saveLocal, updatedOf, writeLocal, type LocalKind } from './local-files';
 import { fetchAuthToken, randomId, TvSocket } from './ws';
@@ -306,7 +306,7 @@ export function roundTickers(env: Record<string, string | undefined>): { tickers
 
 /** One pass over the roots with the reader of `bun run tv:futures --once`, written to `dir` and `distDir`. */
 async function readFuturesOnce(roots: readonly string[], dir: string, distDir: string, log: (line: string) => void): Promise<WatcherStatus> {
-    const watcher = new FuturesWatcher({ roots: [...roots], once: true, watchMs: DEFAULT_WATCH_MS, refreshMs: DEFAULT_REFRESH_MS, help: false }, { log }, { dir, distDir });
+    const watcher = new FuturesWatcher({ roots: [...roots], once: true, watchMs: WATCH_MIN_MS, refreshMs: DEFAULT_REFRESH_MS, help: false }, { log }, { dir, distDir });
     await watcher.runOnce();
     return watcher.status;
 }

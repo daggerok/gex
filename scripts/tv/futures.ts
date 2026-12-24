@@ -8,10 +8,10 @@
  * (owner 2026-10-25: `bun run tv:futures --once`, commit, push; may be removed later for space). The session
  * and the token never reach a file or a log line (env.ts redact()).
  *
- *   bun run tv:futures                 ES, NQ, YM, RTY; rewrites the files every minute until Ctrl+C (--watch 1m)
+ *   bun run tv:futures                 ES, NQ, YM, RTY; one pass, then exit (--once says the same)
+ *   bun run tv:futures --watch         keep running, rewrite the files every 15 s until Ctrl-C
  *   bun run tv:futures --micros        also MES, MNQ, MYM, M2K (their option chains are separate)
- *   bun run tv:futures --once ES       one pass for ES, then exit
- *   bun run tv:futures --watch 2m --refresh 10m NQ
+ *   bun run tv:futures --watch --interval=2 --refresh 10m NQ
  *
  * How (one websocket, one quote session per root, both kept open):
  *  1. the logged-in chart page gives the auth token (a 4 h JWT, refreshed AUTH_REFRESH_BEFORE_MS before it expires)
@@ -25,7 +25,7 @@
  *  4. in the background the options join the websocket 50 per message, the most important first (subscriptionOrder:
  *     the page's root, its selected expirations, strikes nearest the forward of the nearest expirations); each one
  *     streams OI (`oi`), volume, bid, ask and last from its first answer on (mergeOption: websocket over scanner)
- *  5. every --watch the latest values are written to api/futures/<ROOT>.json (and dist/api/futures/ when dist/api
+ *  5. with --watch, every --interval minutes (0: WATCH_MIN_MS) the latest values are written to api/futures/<ROOT>.json (and dist/api/futures/ when dist/api
  *     exists, which is what `bun run start` serves), atomically, in exactly the fetcher's schema (chain.ts buildPayload)
  *  6. a dropped socket reconnects with backoff (RECONNECT_MIN_MS doubling to RECONNECT_MAX_MS); a 429 or 403 from
  *     TradingView pauses every HTTP request for RATE_LIMIT_BACKOFF_MS; the last values keep being written meanwhile
@@ -45,7 +45,8 @@ import {
 import { jwtExpiresAt, loadTvSession, redact, sleep, type TvSession } from './env';
 import { fetchAuthToken, randomId, type TvMessage, TvSocket } from './ws';
 
-export const DEFAULT_WATCH_MS = 60_000;
+/** The rewrite period of --watch with --interval=0 (the default): the one the proxy's live mode writes with. */
+export const WATCH_MIN_MS = 15_000;
 export const DEFAULT_REFRESH_MS = 5 * 60_000;
 /** Get a new auth token this long before the old one expires. */
 export const AUTH_REFRESH_BEFORE_MS = 15 * 60_000;
@@ -104,18 +105,27 @@ export function parseDuration(text: string): number {
 }
 
 export function parseArgs(argv: readonly string[]): FuturesArgs {
-    const out: FuturesArgs = { roots: [], once: false, watchMs: DEFAULT_WATCH_MS, refreshMs: DEFAULT_REFRESH_MS, help: false };
+    const out: FuturesArgs = { roots: [], once: true, watchMs: WATCH_MIN_MS, refreshMs: DEFAULT_REFRESH_MS, help: false };
+    const noValue = '--watch takes no value; the pause is --interval=N (minutes)';
     let micros = false;
+    let watch = false;
+    let once = false;
+    let interval: string | undefined;
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
-        if (a === '--once') out.once = true;
+        if (a === '--once') once = true;
         else if (a === '--micros') micros = true;
+        else if (a === '--watch') {
+            // the old form `--watch 1m`: name the new flag instead of "unknown futures root"
+            if (/^\d/.test(argv[i + 1] ?? '')) throw new Error(noValue);
+            watch = true;
+        } else if (a.startsWith('--watch=')) throw new Error(noValue);
+        else if (a === '--interval' || a.startsWith('--interval=')) interval = a.slice('--interval='.length);
         else if (a === '--help' || a === '-h') out.help = true;
-        else if (a === '--watch' || a === '--refresh') {
+        else if (a === '--refresh') {
             const value = argv[++i];
             if (value == null) throw new Error(`${a} needs a duration (30s, 1m, 5m)`);
-            if (a === '--watch') out.watchMs = parseDuration(value);
-            else out.refreshMs = parseDuration(value);
+            out.refreshMs = parseDuration(value);
         } else if (a.startsWith('-')) throw new Error(`unknown option ${a}`);
         else {
             for (const word of a.split(',')) {
@@ -126,17 +136,25 @@ export function parseArgs(argv: readonly string[]): FuturesArgs {
             }
         }
     }
+    if (interval !== undefined) {
+        if (!/^[0-9]+$/.test(interval)) throw new Error(`--interval=N needs a whole number of minutes, got '${interval}'`);
+        if (!watch) throw new Error('--interval=N works with --watch only');
+        if (Number(interval) > 0) out.watchMs = Number(interval) * 60_000;
+    }
+    if (watch && once) throw new Error('--once and --watch exclude each other');
+    out.once = !watch;
     if (!out.roots.length) out.roots = DEFAULT_ROOTS.slice();
     if (micros) MICRO_ROOTS.forEach((r) => { if (out.roots.indexOf(r) < 0) out.roots.push(r); });
     return out;
 }
 
-const HELP = `bun run tv:futures [ROOT ...] [--micros] [--once] [--watch 1m] [--refresh 5m]
-  ROOT       ES NQ YM RTY (default) MES MNQ MYM M2K; /ES and ES1! work too
-  --micros   add MES MNQ MYM M2K
-  --once     one pass, then exit (default: keep running and rewrite the files every --watch)
-  --watch    how often the files are rewritten from the live values (default 1m)
-  --refresh  how often the greeks and the option list are fetched again (default 5m)
+const HELP = `bun run tv:futures [ROOT ...] [--micros] [--watch [--interval=N]] [--refresh 5m]
+  ROOT          ES NQ YM RTY (default) MES MNQ MYM M2K; /ES and ES1! work too
+  --micros      add MES MNQ MYM M2K
+  --watch       keep running and rewrite the files until Ctrl-C (without it: one pass, then exit; --once says the same)
+  --interval=N  with --watch only: rewrite the files from the live values every N whole minutes
+                (default 0: every ${WATCH_MIN_MS / 1000} s, the shortest period)
+  --refresh     how often the greeks and the option list are fetched again (default 5m)
 Files: api/futures/<ROOT>.json (+ dist/api/futures/ when dist/api exists). Open /ES in the app with the CACHE provider.`;
 
 const clock = (d: Date = new Date()) => d.toTimeString().slice(0, 8);
@@ -399,7 +417,7 @@ export class FuturesWatcher {
         return this.payloadOf(feed, now).payload;
     }
 
-    /** --once: connect, subscribe every root, write the files, close. Returns the number of roots written. */
+    /** One pass (no --watch): connect, subscribe every root, write the files, close. Returns the number of roots written. */
     async runOnce(): Promise<number> {
         await this.authenticate(true);
         try {
@@ -411,7 +429,7 @@ export class FuturesWatcher {
         }
     }
 
-    /** Keep running until stop(): the files are rewritten every --watch. */
+    /** --watch: keep running until stop(), the files are rewritten every watchMs. */
     async runWatch(): Promise<void> {
         await this.authenticate(true);
         try {
@@ -843,7 +861,7 @@ export class FuturesWatcher {
     }
 
     /**
-     * Every --watch: write the files; renew the token when due; every --refresh re-read the window and the greeks (while
+     * Every watchMs: write the files; renew the token when due; every --refresh re-read the window and the greeks (while
      * the background subscription runs: the scanner only, so the options not streaming yet stay fresh).
      */
     private async tick(): Promise<void> {
@@ -924,14 +942,15 @@ export class FuturesWatcher {
     }
 }
 
-async function main(): Promise<void> {
-    const args = parseArgs(process.argv.slice(2));
+/** The CLI; `opts` lets a test write somewhere else than api/futures. */
+export async function main(argv: readonly string[], opts: WatcherOptions = {}): Promise<void> {
+    const args = parseArgs(argv);
     if (args.help) {
         console.log(HELP);
         return;
     }
-    console.log(`tv:futures ${args.roots.join(' ')}: ${args.once ? 'one pass' : `files every ${args.watchMs / 1000} s, greeks and option list every ${args.refreshMs / 1000} s, Ctrl+C stops`}. To publish: commit api/futures and push`);
-    const watcher = new FuturesWatcher(args);
+    console.log(`tv:futures ${args.roots.join(' ')}: ${args.once ? 'one pass' : `files every ${args.watchMs / 1000} s, greeks and option list every ${args.refreshMs / 1000} s, Ctrl-C stops`}. To publish: commit api/futures and push`);
+    const watcher = new FuturesWatcher(args, {}, opts);
     if (args.once) {
         const n = await watcher.runOnce();
         if (n < args.roots.length) process.exitCode = 1;
@@ -939,6 +958,7 @@ async function main(): Promise<void> {
     }
     const stop = () => {
         watcher.stop();
+        console.log('watch: stopped');
         process.exit(0);
     };
     process.on('SIGINT', stop);
@@ -949,7 +969,7 @@ async function main(): Promise<void> {
 }
 
 if (require.main === module) {
-    main().catch((err: unknown) => {
+    main(process.argv.slice(2)).catch((err: unknown) => {
         console.error(`tv:futures failed: ${redact(err instanceof Error ? err.message : String(err))}`);
         process.exitCode = 1;
     });

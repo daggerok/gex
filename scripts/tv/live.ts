@@ -36,14 +36,14 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { FUTURES_DIR, payloadText, TV_ROOTS } from './chain';
-import { FuturesWatcher, type LiveGreekRow, type LiveValueRow, type WatcherHooks, type WatcherStatus } from './futures';
+import { FuturesWatcher, WATCH_MIN_MS, type LiveGreekRow, type LiveValueRow, type WatcherHooks, type WatcherStatus } from './futures';
 import { chromeSessionFingerprint, importSessionFromChrome, type ImportResult } from './session';
 import type { Payload } from '../options-data';
 
 /** Deltas go out at most this often per root (batched). */
 export const LIVE_FLUSH_MS = 500;
 /** The files api/futures/<ROOT>.json are rewritten this often, and only when something changed. */
-export const LIVE_WRITE_MS = 15_000;
+export const LIVE_WRITE_MS = WATCH_MIN_MS;
 /** The scanner (TradingView's greeks, the cross-check of the app's own) and the option list are read this often. */
 export const LIVE_REFRESH_MS = 60_000;
 /** A missing or expired session is looked at again this often (a Chrome import only when the Chrome cookie changed). */
