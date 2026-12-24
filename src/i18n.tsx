@@ -491,6 +491,7 @@ export const translations: Record<Language, Record<string, string>> = {
         'gex.empty.noOi': 'The data source has no open interest for the selected expirations yet, so gamma exposure cannot be computed.',
         'gex.empty.futuresPriced': 'GEX analysis is not available for {{symbol}} (futures-priced, not supported by the current model).',
         'gex.futuresPricedHint': '{{symbol}} is futures-priced: these levels are computed per-expiration against each quote\'s own Black-76 forward, not a single spot price.',
+        'levels.placeholderIvHint': 'The source sent no real volatility for many contracts near spot. {{missing}} of the open interest within 10% of spot has no gamma and is left out, {{estimated}} is estimated from neighbouring strikes. The sign of Net GEX and the walls can be wrong.',
         'gex.lazyHint': 'YAHOO loads one expiration at a time: all dates are fetched in the background once the ticker is found, and a date you click shows its data as soon as it is ready.',
 
         'chart.range.label': 'Interval',
@@ -1138,6 +1139,7 @@ export const translations: Record<Language, Record<string, string>> = {
         'gex.empty.noOi': 'У источника данных пока нет открытого интереса для выбранных экспираций, поэтому гамма-экспозицию посчитать нельзя.',
         'gex.empty.futuresPriced': 'Анализ GEX недоступен для {{symbol}} (цена определяется фьючерсами, текущая модель это не поддерживает).',
         'gex.futuresPricedHint': '{{symbol}} торгуется от фьючерсов: эти уровни считаются по каждой экспирации отдельно, от её собственного форварда по модели Black-76, а не от единого спота.',
+        'levels.placeholderIvHint': 'Источник не дал настоящей волатильности по многим контрактам рядом со спотом. {{missing}} открытого интереса в пределах 10% от спота осталось без гаммы и не учтено, {{estimated}} оценено по соседним страйкам. Знак Net GEX и стены могут быть неверны.',
         'gex.lazyHint': 'YAHOO загружает экспирации по одной: все даты подгружаются в фоне, как только тикер найден, а выбранная дата показывает данные, как только они готовы.',
 
         'chart.range.label': 'Интервал',

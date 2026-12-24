@@ -2,11 +2,11 @@
 /// <reference types="node" />
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { zonedTimeToMs } from '../backtest/snapshot';
-import { setValuationTime, yearsToExpiration } from '../greeks';
+import { PLACEHOLDER_IV_REASON, setValuationTime, yearsToExpiration } from '../greeks';
 import { bulkCache, bulkKey } from '../settings-store';
 import type { ChainResult, DataProvider, OptionQuote, ProviderContext } from '../types';
 import { black76Greeks, black76Price } from '../vix-pricing';
-import { getBulk, lazyKey, loadExpiration, loadMeta } from './loader';
+import { chainLooksEnriched, getBulk, lazyKey, loadExpiration, loadMeta } from './loader';
 
 // ---------------------------------------------------------------------------
 // The bulk cache and settings.vixFuturesPricing: the cached chain of VIX/VXN is enriched with the flag it was loaded
@@ -147,5 +147,16 @@ describe('bulk cache and the VIX futures pricing setting', () => {
         expect(lazyKey('yahoo', 'VIX', '2026-04-17', false)).toBe('yahoo:VIX:2026-04-17');
         expect(lazyKey('yahoo', 'VIX', '2026-04-17', true)).not.toBe('yahoo:VIX:2026-04-17');
         expect(lazyKey('yahoo', '^VIX', 'meta', true)).toBe('yahoo:^VIX:meta'); // the meta does not depend on the pricing
+    });
+});
+
+describe('chainLooksEnriched', () => {
+    test('a chain whose failed-solve IVs could not be replaced went through the model greeks, a fresh one did not', () => {
+        const chain = (more: Partial<OptionQuote>) => ({
+            symbol: 'XSP', underlyingPrice: 100, expirations: [EXP_A],
+            quotes: [q({ side: 'call', strike: 100, expiration: EXP_A, iv: 0.062509375, ...more })],
+        } as ChainResult);
+        expect(chainLooksEnriched(chain({}))).toBe(false);
+        expect(chainLooksEnriched(chain({ greeksMissingReason: PLACEHOLDER_IV_REASON }))).toBe(true);
     });
 });

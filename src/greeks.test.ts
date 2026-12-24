@@ -10,6 +10,8 @@ import {
   GAMMA_INVERSION_TOLERANCE,
   blackScholesGamma,
   impliedVolFromGamma,
+  isPlaceholderIv,
+  PLACEHOLDER_IV_REASON,
   FUTURES_PRICED_SYMBOLS,
   INDEX_DIVIDEND_YIELDS,
   INDEX_SYMBOLS,
@@ -634,5 +636,88 @@ describe('market clock helpers', () => {
   test('marketDate is the New York calendar date (not the trading day)', () => {
     expect(marketDate(new Date(Date.UTC(2026, 9, 24, 2)))).toBe('2026-10-23');
     expect(marketDate(new Date(Date.UTC(2026, 9, 24, 5)))).toBe('2026-10-24'); // a Saturday stays Saturday
+  });
+});
+
+describe('failed-solve IVs of Yahoo (review G-1)', () => {
+  /** The point Yahoo's bisection stops at after `k` halvings. */
+  const failed = (k: number) => 2 ** -k * (1 - 1e-5) + 1e-5;
+  const dead = { bid: 0, ask: 0 };
+
+  test('isPlaceholderIv: every halving without a live bid and ask', () => {
+    for (let k = 1; k <= 16; k++) expect(isPlaceholderIv({ iv: failed(k), ...dead })).toBe(true);
+    // as published
+    for (const iv of [0.500005, 0.2500075, 0.12500875, 0.062509375, 0.0312596875]) expect(isPlaceholderIv({ iv, bid: null, ask: null })).toBe(true);
+  });
+
+  test('isPlaceholderIv: a live bid and ask makes the same value a volatility, 1e-5 never is one', () => {
+    expect(isPlaceholderIv({ iv: failed(2), bid: 1, ask: 1.1 })).toBe(false);
+    expect(isPlaceholderIv({ iv: failed(2), bid: 0, ask: 1.1 })).toBe(true);
+    expect(isPlaceholderIv({ iv: 1.0000000000000003e-5, bid: 1, ask: 1.1 })).toBe(true);
+  });
+
+  test('isPlaceholderIv: real volatilities, low ones too (SGOV near 2%), and a missing IV', () => {
+    for (const iv of [0.02, 0.0213, 0.125, 0.25, 0.26, 0.5, 1.2, 0, null]) expect(isPlaceholderIv({ iv, ...dead })).toBe(false);
+  });
+
+  const EXP = expInDays(29);
+  /** IV linear in strike, so the repair from the neighbours gives the true IV back. */
+  const trueIv = (strike: number) => 0.3 - (strike - 90) * 0.005;
+  const quote = (side: 'call' | 'put', strike: number, iv: number, more: Partial<OptionQuote> = {}): OptionQuote => ({
+    symbol: `SPY${side}${strike}`, expiration: EXP, side, strike, bid: 0, ask: 0, mid: null, last: null, volume: null, openInterest: 100, iv,
+    delta: null, gamma: null, theta: null, vega: null, ...more,
+  });
+  const chain = (iv: (strike: number) => number) => [90, 95, 100, 105, 110].flatMap((k) => [quote('call', k, iv(k)), quote('put', k, iv(k))]);
+  const enrich = (quotes: OptionQuote[]) => enrichQuotesWithModelGreeks(quotes, 100, 'SPY');
+
+  test('a chain with failed solves gets the gamma of the true volatilities, `iv` stays as the provider sent it', () => {
+    const good = enrich(chain(trueIv));
+    const out = enrich(chain((k) => (k === 95 || k === 100 ? failed(4) : trueIv(k))));
+    out.forEach((q, i) => {
+      expect(q.gamma as number).toBeCloseTo(good[i].gamma as number, 10);
+      expect(q.greeksSource).toBe('black-scholes');
+      expect(q.ivRepair).toBeUndefined();
+    });
+    expect(out[4].iv).toBe(failed(4));
+  });
+
+  test('a good chain is priced quote by quote as before', () => {
+    const quotes = chain(trueIv);
+    expect(enrich(quotes)).toEqual(quotes.map((q) => enrichQuoteWithModelGreeks(q, 100, dividendYieldForSymbol('SPY'))));
+  });
+
+  test('a real volatility below 5% is a neighbour to repair from', () => {
+    const out = enrich(chain((k) => (k === 100 ? failed(5) : 0.02)));
+    const good = enrich(chain(() => 0.02));
+    expect(out[4].gamma as number).toBeCloseTo(good[4].gamma as number, 10);
+  });
+
+  test('nothing to repair from: no gamma and the reason', () => {
+    for (const q of enrich(chain(() => failed(4)))) {
+      expect(q.gamma).toBeNull();
+      expect(q.greeksMissingReason).toBe(PLACEHOLDER_IV_REASON);
+    }
+  });
+
+  test('an expired quote says expired, not a failed repair', () => {
+    const [q] = enrich([quote('call', 100, failed(4), { expiration: expInDays(-3) })]);
+    expect(q.gamma).toBeNull();
+    expect(q.greeksMissingReason).toBe('expired');
+  });
+
+  test('greeks of the provider are kept', () => {
+    const [q] = enrich([quote('call', 100, failed(4), { delta: 0.51, gamma: 0.05, theta: -0.1, vega: 0.1, greeksSource: 'cboe' })]);
+    expect([q.delta, q.gamma, q.greeksSource]).toEqual([0.51, 0.05, 'cboe']);
+  });
+
+  test('model greeks an older version computed from the failed solve are computed again', () => {
+    const good = enrich(chain(trueIv));
+    const old = chain((k) => (k === 100 ? failed(4) : trueIv(k))).map((q) => enrichQuoteWithModelGreeks(q, 100, dividendYieldForSymbol('SPY')));
+    expect(Math.abs((old[4].gamma as number) - (good[4].gamma as number))).toBeGreaterThan(0.01);
+    expect(enrich(old)[4].gamma as number).toBeCloseTo(good[4].gamma as number, 10);
+    // and with nothing to repair from they are dropped
+    const lone = enrichQuoteWithModelGreeks(quote('call', 100, failed(4)), 100, dividendYieldForSymbol('SPY'));
+    expect(lone.gamma).not.toBeNull();
+    expect(enrich([lone])[0].gamma).toBeNull();
   });
 });

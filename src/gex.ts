@@ -1,6 +1,6 @@
 /// <reference lib="esnext" />
-import { BS_DIVIDEND_YIELD, BS_RISK_FREE_RATE, impliedVolFromGamma, isAmSettled, isFuturesPricedSymbol, normPdf, yearsToExpiration } from './greeks';
-import type { GexLevels, GexPoint, IvRepair, OptionQuote, SigmaLevel, SigmaLevels, SigmaStatBasis, ZeroGexZone } from './types';
+import { BS_DIVIDEND_YIELD, BS_RISK_FREE_RATE, impliedVolFromGamma, isAmSettled, isFuturesPricedSymbol, isPlaceholderIv, normPdf, PLACEHOLDER_IV_REASON, yearsToExpiration } from './greeks';
+import type { GexLevels, GexPoint, IvRepair, OptionQuote, PlaceholderIvShare, SigmaLevel, SigmaLevels, SigmaStatBasis, ZeroGexZone } from './types';
 
 // ---------------------------------------------------------------------------
 // Gamma exposure (GEX) math - SINGLE SOURCE OF TRUTH for GEX-derived levels
@@ -406,14 +406,14 @@ export function nearestGammaFlip(crossings: readonly GammaFlipCrossing[], spot: 
 export function gammaFlipSweepCrossings(quotes: readonly OptionQuote[], spot: number): GammaFlipCrossing[] {
     if (!Number.isFinite(spot) || spot <= 0) return [];
     // Exclude futures-priced quotes (VIX/VXN) - see doc comment above - and
-    // quotes whose `iv` is below GAMMA_FLIP_MIN_IV (degenerate/failed-solve
-    // placeholder, not a real vol - see that constant's doc comment for the
-    // real-data discovery). blackScholesGreeks would otherwise happily
+    // quotes without a usable `iv` (below GAMMA_FLIP_MIN_IV or a failed-solve
+    // placeholder, not a real vol - see hasUsableIv and that constant's doc
+    // comment for the real-data discovery). blackScholesGreeks would otherwise happily
     // recompute an enormous, unrealistic gamma from a near-zero iv as the
     // hypothetical S sweeps near that quote's own strike.
     const eligible = quotes.filter(
         (q) => !(typeof q.forward === 'number' && Number.isFinite(q.forward) && q.forward > 0)
-            && typeof q.iv === 'number' && Number.isFinite(q.iv) && q.iv >= GAMMA_FLIP_MIN_IV,
+            && hasUsableIv(q),
     );
     if (eligible.length === 0) return [];
 
@@ -933,7 +933,7 @@ function strikesOf(quotes: readonly OptionQuote[]): number[] {
 /**
  * ATM implied volatility of ONE expiration at `spot` (used by the statistical Sigma levels):
  *  1. per strike, the mean of the call IV and the put IV (either alone when the other is missing); an IV counts only when
- *     it is finite and >= GAMMA_FLIP_MIN_IV (5%), which drops CBOE's failed-solve placeholders (see that constant)
+ *     it is usable (hasUsableIv), which drops the failed-solve placeholders of CBOE and Yahoo
  *  2. linear interpolation in strike between the nearest strike with an IV at or below spot and the nearest at or above it;
  *     spot outside the strikes with an IV takes the IV of the closest one
  * Null when no quote of `quotes` has a usable IV. The caller passes the quotes of a single expiration.
@@ -942,9 +942,9 @@ export function atmImpliedVol(quotes: readonly OptionQuote[], spot: number): num
     if (!Number.isFinite(spot)) return null;
     const byStrike = new Map<number, { sum: number; n: number }>();
     for (const q of quotes) {
-        if (typeof q.iv !== 'number' || !Number.isFinite(q.iv) || q.iv < GAMMA_FLIP_MIN_IV || !Number.isFinite(q.strike)) continue;
+        if (!hasUsableIv(q) || !Number.isFinite(q.strike)) continue;
         const e = byStrike.get(q.strike) ?? { sum: 0, n: 0 };
-        e.sum += q.iv;
+        e.sum += q.iv as number;
         e.n += 1;
         byStrike.set(q.strike, e);
     }
@@ -960,9 +960,12 @@ export function atmImpliedVol(quotes: readonly OptionQuote[], spot: number): num
     return (lo ?? hi)!.iv;
 }
 
-/** An IV the Gamma Flip sweep and the ATM IV accept: finite and at least GAMMA_FLIP_MIN_IV. */
-function hasUsableIv(q: Pick<OptionQuote, 'iv'>): boolean {
-    return typeof q.iv === 'number' && Number.isFinite(q.iv) && q.iv >= GAMMA_FLIP_MIN_IV;
+/**
+ * An IV the Gamma Flip sweep and the ATM IV accept: finite, at least GAMMA_FLIP_MIN_IV and not a failed solve of Yahoo
+ * (greeks.ts isPlaceholderIv: 0.0625, 0.125 and 0.25 pass the floor).
+ */
+function hasUsableIv(q: Pick<OptionQuote, 'iv' | 'bid' | 'ask'>): boolean {
+    return typeof q.iv === 'number' && Number.isFinite(q.iv) && q.iv >= GAMMA_FLIP_MIN_IV && !isPlaceholderIv(q);
 }
 
 /** Priced off its own futures curve (VIX, VXN): kept out of the sweep and of the IV repair. */
@@ -984,9 +987,10 @@ function isForwardPriced(q: Pick<OptionQuote, 'forward'>): boolean {
  *     strike nearest to spot, a single root at the money; a chain with no strike near spot can pick the wrong one of two
  *     roots out of the money, see impliedVolFromGamma)
  *  otherwise the quote stays as it is. Only the RETURNED copies change (`iv` replaced, `ivRepair` says how); the input
- * is never mutated and the provider gamma, used by every other level, is untouched. `now` is for tests.
+ * is never mutated and the provider gamma, used by every other level, is untouched. `now` is for tests. `usable` says which
+ * IVs are kept and read as neighbours: hasUsableIv for the levels; the model greeks (greeks.ts) also trust a real IV below 5%.
  */
-export function repairImpliedVols(quotes: readonly OptionQuote[], spot: number, now?: Date): OptionQuote[] {
+export function repairImpliedVols(quotes: readonly OptionQuote[], spot: number, now?: Date, usable: (q: OptionQuote) => boolean = hasUsableIv): OptionQuote[] {
     const out = quotes.slice();
     if (!Number.isFinite(spot) || spot <= 0) return out;
     const byExp = new Map<string, number[]>();
@@ -996,13 +1000,13 @@ export function repairImpliedVols(quotes: readonly OptionQuote[], spot: number, 
     });
     byExp.forEach((idx, expiration) => {
         const group = idx.map((i) => quotes[i]);
-        const broken = idx.filter((i) => !hasUsableIv(quotes[i]) && !isForwardPriced(quotes[i]) && Number.isFinite(quotes[i].strike));
+        const broken = idx.filter((i) => !usable(quotes[i]) && !isForwardPriced(quotes[i]) && Number.isFinite(quotes[i].strike));
         if (broken.length === 0) return;
         // usable IVs of this expiration, per side, ascending by strike, and by strike for the other-side lookup
         const valid: Record<'call' | 'put', Array<{ k: number; iv: number }>> = { call: [], put: [] };
         const atStrike: Record<'call' | 'put', Map<number, number>> = { call: new Map(), put: new Map() };
         for (const q of group) {
-            if (!hasUsableIv(q) || isForwardPriced(q) || !Number.isFinite(q.strike)) continue;
+            if (!usable(q) || isForwardPriced(q) || !Number.isFinite(q.strike)) continue;
             valid[q.side].push({ k: q.strike, iv: q.iv as number });
             atStrike[q.side].set(q.strike, q.iv as number);
         }
@@ -1066,21 +1070,73 @@ export const GAMMA_FLIP_MIN_IV_COVERAGE = 0.8;
  * Black-Scholes sweep of the Gamma Flip can see of the real gamma there. Pass the REPAIRED quotes. Futures-priced quotes
  * and quotes without a provider gamma or OI are left out; null when nothing is left (nothing to compare). Our own gate
  * (owner-approved 2026-10-25): below GAMMA_FLIP_MIN_IV_COVERAGE the flip would come from the few quotes the sweep sees.
+ * A quote left without a gamma because its IV is a failed solve (greeks.ts PLACEHOLDER_IV_REASON) has no |GEX| to count, so
+ * the share is multiplied by the share of the open interest there that is not lost this way: 0 when all of it is lost.
  */
 export function ivCoverageNearSpot(quotes: readonly OptionQuote[], spot: number): number | null {
     if (!Number.isFinite(spot) || spot <= 0) return null;
     const window = spot * GAMMA_FLIP_COVERAGE_WINDOW_PCT;
     let total = 0;
     let covered = 0;
+    let oiAll = 0;
+    let oiLost = 0;
     for (const q of quotes) {
         if (isForwardPriced(q) || !(Math.abs(q.strike - spot) <= window)) continue;
         const oi = finiteOr0(q.openInterest);
-        if (oi <= 0 || typeof q.gamma !== 'number' || !Number.isFinite(q.gamma)) continue;
+        if (oi <= 0) continue;
+        oiAll += oi;
+        if (lostToPlaceholderIv(q)) oiLost += oi;
+        if (typeof q.gamma !== 'number' || !Number.isFinite(q.gamma)) continue;
         const v = Math.abs(gexCall(q.gamma, oi, spot));
         total += v;
         if (hasUsableIv(q)) covered += v;
     }
-    return total > 0 ? covered / total : null;
+    if (total > 0) return (covered / total) * (1 - oiLost / oiAll);
+    return oiLost > 0 ? 0 : null;
+}
+
+/** No gamma because the IV is a failed solve that nothing could replace (greeks.ts enrichQuotesWithModelGreeks). */
+function lostToPlaceholderIv(q: Pick<OptionQuote, 'gamma' | 'greeksMissingReason'>): boolean {
+    return q.gamma == null && q.greeksMissingReason === PLACEHOLDER_IV_REASON;
+}
+
+/** Half-width of the window around spot, as a share of spot, where placeholderIvShare measures. Our own choice: most of the gamma is there. */
+export const PLACEHOLDER_IV_WINDOW_PCT = 0.1;
+
+/**
+ * Shares of the open interest within PLACEHOLDER_IV_WINDOW_PCT of spot whose provider IV is a failed solve (review G-1):
+ * `estimated` got a gamma from the IV of the neighbours, `missing` got none and is left out of the sums. Weighted by open
+ * interest, not by gamma, because the missing ones have no gamma to weigh. Futures-priced quotes are left out. Null when
+ * nothing there has an open interest.
+ */
+export function placeholderIvShare(quotes: readonly OptionQuote[], spot: number): PlaceholderIvShare | null {
+    if (!Number.isFinite(spot) || spot <= 0) return null;
+    let all = 0;
+    let estimated = 0;
+    let missing = 0;
+    for (const q of quotes) {
+        if (isForwardPriced(q) || !(Math.abs(q.strike - spot) <= spot * PLACEHOLDER_IV_WINDOW_PCT)) continue;
+        const oi = finiteOr0(q.openInterest);
+        if (oi <= 0) continue;
+        all += oi;
+        if (lostToPlaceholderIv(q)) missing += oi;
+        else if (q.gamma != null && q.greeksSource === 'black-scholes' && isPlaceholderIv(q)) estimated += oi;
+    }
+    return all > 0 ? { estimated: estimated / all, missing: missing / all } : null;
+}
+
+/**
+ * From this `missing` share of placeholderIvShare on, the tabs say that Net GEX and the walls can be wrong. Our own
+ * heuristic, no published source: failed solves were put into 231 good chains of the published files of 2026-12, and the
+ * sign of Net GEX came out wrong in 1-4% of the cases below 10% missing, in 8% at 10-15%, in 24% at 40-50% and in 37% above
+ * 70%. The `estimated` share alone is nearly harmless (at most 1.3%), so it does not count here.
+ */
+export const PLACEHOLDER_IV_WARN_MISSING = 0.1;
+
+/** The shares to warn about, null when too little of the open interest near spot is missing to matter. */
+export function placeholderIvWarning(levels: Pick<GexLevels, 'placeholderIv'> | null | undefined): PlaceholderIvShare | null {
+    const share = levels?.placeholderIv;
+    return share && share.missing >= PLACEHOLDER_IV_WARN_MISSING ? share : null;
 }
 
 /**
@@ -1157,6 +1213,7 @@ export function computeGexLevels(quotes: readonly OptionQuote[], spot: number, s
         gammaFlipNeg,
         gammaFlipIvCoverage,
         gammaFlipUnavailable,
+        placeholderIv: placeholderIvShare(quotes, spot),
         ...walls,
         ...findSumNetGexLevels(profile, spot),
         maxPain: computeMaxPain(quotes),

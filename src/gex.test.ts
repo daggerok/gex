@@ -35,6 +35,8 @@ import {
   BOARD_COLUMNS,
   expirationOiShares,
   ivCoverageNearSpot,
+  placeholderIvShare,
+  placeholderIvWarning,
   repairImpliedVols,
   GAMMA_FLIP_MIN_IV_COVERAGE,
   nearestGammaFlip,
@@ -43,7 +45,7 @@ import {
   gexPut,
   trimZeroBoundaries,
 } from './gex';
-import { blackScholesGamma, setValuationTime } from './greeks';
+import { blackScholesGamma, PLACEHOLDER_IV_REASON, setValuationTime } from './greeks';
 import { zonedTimeToMs } from './backtest/snapshot';
 import type { OptionQuote } from './types';
 
@@ -591,6 +593,7 @@ describe('computeGexLevels (7.7)', () => {
       gammaFlipNeg: null,
       gammaFlipIvCoverage: null,
       gammaFlipUnavailable: null,
+      placeholderIv: null,
       maxNetGex: null,
       minNetGex: null,
       netGexPlus: null,
@@ -1124,6 +1127,42 @@ describe('ivCoverageNearSpot', () => {
   test('null when nothing near spot has a provider gamma and OI', () => {
     expect(ivCoverageNearSpot([q(100, 0.2, null, 300), q(101, 0.2, 0.01, 0)], 100)).toBeNull();
     expect(ivCoverageNearSpot([], 100)).toBeNull();
+  });
+
+  test('open interest lost to a failed-solve IV lowers the share, 0 when all of it is lost', () => {
+    const lost = (strike: number, oi: number) => ({ ...q(strike, 0.062509375, null, oi), greeksMissingReason: PLACEHOLDER_IV_REASON });
+    // everything with a gamma is usable (1), 100 of 400 contracts are lost -> 0.75
+    expect(ivCoverageNearSpot([q(100, 0.2, 0.01, 300), lost(101, 100)], 100)).toBeCloseTo(0.75, 12);
+    expect(ivCoverageNearSpot([lost(100, 300), lost(101, 100)], 100)).toBe(0);
+  });
+});
+
+describe('placeholderIvShare and placeholderIvWarning (review G-1)', () => {
+  const exp = futureIsoDate(30);
+  const good = (strike: number, oi: number): OptionQuote => ({ ...bsQuote('call', strike, oi, 0.2, exp), gamma: 0.01 });
+  const estimated = (strike: number, oi: number): OptionQuote => ({ ...good(strike, oi), bid: 0, ask: 0, iv: 0.062509375, greeksSource: 'black-scholes' });
+  const missing = (strike: number, oi: number): OptionQuote => ({ ...estimated(strike, oi), gamma: null, greeksSource: null, greeksMissingReason: PLACEHOLDER_IV_REASON });
+
+  test('shares of the open interest within 10% of spot', () => {
+    // in the window (90..110): 600 good, 300 estimated, 100 missing; 80 and 120 are outside
+    const quotes = [good(100, 600), estimated(90, 300), missing(110, 100), missing(80, 5000), estimated(120, 5000)];
+    expect(placeholderIvShare(quotes, 100)).toEqual({ estimated: 0.3, missing: 0.1 });
+    expect(computeGexLevels(quotes, 100).placeholderIv).toEqual({ estimated: 0.3, missing: 0.1 });
+  });
+
+  test('a gamma of the provider is not an estimate, a good chain has zero shares, no open interest gives null', () => {
+    expect(placeholderIvShare([{ ...estimated(100, 100), greeksSource: 'cboe' }, good(101, 100)], 100)).toEqual({ estimated: 0, missing: 0 });
+    expect(placeholderIvShare([good(100, 0)], 100)).toBeNull();
+    expect(placeholderIvShare([good(100, 10)], 0)).toBeNull();
+  });
+
+  test('the warning starts at 10% missing, the estimated share alone never warns', () => {
+    const warn = (e: number, m: number) => placeholderIvWarning({ placeholderIv: { estimated: e, missing: m } });
+    expect(warn(0, 0.1)).toEqual({ estimated: 0, missing: 0.1 });
+    expect(warn(0, 0.099)).toBeNull();
+    expect(warn(0.95, 0.05)).toBeNull();
+    expect(placeholderIvWarning({ placeholderIv: null })).toBeNull();
+    expect(placeholderIvWarning(null)).toBeNull();
   });
 });
 
