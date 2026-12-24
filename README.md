@@ -47,6 +47,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 **Desk tab**
 - The Calls | Strike | Puts chain with bid, mid, ask, IV, volume, open interest and greeks
 - One section per selected expiration with sticky headers, collapse and expand all or one section
+- A date with two contracts per strike (SPX and SPXW, NDX and NDXP, RUT and RUTW) has a section for each, named in its header
 - The at-the-money row is highlighted and centered after a load
 - Scroll marks next to the scrollbar jump to each expiration, the at-the-money row and the peak rows
 - Columns per side are chosen in Settings, including higher-order greeks
@@ -131,6 +132,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 **Вкладка Desk**
 - Цепочка Calls | Strike | Puts с bid, mid, ask, IV, объёмом, открытым интересом и греками
 - Секция на каждую выбранную экспирацию с липкими заголовками, свернуть и развернуть все или одну
+- У даты с двумя контрактами на страйк (SPX и SPXW, NDX и NDXP, RUT и RUTW) своя секция на каждый, имя в заголовке
 - Строка at-the-money подсвечена и центрируется после загрузки
 - Метки у полосы прокрутки ведут к каждой экспирации, строке at-the-money и строкам с пиками
 - Колонки каждой стороны выбираются в Settings, включая греки высших порядков
