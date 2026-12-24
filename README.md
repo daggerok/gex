@@ -210,6 +210,20 @@ bun run build   # production build
 - Futures live mode by steps: `bun run tv:session` saves your TradingView session outside the repository, `bun run tv:check` tests it
 - Local cache from your TradingView session: `bun run data:run partial --tradingview` reads the default tickers and the futures /ES, /NQ, /YM and /RTY (every option value from TradingView, the daily candles from Yahoo) once: greeks, IV, bid, ask and the price from TradingView, open interest, volume and last from Yahoo, nothing from Cboe. The files go only to the gitignored `dist/` (each one names its `sources`), never to `api/`, a commit or the site, unless you add `--publish`. Run `bun run app` next to it and choose Settings -> Data source -> Advanced -> Source -> Always cache; an open page takes a newer file within 2 minutes. A ticker line says `updated` when its options or candles changed since the last round, else `unchanged` (only the time of the check is new). It stops with an error when TradingView is not signed in (`bun run tv:session`) and pauses for 15 minutes or more after a 429 or 403
 - Publish that data when you need it: `bun run data:run partial --tradingview --publish` commits and pushes the tickers of the round to this public repository, folds the data commits and deploys the site. It runs on your machine only, never on GitHub Actions. Nothing is deleted: every other ticker keeps its files, and a ticker of the round keeps the later expirations the round did not read. A run without `--tradingview` never asks for or changes the futures, and changes only the tickers it is asked for. For an hour after the last round GitHub's own refreshes leave the published tickers alone (`api/tradingview.json`), then Cboe and Yahoo take over again. Own tickers: `DEFAULT_TICKERS="TSLA PLTR"` (only these) or `TICKERS="TSLA PLTR"` (on top of the default list)
+- All four index families with their ETFs and futures, published in one round (the Dow index options are `DJX`, `DJI` has none):
+
+  | Family | Index | ETF | Future |
+  |---|---|---|---|
+  | S&P 500 | `SPX` | `SPY` | `/ES` |
+  | Nasdaq 100 | `NDX` | `QQQ` | `/NQ` |
+  | Dow Jones | `DJX` | `DIA` | `/YM` |
+  | Russell 2000 | `RUT` | `IWM` | `/RTY` |
+
+  ```bash
+  DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" bun run data:run partial --tradingview --publish
+  ```
+
+  To repeat it round after round until Ctrl+C, from the workspace folder that holds this clone: `DEFAULT_TICKERS="SPX SPY NDX QQQ /ES /NQ /YM DIA DJX /RTY IWM RUT" ./scripts/update-data.sh gex --watch --tradingview --publish`
 - Before a PR: `bun test`, `bun run test:e2e`, `bun run build` pass, `api/` has no changes you did not mean, every UI string has `en` and `ru` in `src/i18n.tsx`
 - The data workflow and the local runner can squash data commits at the tip of `main`: start work with `git fetch origin && git switch -c <branch> origin/main`
 
