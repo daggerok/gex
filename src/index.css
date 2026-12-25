@@ -671,3 +671,38 @@ body {
 .dark .gex-level-halo {
     stroke: #172033;
 }
+
+/* Scroll edge fade (src/scroll-fade.ts, workspace pattern scroll-edge-fade, owner 2026-12-25): content fades out where it
+ * scrolls under a still edge. A box that scrolls is masked itself; the parts stuck in it (--stuck-head) and its own
+ * scrollbars (--stuck-foot, --bar-w) stay sharp. No border or background on the box: they would fade too. */
+@property --fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --stuck-head { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --stuck-foot { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --bar-w { syntax: '<length>'; inherits: false; initial-value: 0px; }
+[data-scroll-fade] { transition: --fade-top .25s ease-out, --fade-bottom .25s ease-out; }
+[data-scroll-fade][data-under] { --fade-top: 1rem; }
+[data-scroll-fade][data-more] { --fade-bottom: 1rem; }
+[data-scroll-fade][data-under],
+[data-scroll-fade][data-more] {
+    --fade-mask: linear-gradient(to bottom, #000 var(--stuck-head), transparent var(--stuck-head), #000 calc(var(--stuck-head) + var(--fade-top)), #000 calc(100% - var(--stuck-foot) - var(--fade-bottom)), transparent calc(100% - var(--stuck-foot)), #000 calc(100% - var(--stuck-foot))), linear-gradient(#000, #000) right / var(--bar-w) 100% no-repeat;
+    -webkit-mask: var(--fade-mask);
+    mask: var(--fade-mask);
+}
+/* The page itself (GEX and Chart on a phone) scrolls under the sticky top bar: a strip of the page colour hangs below it */
+[data-page-fade]::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 1rem;
+    pointer-events: none;
+    background: linear-gradient(to bottom, color-mix(in srgb, var(--od-bg) 85%, transparent), transparent);
+    opacity: 0;
+    transition: opacity .25s ease-out;
+}
+[data-page-fade][data-under]::after { opacity: 1; }
+@media (max-height: 519px) { [data-page-fade]::after { display: none; } }
+@media (prefers-reduced-motion: reduce) { [data-scroll-fade], [data-page-fade]::after { transition: none; } }

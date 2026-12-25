@@ -17,6 +17,7 @@ import { accentOf } from '../theme';
 import type { ColorThemeId, DeskColumnSettings, OptionQuote, SideColumnSettings } from '../types';
 import { fmt, fmtGreek, fmtInt, fmtPct, fmtSignedCompact } from '../utils';
 import { BOARD_COLUMN_LABEL_KEY, boardColumns } from '../views/BoardView';
+import { watchScrollFade } from '../scroll-fade';
 
 // ============================================================================
 // OPTION CHAIN TABLE
@@ -381,6 +382,7 @@ export const ChainTable: React.FC<{
     // row element, so we can scroll the current strike to the VERTICAL CENTER
     // of the desk on load and whenever a section is (re)expanded.
     const scrollRef = useRef<HTMLDivElement | null>(null);
+    useEffect(() => watchScrollFade(scrollRef.current), []);
     const atmRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     // barRefs holds each section's sticky expiration bar (a real, measurable box;
     // the .od-sec wrapper is display:contents so it has none). Used both for
@@ -684,7 +686,9 @@ export const ChainTable: React.FC<{
                 anchored in both the short- and tall-content cases. */}
             {/* the card and, as an absolute overlay in the gutter right of it, the scroll marks strip (layout unchanged) */}
             <div className="od-scroll-wrap relative flex flex-1 min-h-0 flex-col">
-            <div ref={scrollRef} className="table-container @container w-full flex-1 min-h-0 overflow-auto rounded-xl border border-slate-200 dark:border-slate-800" data-desk-scroll>
+            {/* the border is on this wrapper: the scroll box is masked at its edges (scroll-fade.ts), a border on it would fade too */}
+            <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
+            <div ref={scrollRef} className="table-container @container w-full flex-1 min-h-0 overflow-auto" data-desk-scroll>
                 <div className="od-desk" style={{ minWidth: odMinWidth }}>
                     {sections.map((s, i) => (
                         <ExpirationSection
@@ -703,6 +707,7 @@ export const ChainTable: React.FC<{
                         />
                     ))}
                 </div>
+            </div>
             </div>
             <ScrollMarks scrollRef={scrollRef} rows={markRows} colors={markColors} onPick={pickMark} describe={describeMark} label={t('desk.marks.label')} markedOnly />
             </div>

@@ -46,6 +46,7 @@ import { opexDate, opexSideLabel, opexSideText } from '../opex-view';
 import { accentOf, useDarkClass } from '../theme';
 import type { DataProvider, GexLevels, GexPoint, OptionQuote, Settings } from '../types';
 import { fmt, fmtCompact, fmtInt, fmtSignedCompact } from '../utils';
+import { watchScrollFade } from '../scroll-fade';
 
 // ============================================================================
 // GEX VIEW (Tab 2) - plan section 8.1 (`agentic-workspace docs/repos/gex/spec-gex-app.md`). A pure consumer of chain data App already holds: it never
@@ -1434,6 +1435,7 @@ export const GexView: React.FC<GexViewProps> = ({
     const levelRows = levelTableRows(keyLevels, profile);
     const valuesShown = levelRows.some((r) => r.point);
     const sync = useLevelsValuesSync(valuesShown, valuesOpen);
+    useEffect(() => watchScrollFade(sync.aside.current), [sync.aside]);
 
     // Cursor table rows: the profile row of the strike under the mouse (or the tapped one on a touch screen),
     // empty while there is none. A ratio with no call side on a real strike still shows the dash.
@@ -1536,10 +1538,10 @@ export const GexView: React.FC<GexViewProps> = ({
                         cursor, the sidebar changed size every time the pointer crossed the strike axis and Levels jumped. */}
                     {(
                         <section className="order-3 col-span-2 flex min-h-[9.5rem] flex-col overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 lg:order-none lg:col-auto lg:flex-1">
-                            <h3 className={'px-3 py-1.5 text-center ' + HEADING_CLASS}>{tr('gex.sidebar.cursor')}</h3>
+                            <h3 className={'border-b border-slate-200 dark:border-slate-700 px-3 py-1.5 text-center ' + HEADING_CLASS}>{tr('gex.sidebar.cursor')}</h3>
                             {/* The rows keep the common height and start at the top, the card takes the space above Metrics and
                                 Levels, and when that space is smaller than the rows the list scrolls instead of growing the page */}
-                            <div data-cursor-list className="themed-scroll flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-slate-200 dark:border-slate-700 px-3 py-1">
+                            <div ref={watchScrollFade} data-cursor-list className="themed-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-1">
                                 {cursorRows.map((r) => (
                                     <div key={r.label} className={`flex ${SIDEBAR_ROW_H} shrink-0 items-center justify-between gap-3 text-sm`}>
                                         <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">

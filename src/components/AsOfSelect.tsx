@@ -6,6 +6,7 @@ import { ICON_SIZE, IconButton } from './IconButton';
 import { useEffect, useRef, useState } from 'react';
 import type { HistoryEntry } from '../backtest/entries';
 import { useI18n } from '../i18n';
+import { watchScrollFade } from '../scroll-fade';
 
 // ============================================================================
 // "AS OF" SELECTOR - one control in the top bar for all three tabs
@@ -71,7 +72,8 @@ export const AsOfSelect: React.FC<{
                         <span className="font-semibold">{!active ? '✓ ' : ''}{t('bt.live')}</span>
                         <span className="text-slate-500 dark:text-slate-400">{t('bt.liveHint')}</span>
                     </button>
-                    <div className="max-h-64 overflow-auto border-y border-slate-200 dark:border-slate-700">
+                    <div className="border-y border-slate-200 dark:border-slate-700">
+                    <div ref={watchScrollFade} className="max-h-64 overflow-auto">
                         {entries.length === 0 && <div className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">{t('bt.noSnapshots')}</div>}
                         {entries.map((e) => (
                             <button key={e.id} type="button" role="option" aria-selected={e.id === activeId} data-asof-option={e.id} onClick={() => { setOpen(false); onSelect(e.id); }} className={item}>
@@ -82,6 +84,7 @@ export const AsOfSelect: React.FC<{
                                 </span>
                             </button>
                         ))}
+                    </div>
                     </div>
                     <button type="button" onClick={() => { setOpen(false); fileRef.current?.click(); }} className={item}>{t('bt.import')}</button>
                     <button type="button" onClick={() => { setOpen(false); onCreateBackup(); }} className={item}>{t('bt.createBackup')}</button>
