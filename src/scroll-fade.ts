@@ -13,12 +13,17 @@ export function scrollFadeEdges(top: number, view: number, full: number): { unde
     return { under: top > 1, more: full - view - top > 1 };
 }
 
-/** A sticky part of the box: where it is, and the `top` it sticks at (both from the top of the box). */
-export interface StuckPart { top: number; bottom: number; at: number }
+/** A sticky part of the box: where it is, and the `top` it sticks at (both from the top of the box). `bar`: an expiration bar, it slides OVER the pile. */
+export interface StuckPart { top: number; bottom: number; at: number; bar?: boolean }
+
+/** How far below the still edge the fade reaches, px (1rem in index.css). */
+const REACH = 16;
 
 /** The height taken by the parts that are really stuck right now: the table head, or the pile of expiration bars of the Desk. */
 export function stuckHeight(parts: StuckPart[]): number {
-    return parts.reduce((max, p) => (Math.abs(p.top - p.at) < 1.5 ? Math.max(max, p.bottom) : max), 0);
+    const pile = parts.reduce((max, p) => (Math.abs(p.top - p.at) < 1.5 ? Math.max(max, p.bottom) : max), 0);
+    // the bar of the next section on its way into the pile lies over it: it stays sharp, the fade starts after it
+    return parts.reduce((max, p) => (p.bar && pile > 0 && p.top < pile + REACH ? Math.max(max, p.bottom) : max), pile);
 }
 
 const STICKY_PARTS = ':scope > table > thead, .od-bar, .od-sub.sticky';
@@ -29,7 +34,7 @@ function stuckParts(box: HTMLElement): StuckPart[] {
         const style = getComputedStyle(el);
         if (style.position !== 'sticky') return [];
         const r = el.getBoundingClientRect();
-        return [{ top: r.top - zero, bottom: r.bottom - zero, at: parseFloat(style.top) || 0 }];
+        return [{ top: r.top - zero, bottom: r.bottom - zero, at: parseFloat(style.top) || 0, bar: el.classList.contains('od-bar') }];
     });
 }
 

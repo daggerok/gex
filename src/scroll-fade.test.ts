@@ -29,6 +29,12 @@ describe('stuckHeight', () => {
             { top: 420, bottom: 450, at: 60 },
         ])).toBe(116);
     });
+    test('the next bar stays sharp while it slides over the pile, one further below does not count', () => {
+        const pile = [{ top: 0, bottom: 30, at: 0, bar: true }, { top: 30, bottom: 58, at: 30 }, { top: 58, bottom: 86, at: 58 }];
+        expect(stuckHeight([...pile, { top: 75, bottom: 105, at: 30, bar: true }])).toBe(105);
+        expect(stuckHeight([...pile, { top: 95, bottom: 125, at: 30, bar: true }])).toBe(125);
+        expect(stuckHeight([...pile, { top: 103, bottom: 133, at: 30, bar: true }])).toBe(86);
+    });
     test('nothing is stuck', () => {
         expect(stuckHeight([])).toBe(0);
         expect(stuckHeight([{ top: 200, bottom: 230, at: 0 }])).toBe(0);
