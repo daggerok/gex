@@ -3,6 +3,7 @@ import * as React from 'react';
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { trapIndex } from '../focus-trap';
+import { watchScrollFade } from '../scroll-fade';
 
 // what Tab can reach inside the card: no disabled controls, no tabindex -1, nothing hidden
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]';
@@ -61,7 +62,7 @@ export const Modal: React.FC<{
                     {tools && <div className="order-3 w-full sm:order-2 sm:ml-auto sm:w-auto" data-modal-tools>{tools}</div>}
                     <button type="button" onClick={onClose} aria-label={closeLabel} className="order-2 rounded-md px-2 py-0.5 text-lg leading-none text-slate-500 hover:bg-slate-100 sm:order-3 dark:text-slate-400 dark:hover:bg-slate-800">×</button>
                 </div>
-                <div className="min-h-0 flex-1 overflow-auto px-4 py-3 themed-scroll">{children}</div>
+                <div ref={watchScrollFade} className="min-h-0 flex-1 overflow-auto px-4 py-3 themed-scroll">{children}</div>
             </div>
         </div>,
         document.body,

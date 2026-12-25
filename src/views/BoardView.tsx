@@ -20,6 +20,7 @@ import { useDarkClass } from '../theme';
 import type { GexLevels, Settings } from '../types';
 import { useCustomLevels } from '../use-custom-levels';
 import { fmt, fmtCompact, fmtInt, fmtSignedCompact } from '../utils';
+import { watchScrollFade } from '../scroll-fade';
 
 // ============================================================================
 // BOARD TAB (owner 2026-10-25) - one row per strike of the selected expirations: Net GEX, Abs GEX, notional delta, OI and
@@ -133,6 +134,7 @@ export const BoardView: React.FC<{
     const [customLevels] = useCustomLevels(symbol);
     const columns = React.useMemo(() => boardColumns(metrics, netView).map((k) => ALL_COLUMNS[k]), [metrics, netView]);
     const scrollRef = useRef<HTMLDivElement>(null);
+    useEffect(() => watchScrollFade(scrollRef.current), []);
     const headRef = useRef<HTMLTableSectionElement>(null);
     const atmRef = useRef<HTMLTableRowElement>(null);
     const peakSets = React.useMemo(() => {
@@ -194,9 +196,11 @@ export const BoardView: React.FC<{
             <ToolbarRow metrics={metrics} setMetrics={setMetrics} levels={levels} symbol={symbol} colorTheme={colorTheme} spotEstimated={spotEstimated} />
             {/* the card and, as an absolute overlay in the gutter right of it, the scroll marks strip (layout unchanged) */}
             <div className="relative flex flex-1 min-h-0 flex-col">
+                {/* the border is on this wrapper: the scroll box is masked at its edges (scroll-fade.ts), a border on it would fade too */}
+                <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
                 <div
                     ref={scrollRef}
-                    className="themed-scroll flex-1 min-h-0 overflow-auto rounded-xl border border-slate-200 dark:border-slate-800"
+                    className="themed-scroll flex-1 min-h-0 overflow-auto"
                     style={{ ['--od-atm' as string]: atmColor }}
                     data-board-scroll
                 >
@@ -279,6 +283,7 @@ export const BoardView: React.FC<{
                             </tbody>
                         </table>
                     )}
+                </div>
                 </div>
                 {hasRows && <ScrollMarks scrollRef={scrollRef} rows={markRows} colors={markColors} onPick={pickRow} describe={describeMark} label={tr('board.marks.label')} markedOnly />}
             </div>

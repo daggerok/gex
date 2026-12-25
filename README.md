@@ -104,6 +104,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - Settings: data source, Desk columns, backtest data, clearing the cached data and settings (your own levels stay)
 - A Guide opens from the top bar with a search over every level, metric and column
 - Full screen for a chart with the F key or its button, pinch zoom and long press on touch screens
+- Content fades out softly where the Desk, the Board, the sidebar and the windows scroll under a still edge
 - Everything you choose is remembered in the browser only
 
 **Data and automation**
@@ -299,6 +300,7 @@ To change what is printed or how a round works: `scripts/tv/stocks.ts` (ticker l
 - Settings: источник данных, колонки Desk, данные бэктеста, очистка кэша данных и настроек (свои уровни остаются)
 - Гайд открывается из верхней панели с поиском по каждому уровню, метрике и колонке
 - Полный экран графика клавишей F или кнопкой, масштаб щипком и долгое нажатие на сенсорных экранах
+- Содержимое мягко исчезает там, где Desk, Board, боковая панель и окна прокручиваются под неподвижный край
 - Всё, что ты выбрал, запоминается только в браузере
 
 **Данные и автоматизация**

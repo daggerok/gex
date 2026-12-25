@@ -3,6 +3,7 @@ import * as React from 'react';
 import { useMemo, useRef, useState } from 'react';
 import type { HistoryEntry } from '../backtest/entries';
 import { useI18n } from '../i18n';
+import { watchScrollFade } from '../scroll-fade';
 import { Icon } from './Icon';
 import { ICON_SIZE, IconButton } from './IconButton';
 import { Modal } from './Modal';
@@ -48,7 +49,7 @@ export const BacktestManager: React.FC<{
                         <input type="checkbox" checked={all} onChange={() => setPicked(all ? new Set() : new Set(entries.map((e) => e.id)))} />
                         {t('bt.manager.selectAll')}
                     </label>
-                    <div className="max-h-72 overflow-auto">
+                    <div ref={watchScrollFade} className="max-h-72 overflow-auto">
                         {entries.map((e) => (
                             <label key={e.id} className="flex items-center gap-3 border-b border-slate-100 px-3 py-1.5 text-xs last:border-0 dark:border-slate-800">
                                 <input type="checkbox" checked={picked.has(e.id)} onChange={() => toggle(e.id)} data-backtest-row={e.id} />
