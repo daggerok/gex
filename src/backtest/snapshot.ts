@@ -6,6 +6,8 @@
 // Pure, no Node and no browser APIs. See agentic-workspace docs/repos/gex/spec-backtest.md.
 // ============================================================================
 
+import { marketCloseHour } from '../market-holidays';
+
 export const MARKET_TZ = 'America/New_York';
 
 const TICKER_NAME = /^[A-Z0-9][A-Z0-9._-]{0,15}$/;
@@ -20,17 +22,15 @@ export const isSnapshotId = (id: string): boolean => ID_RE.test(id);
 /** The calendar date (`YYYY-MM-DD`) of a snapshot id: the day the app cuts the chart at. */
 export const snapshotDate = (id: string): string => id.slice(0, 10);
 
-/** Hour (market time) a day snapshot `YYYY-MM-DD` is valued at: the 16:00 close, the archive holds the last state of the day. */
-export const SNAPSHOT_CLOSE_HOUR = 16;
-
 /**
  * The moment (ms since the epoch) the greeks of a snapshot are valued at (GEX-M1): a backup `YYYY-MM-DD-HH-mm` at its own
- * minute in market time, a day archive `YYYY-MM-DD` at the 16:00 close of that day. Null for anything that is not an id.
+ * minute in market time, a day archive `YYYY-MM-DD` at the close of that day (marketCloseHour: 16:00, 13:00 on an
+ * early-close day), the archive holds the last state of the day. Null for anything that is not an id.
  */
 export function snapshotValuationTime(id: string, tz: string = MARKET_TZ): number | null {
     if (!isSnapshotId(id)) return null;
     const [y, m, d] = id.slice(0, 10).split('-').map(Number);
-    const hour = id.length > 10 ? Number(id.slice(11, 13)) : SNAPSHOT_CLOSE_HOUR;
+    const hour = id.length > 10 ? Number(id.slice(11, 13)) : marketCloseHour(id);
     const minute = id.length > 10 ? Number(id.slice(14, 16)) : 0;
     return zonedTimeToMs(y, m, d, hour, minute, tz);
 }

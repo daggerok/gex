@@ -33,7 +33,7 @@ import {
   withoutExpiredQuotes,
   yearsToExpiration,
 } from './greeks';
-import { marketDate, zonedTimeToMs } from './backtest/snapshot';
+import { marketDate, snapshotValuationTime, zonedTimeToMs } from './backtest/snapshot';
 import type { ChainResult, OptionQuote } from './types';
 import { black76Price } from './vix-pricing';
 
@@ -541,6 +541,23 @@ describe('yearsToExpiration: real time to the 16:00 New York settlement', () => 
     expect(yearsToExpiration('2026-10-23', new Date(Date.UTC(2026, 9, 23, 19, 45))) as number).toBeCloseTo(0.25 * HOUR, 12);
     // 2026-10-23 03:00 UTC is 2026-10-22 23:00 in New York: 17 hours to the 16:00 settlement of the 23rd
     expect(yearsToExpiration('2026-10-23', new Date(Date.UTC(2026, 9, 23, 3))) as number).toBeCloseTo(17 * HOUR, 12);
+  });
+
+  test('early-close day (2026-12-24) settles at 13:00, not 16:00', () => {
+    const hours = (now: Date) => yearsToExpiration('2026-12-24', now)! * 365 * 24;
+    expect(hours(ny(2026, 12, 24, 12))).toBeCloseTo(1, 9);
+    expect(yearsToExpiration('2026-12-24', ny(2026, 12, 24, 13, 30))).toBeNull();
+    expect(isExpired('2026-12-24', ny(2026, 12, 24, 13, 0))).toBe(false);
+    expect(isExpired('2026-12-24', ny(2026, 12, 24, 13, 30))).toBe(true);
+    // an ordinary day keeps 16:00
+    expect(yearsToExpiration('2026-12-23', ny(2026, 12, 23, 12))! * 365 * 24).toBeCloseTo(4, 9);
+    expect(isExpired('2026-12-23', ny(2026, 12, 23, 13, 30))).toBe(false);
+  });
+
+  test('a day archive of an early-close day is valued at 13:00', () => {
+    expect(snapshotValuationTime('2026-12-24')).toBe(zonedTimeToMs(2026, 12, 24, 13, 0));
+    expect(snapshotValuationTime('2026-12-23')).toBe(zonedTimeToMs(2026, 12, 23, 16, 0));
+    expect(snapshotValuationTime('2026-12-24-15-00')).toBe(zonedTimeToMs(2026, 12, 24, 15, 0));
   });
 
   test('across the autumn daylight saving switch a week is 7 days and 1 hour (16:00 EDT -> 16:00 EST)', () => {

@@ -99,6 +99,9 @@ describe('OPEX days of the candles', () => {
         expect(lastBarComplete(bars, zonedTimeToMs(2026, 12, 18, 15, 59))).toBe(false);
         expect(lastBarComplete(bars, zonedTimeToMs(2026, 12, 18, 16, 0))).toBe(true);
         expect(lastBarComplete([], LATER)).toBe(false);
+        const early = [{ ...bars[bars.length - 1], time: Date.parse('2026-12-24T00:00:00Z') / 1000 }];
+        expect(lastBarComplete(early, zonedTimeToMs(2026, 12, 24, 12, 59))).toBe(false);
+        expect(lastBarComplete(early, zonedTimeToMs(2026, 12, 24, 13, 0))).toBe(true);
     });
 });
 
