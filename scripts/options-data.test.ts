@@ -1,7 +1,8 @@
 /// <reference types="bun" />
 /// <reference types="node" />
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -23,6 +24,7 @@ import {
   outputConfigEntries,
   outputDoneLine,
   outputTickerLine,
+  runFailed,
   runPool,
   type PoolResult,
   type ChartFile,
@@ -898,14 +900,14 @@ describe('fetchTicker fails on HTTP errors instead of writing a partial chain (G
   const unauthorized = { finance: { result: null, error: { code: 'Unauthorized', description: 'Invalid Crumb' } } };
 
   /** Yahoo, Cboe and the crumb mocked; `perDate(unix)` answers the per-expiration requests, `base` the first options request. */
-  function mockChain(o: { perDate?: (date: number) => { status: number; body: unknown }; base?: (url: string) => { status: number; body: unknown }; crumb?: { status: number; body: string } }): string[] {
+  function mockChain(o: { perDate?: (date: number) => { status: number; body: unknown }; base?: (url: string) => { status: number; body: unknown }; crumb?: { status: number; body: string }; candles?: { status: number; body: string } }): string[] {
     const seen: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith('https://fc.yahoo.com')) return new Response('', { status: 404, headers: { 'set-cookie': 'A3=x; Path=/' } });
       if (url.includes('getcrumb')) return new Response(o.crumb?.body ?? 'CRUMB', { status: o.crumb?.status ?? 200 });
       if (url.includes('cdn.cboe.com')) return new Response('', { status: 404 });
-      if (url.includes('/v8/finance/chart/')) return new Response(JSON.stringify({ chart: { result: [{ indicators: { quote: [{ close: [100] }] } }] } }));
+      if (url.includes('/v8/finance/chart/')) return new Response(o.candles?.body ?? JSON.stringify({ chart: { result: [{ timestamp: [D1], indicators: { quote: [{ open: [99], high: [99], low: [99], close: [99], volume: [1] }] } }] } }), { status: o.candles?.status ?? 200 });
       seen.push(url);
       const date = /[?&]date=(\d+)/.exec(url);
       const r = date ? (o.perDate ?? ((d: number) => ({ status: 200, body: chain(d) })))(Number(date[1])) : (o.base ?? (() => ({ status: 200, body: chain(D1) })))(url);
@@ -919,6 +921,22 @@ describe('fetchTicker fails on HTTP errors instead of writing a partial chain (G
     const p = await fetchTicker('SPY');
     expect(p?.expirations).toEqual(['2026-10-08', '2026-10-09', '2026-10-10']);
     expect(p?.quotes.length).toBe(6);
+  });
+
+  test('the spot is the candle close; a failed candle request takes the price of the options answer instead of null (G-6)', async () => {
+    mockChain({});
+    expect((await fetchTicker('SPY'))?.underlyingPrice).toBe(99);
+    for (const candles of [{ status: 502, body: '<html>bad gateway</html>' }, { status: 429, body: 'Too Many Requests' }, { status: 200, body: '{"chart":{"result":null}}' }]) {
+      resetYahooSession();
+      mockChain({ candles });
+      expect((await fetchTicker('SPY'))?.underlyingPrice).toBe(100);
+    }
+  });
+
+  test('no candle and no usable price in the options answer: the spot stays null, never 0', async () => {
+    const noPrice = (d: number) => { const c = chain(d); c.optionChain.result[0].quote.regularMarketPrice = 0; return { status: 200, body: c }; };
+    mockChain({ base: () => noPrice(D1), perDate: noPrice, candles: { status: 502, body: '' } });
+    expect((await fetchTicker('SPY'))?.underlyingPrice).toBeNull();
   });
 
   test('a 429 on the 2nd date fails the ticker (it was written with the 2nd date listed but no quotes for it)', async () => {
@@ -968,6 +986,59 @@ describe('fetchTicker fails on HTTP errors instead of writing a partial chain (G
     await fetchTicker('SPY');
     expect(seen.length).toBeGreaterThan(0);
     for (const u of seen) expect(u).not.toContain('crumb=');
+  });
+});
+
+describe('exit code of a run (G-7)', () => {
+  const counts = { new: 0, updated: 0, unchanged: 0, 'no-options': 0, failed: 0 };
+  test('failed only when nothing was written and something failed', () => {
+    expect(runFailed({ ...counts, failed: 3 })).toBe(true);
+    expect(runFailed({ ...counts, failed: 3, 'no-options': 1 })).toBe(true);
+    expect(runFailed(counts)).toBe(false); // everything fresh
+    expect(runFailed({ ...counts, 'no-options': 2 })).toBe(false);
+    for (const written of ['new', 'updated', 'unchanged'] as const) expect(runFailed({ ...counts, failed: 3, [written]: 1 })).toBe(false);
+  });
+
+  // the whole script in a copy of scripts/ and src/ (it writes into api/ next to itself), the network replaced by a preload
+  const dir = mkdtempSync(join(tmpdir(), 'gex-exit-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  cpSync(join(root, 'scripts'), join(dir, 'scripts'), { recursive: true });
+  cpSync(join(root, 'src'), join(dir, 'src'), { recursive: true });
+  const file = join(dir, 'api', 'options', 'SPY.json');
+  writeFileSync(join(dir, 'fake-net.ts'), `
+    const exp = Math.floor(Date.UTC(new Date().getUTCFullYear() + 1, 0, 15) / 1000);
+    const row = { contractSymbol: 'X', strike: 100, lastPrice: 1, bid: 1, ask: 1.1, volume: 1, openInterest: 1, impliedVolatility: 0.2 };
+    const chain = { optionChain: { result: [{ expirationDates: [exp], quote: { regularMarketPrice: 201.5 }, options: [{ calls: [row], puts: [row] }] }] } };
+    globalThis.fetch = (async (input) => {
+      const url = String(input);
+      if (url.includes('getcrumb')) return new Response('CRUMB');
+      if (url.includes('fc.yahoo.com')) return new Response('', { headers: { 'set-cookie': 'A3=x; Path=/' } });
+      if (process.env.FAKE_NET === '429') return new Response('Too Many Requests', { status: 429 });
+      if (url.includes('/v7/finance/options/')) return Response.json(chain);
+      return new Response('', { status: 502 });
+    }) as typeof fetch;
+  `);
+  const run = (net: string) => spawnSync('bun', ['--preload', join(dir, 'fake-net.ts'), join(dir, 'scripts', 'options-data.ts')], {
+    env: { ...process.env, FAKE_NET: net, DEFAULT_TICKERS: 'SPY', TICKERS: '', EXPIRATION_RULE: '0', CBOE_GREEKS: '0', CHART_CACHE: '0', HISTORY: '0', DRY_RUN: '0', REQUEST_SLEEP: '0', GITHUB_STEP_SUMMARY: '' },
+    encoding: 'utf8',
+  });
+
+  test('429 on everything: exit code 1; the chain without candles: exit code 0 and the price is written', () => {
+    const blocked = run('429');
+    expect(blocked.stdout).toContain('failed=1');
+    expect(blocked.stderr).toContain('no ticker was written');
+    expect(blocked.status).toBe(1);
+    expect(existsSync(file)).toBe(false);
+    const ok = run('no-candles');
+    expect(ok.status).toBe(0);
+    expect(JSON.parse(readFileSync(file, 'utf8')).underlyingPrice).toBe(201.5);
+  }, 60_000);
+
+  test('the partial workflow deploys only a site that this run uploaded', () => {
+    const yml = readFileSync(join(root, '.github/workflows/update-partial-data.yml'), 'utf8');
+    expect(yml).toContain("site: ${{ steps.site.outcome == 'success' }}");
+    expect(yml).toMatch(/- name: Upload the site\n\s+id: site\n/);
+    expect(yml).toContain("if: ${{ !cancelled() && needs.update.outputs.site == 'true' }}");
   });
 });
 
