@@ -1,9 +1,10 @@
 /// <reference lib="esnext" />
 import type { ChainResult, DataProvider, OptionQuote, ProviderContext } from '../types';
+import { asOfSnapshotId } from '../providers/asof';
 import { getBulk, loadExpiration, loadMeta } from '../providers/loader';
 import { customLevelsFileText, type CustomLevel } from '../custom-levels';
 import { buildBackupZip, chainToCacheFile, type BackupFile } from './backup';
-import { nextBackupId } from './snapshot';
+import { backupIdOfSnapshot, nextBackupId, snapshotValuationTime } from './snapshot';
 
 // ============================================================================
 // BACKUP MAKER - collects the chains of the chosen tickers from the provider in
@@ -41,6 +42,10 @@ export interface BackupOutcome {
  * Makes a backup. `symbols` null = all the provider lists. Chains are loaded a few at a time, a ticker that fails is
  * reported and left out (the others still make the backup), the whole run can be aborted with `signal`. `taken` are the ids
  * that already exist (stored and on the site), so a new backup never overwrites one.
+ *
+ * The id is the moment the levels on the screen are valued at, because the app values an opened backup at its id: now for
+ * a live provider and for the CACHE files (also old ones: the app shows them valued now, each file keeps its own date), the
+ * snapshot's own moment for an open snapshot (review G-13).
  */
 export async function makeBackup(opts: {
     provider: DataProvider;
@@ -55,7 +60,9 @@ export async function makeBackup(opts: {
     signal?: AbortSignal;
     onProgress?: (p: BackupProgress) => void;
 }): Promise<BackupOutcome> {
-    const now = opts.now ?? new Date();
+    const source = asOfSnapshotId(opts.provider.id);
+    const valued = source === null ? null : snapshotValuationTime(source);
+    const now = valued === null ? opts.now ?? new Date() : new Date(valued);
     const symbols = opts.symbols ? [...opts.symbols] : opts.provider.listTickers ? await opts.provider.listTickers(opts.ctx) : [];
     if (!symbols.length) throw new Error('nothing to back up: no tickers');
     const files: BackupFile[] = [];
@@ -79,7 +86,7 @@ export async function makeBackup(opts: {
     await Promise.all(Array.from({ length: Math.max(1, Math.min(opts.concurrency ?? 4, symbols.length)) }, worker));
     if (opts.signal?.aborted) throw new DOMException('backup cancelled', 'AbortError');
     if (!files.length) throw new Error(`no ticker could be loaded: ${failed.map((f) => `${f.symbol} (${f.reason})`).join('; ')}`);
-    const id = nextBackupId(now, opts.taken);
+    const id = source === null ? nextBackupId(now, opts.taken) : backupIdOfSnapshot(source, opts.taken);
     const tickers = files.map((f) => f.symbol).sort();
     const bytes = await buildBackupZip(id, files, opts.customLevels ? customLevelsFileText(typeof opts.customLevels === 'function' ? opts.customLevels(tickers) : opts.customLevels, tickers) : null);
     return { id, bytes, tickers, failed };

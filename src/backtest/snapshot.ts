@@ -72,6 +72,31 @@ export function nextBackupId(now: Date, taken: ReadonlySet<string>, tz: string =
     throw new Error('could not find a free backup id');
 }
 
+/**
+ * The part of a market day in which the same options are alive: they expire right AFTER 9:30 (AM-settled) and right AFTER
+ * the close (greeks.ts yearsToExpiration), so 16:00 and 16:01 are different parts.
+ */
+function dayPart(id: string): string {
+    const minute = Number(id.slice(11, 13)) * 60 + Number(id.slice(14, 16));
+    return `${snapshotDate(id)} ${minute > 9 * 60 + 30} ${minute > marketCloseHour(snapshotDate(id)) * 60}`;
+}
+
+/**
+ * The id of a backup made FROM a snapshot (review G-13): the minute the snapshot is valued at, so the backup opens with the
+ * same expirations and levels, not the minute of the click. When that minute is taken: the next free one, but never past a
+ * settlement (dayPart), where the options of that day would be gone; there the closest free minute before it.
+ */
+export function backupIdOfSnapshot(sourceId: string, taken: ReadonlySet<string>, tz: string = MARKET_TZ): string {
+    const at = snapshotValuationTime(sourceId, tz);
+    if (at === null) throw new Error(`bad snapshot id: ${sourceId}`);
+    const idAt = (steps: number) => backupStamp(new Date(at + steps * 60_000), tz);
+    const part = dayPart(idAt(0));
+    for (const step of [1, -1]) {
+        for (let i = 0; dayPart(idAt(i)) === part; i += step) if (!taken.has(idAt(i))) return idAt(i);
+    }
+    return nextBackupId(new Date(at), taken, tz);
+}
+
 /** Entries of a snapshot in the order they are written: by name, so the manifest comes after the tickers. */
 export function sortEntries<T extends { name: string }>(entries: readonly T[]): T[] {
     return [...entries].sort((a, b) => (a.name < b.name ? -1 : 1));
