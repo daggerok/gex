@@ -298,7 +298,7 @@ export function blackScholesGreeks(
         const charm = charmRaw / 365.0;
         const speed = -gamma * (1.0 + d1 / (sigma * sqrtT)) / s;
         const zomma = gamma * (d1 * d2 - 1.0) / sigma / 100.0;
-        const colorRaw = -gamma * (2 * dividendYield * t + 1.0
+        const colorRaw = gamma * (2 * dividendYield * t + 1.0
             + (2 * (riskFree - dividendYield) * t - d2 * sigma * sqrtT) * d1 / (sigma * sqrtT)) / (2 * t);
         const color = colorRaw / 365.0;
 

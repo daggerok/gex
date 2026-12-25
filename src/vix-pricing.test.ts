@@ -197,6 +197,35 @@ describe('black76Greeks hand-verified fixtures', () => {
   });
 });
 
+describe('color is the change of gamma per passed calendar day (review G-3)', () => {
+  const day = 86_400_000;
+  const gammaAndColor = (greeks: () => BsGreeks) => {
+    const today = greeks();
+    setValuationTime(CLOCK + day);
+    const tomorrow = greeks();
+    setValuationTime(CLOCK);
+    return { color: today.color, change: tomorrow.gamma - today.gamma };
+  };
+  const cases = [
+    { side: 'call' as const, strike: 100, iv: 0.2 },
+    { side: 'put' as const, strike: 90, iv: 0.35 },
+  ];
+
+  for (const c of cases) {
+    const quote = () => q({ ...c, expiration: expInDays(100) });
+    for (const [model, greeks] of [
+      ['Black-Scholes', () => blackScholesGreeks(quote(), 100, 0.045, 0.011).greeks!],
+      ['Black-76', () => black76Greeks(quote(), 100, c.iv, 0.045).greeks!],
+    ] as const) {
+      test(`${model} ${c.side} ${c.strike}`, () => {
+        const { color, change } = gammaAndColor(greeks);
+        expect(Math.sign(color)).toBe(Math.sign(change));
+        expect(color / change).toBeCloseTo(1, 1);
+      });
+    }
+  }
+});
+
 // ===========================================================================
 // 3. IMPLIED-VOL SOLVER ROUND TRIP
 // ===========================================================================

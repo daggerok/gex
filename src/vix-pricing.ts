@@ -134,7 +134,7 @@ export function black76Greeks(
         const charm = charmRaw / 365.0;
         const speed = -gamma * (1.0 + d1 / (s * sqrtT)) / f;
         const zomma = gamma * (d1 * d2 - 1.0) / s / 100.0;
-        const colorRaw = -gamma * (2 * riskFree * t + 1.0 - d1 * d2) / (2 * t);
+        const colorRaw = gamma * (2 * riskFree * t + 1.0 - d1 * d2) / (2 * t);
         const color = colorRaw / 365.0;
 
         const greeks: BsGreeks = {
