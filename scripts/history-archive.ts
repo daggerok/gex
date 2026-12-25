@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
-import { buildZip, extractEntry, parseZipDirectory } from "../src/history-zip";
+import { buildZip, extractEntry, parseZipDirectory, zipStamp } from "../src/history-zip";
 import { manifestEntryName, manifestText, sortEntries, tickerEntryName } from "../src/backtest/snapshot";
 
 // ============================================================================
@@ -30,6 +30,8 @@ export interface HistoryIndex {
     version: 1;
     /** snapshot id (`YYYY-MM-DD` or `YYYY-MM-DD-HH-mm`) -> tickers in it */
     snapshots: Record<string, string[]>;
+    /** snapshot id -> fingerprint of its zip (zipStamp), so the app fetches a zip again that was replaced (missing in an older index) */
+    stamps?: Record<string, string>;
 }
 
 export interface ArchiveReport {
@@ -114,7 +116,9 @@ function tickersOf(day: string, entries: Map<string, Uint8Array>): string[] {
 export function readHistoryIndex(historyDir: string): HistoryIndex {
     try {
         const j = JSON.parse(readFileSync(join(historyDir, "index.json"), "utf8")) as Partial<HistoryIndex>;
-        if (j && j.version === 1 && j.snapshots && typeof j.snapshots === "object") return { version: 1, snapshots: j.snapshots };
+        if (j && j.version === 1 && j.snapshots && typeof j.snapshots === "object") {
+            return { version: 1, snapshots: j.snapshots, stamps: j.stamps && typeof j.stamps === "object" ? j.stamps : {} };
+        }
     } catch {
         // none yet, or damaged: it is rebuilt from the zips below
     }
@@ -198,8 +202,8 @@ function tickersFromZipFile(day: string, historyDir: string): string[] | null {
 
 /**
  * Makes index.json say exactly what is on disk: a snapshot whose zip was deleted is dropped, a zip that is not listed (copied
- * back by hand) is added, a snapshot already listed keeps its entry unless it is in `touched` (it was just written). Only the
- * directory of those zips is read, so a run stays cheap with months of history. Written only when it changes. Without a
+ * back by hand) is added, a snapshot already listed keeps its tickers unless it is in `touched` (it was just written). The
+ * `stamps` are computed from every zip file. Written only when it changes. Without a
  * history folder nothing is created.
  */
 export function syncHistoryIndex(historyDir: string, touched: readonly string[] = []): boolean {
@@ -207,13 +211,16 @@ export function syncHistoryIndex(historyDir: string, touched: readonly string[] 
     if (!onDisk.length && !existsSync(join(historyDir, "index.json"))) return false;
     const index = readHistoryIndex(historyDir);
     const snapshots: Record<string, string[]> = {};
+    const stamps: Record<string, string> = {};
     for (const id of onDisk) {
         const known = index.snapshots[id];
-        if (known && !touched.includes(id)) { snapshots[id] = known; continue; }
-        const tickers = tickersFromZipFile(id, historyDir);
-        if (tickers) snapshots[id] = tickers; // an unreadable zip is not listed
+        const tickers = known && !touched.includes(id) ? known : tickersFromZipFile(id, historyDir);
+        if (!tickers) continue; // an unreadable zip is not listed
+        snapshots[id] = tickers;
+        // of the file itself on every run: a zip can also be replaced by hand or by another writer
+        stamps[id] = zipStamp(new Uint8Array(readFileSync(zipPathFor(id, historyDir))));
     }
-    const next = JSON.stringify({ version: 1, snapshots } satisfies HistoryIndex, null, 2) + "\n";
+    const next = JSON.stringify({ version: 1, snapshots, stamps } satisfies HistoryIndex, null, 2) + "\n";
     let current = "";
     try {
         current = readFileSync(join(historyDir, "index.json"), "utf8");

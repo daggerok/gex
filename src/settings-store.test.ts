@@ -14,6 +14,7 @@ import {
     fmtBytes,
     hasPersistedSettings,
     loadSettings,
+    saveSettingsPatch,
     SETTINGS_KEY,
     pickEvictionKeys,
     sanitizeActiveTab,
@@ -340,6 +341,25 @@ describe('clearAll', () => {
             expect(Array.from(map.keys()).sort()).toEqual(['gex.customLevels.v1.SPY', 'stocks.x']);
         } finally {
             holder.localStorage = before;
+        }
+    });
+});
+
+describe('saveSettingsPatch: two open tabs (review G-17)', () => {
+    test('a tab writes only what it changed, the ticker another tab saved stays', () => {
+        const g = globalThis as unknown as { localStorage?: Pick<Storage, 'getItem' | 'setItem'> };
+        const saved = g.localStorage;
+        let blob: string | null = null;
+        g.localStorage = { getItem: (k) => (k === SETTINGS_KEY ? blob : null), setItem: (k, v) => { if (k === SETTINGS_KEY) blob = v; } };
+        try {
+            saveSettingsPatch({ lastTicker: 'AAPL', selectedExps: ['2026-12-24'], tokens: { cboe: 'a' } }); // both tabs start here
+            saveSettingsPatch({ lastTicker: 'MSFT', selectedExps: ['2026-12-31'], tokens: { yahoo: 'b' } }); // tab 1
+            saveSettingsPatch({ activeTab: 'board' }); // tab 2, still showing AAPL
+            const s = loadSettings();
+            expect([s.lastTicker, s.selectedExps, s.activeTab]).toEqual(['MSFT', ['2026-12-31'], 'board']);
+            expect(s.tokens).toMatchObject({ cboe: 'a', yahoo: 'b' });
+        } finally {
+            g.localStorage = saved;
         }
     });
 });

@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 /// <reference types="node" />
 import { describe, expect, test } from 'bun:test';
-import { asksPrivateNetwork, corsFor, isAllowedOrigin } from './proxy-cors';
+import { asksPrivateNetwork, corsFor, isAllowedHost, isAllowedOrigin, isForeignPageRequest } from './proxy-cors';
 
 describe('local proxy CORS allowlist (batch 4 item 3, owner 2026-10-25)', () => {
     test('the local app on localhost or 127.0.0.1, any port, http or https', () => {
@@ -44,5 +44,25 @@ describe('local proxy CORS allowlist (batch 4 item 3, owner 2026-10-25)', () => 
         expect(plain.allow && 'Access-Control-Allow-Private-Network' in plain.headers).toBe(false);
         expect(corsFor('https://evil.example', true)).toEqual({ allow: false });
         expect(corsFor(null, true)).toEqual({ allow: true, headers: {} });
+    });
+});
+
+describe('Host and requests of foreign pages (review G-10)', () => {
+    test('only names of this machine are served on loopback, a rebound domain is not', () => {
+        for (const h of ['localhost:8787', '127.0.0.1:8787', '[::1]:8787', 'LOCALHOST:8787', 'localhost', 'localhost:80']) expect({ h, ok: isAllowedHost(h) }).toEqual({ h, ok: true });
+        for (const h of [null, '', 'evil.com:8787', 'localhost.evil.com:8787', '127.0.0.1.nip.io:8787', '192.168.1.10:8787', 'mac.local:8787', 'a@localhost:8787', 'localhost:8787/x']) expect({ h, ok: isAllowedHost(h) }).toEqual({ h, ok: false });
+    });
+
+    test('HOST opened to the LAN: IP addresses and .local names too, still no public domain', () => {
+        for (const h of ['localhost:8787', '192.168.1.10:8787', 'mac.local:8787', '[fe80::1]:8787']) expect({ h, ok: isAllowedHost(h, true) }).toEqual({ h, ok: true });
+        for (const h of ['evil.com:8787', '192.168.1.10.nip.io:8787', null]) expect({ h, ok: isAllowedHost(h, true) }).toEqual({ h, ok: false });
+    });
+
+    test('a request of another site without an Origin (an <img>) is foreign; curl, the address bar and the app are not', () => {
+        expect(isForeignPageRequest(new Headers({ 'Sec-Fetch-Site': 'cross-site' }))).toBe(true);
+        expect(isForeignPageRequest(new Headers())).toBe(false);
+        for (const site of ['none', 'same-origin', 'same-site']) expect(isForeignPageRequest(new Headers({ 'Sec-Fetch-Site': site }))).toBe(false);
+        // the published site is cross-site too, but it sends its Origin: corsFor decides
+        expect(isForeignPageRequest(new Headers({ 'Sec-Fetch-Site': 'cross-site', Origin: 'https://daggerok.github.io' }))).toBe(false);
     });
 });

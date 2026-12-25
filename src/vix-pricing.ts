@@ -306,7 +306,7 @@ export function impliedForward(quotes: OptionQuote[], expiration: string, riskFr
 function resolveExpirationForward(groupQuotes: OptionQuote[], expiration: string, riskFree: number): number | null {
     const parity = impliedForward(groupQuotes, expiration, riskFree);
     if (parity != null && parity > 0) return parity;
-    const fallback = estimateSpot(groupQuotes, expiration);
+    const fallback = estimateSpot(groupQuotes, expiration, true);
     return fallback != null && fallback > 0 ? fallback : null;
 }
 

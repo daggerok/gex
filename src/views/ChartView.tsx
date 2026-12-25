@@ -99,6 +99,8 @@ export interface ChartViewProps {
     levels: GexLevels | null;
     /** No open interest and no volume for any selected quote: the tab says why the GEX levels are missing. */
     oiUnknown: boolean;
+    /** the spot is a put-call parity estimate: the Spot level says so, like on the other tabs */
+    spotEstimated?: boolean;
     /** True when `symbol` is a futures-priced volatility index (VIX, VXN).
      *  When `levels` is also null, the legend shows a "not supported" message
      *  instead of "none" (toggle off, or Black-76 pricing failed for every
@@ -132,7 +134,7 @@ function levelEntries(levels: GexLevels | null) {
     });
 }
 
-export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, oiUnknown, isFuturesPriced, levelExpCount, range, setRange, metrics, setMetrics, strikes = [], asOfDate = null, ohlc }) => {
+export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, oiUnknown, spotEstimated = false, isFuturesPriced, levelExpCount, range, setRange, metrics, setMetrics, strikes = [], asOfDate = null, ohlc }) => {
     const agEnabled = metrics.includes('absoluteGamma');
     const fs = useFullscreen();
     const { t: tr, lang } = useI18n();
@@ -665,7 +667,7 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
         <main className="mx-auto flex w-full flex-1 flex-col px-4 pt-4 lg:min-h-0 lg:px-6">
             {/* ---- The Metrics and Levels panels: the toolbar row shared with the Board and GEX tabs (the symbol and the range
                 selector are on the chart itself, top left, see ChartHeader) ---- */}
-            <ToolbarRow metrics={metrics} setMetrics={setMetrics} levels={levels} symbol={symbol} colorTheme={settings.colorTheme} />
+            <ToolbarRow metrics={metrics} setMetrics={setMetrics} levels={levels} symbol={symbol} colorTheme={settings.colorTheme} spotEstimated={spotEstimated} />
             {oiUnknown && <p className="mb-3 text-xs text-slate-400">{tr('gex.empty.noOi')}</p>}
             {entries.length === 0 && !oiUnknown && (
                 <p className="mb-3 text-xs text-slate-400">{isFuturesPriced ? tr('chart.levels.futuresPriced', { symbol }) : tr('chart.levels.none')}</p>

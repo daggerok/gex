@@ -1,11 +1,11 @@
 /// <reference lib="esnext" />
 import type { CustomLevel } from '../custom-levels';
-import { mergeZips } from '../history-zip';
+import { mergeZips, zipStamp } from '../history-zip';
 import { importArchive, openSnapshot, type Snapshot } from './archive';
-import { mergeEntries, parseLatest, parseSiteIndex, siteZipPath, type HistoryEntry } from './entries';
+import { mergeEntries, parseLatest, parseSiteIndex, parseSiteStamps, siteZipPath, type HistoryEntry } from './entries';
 import { snapshotLabel } from './snapshot';
 import { UiError } from '../utils';
-import type { BacktestStore } from './store';
+import type { BacktestStore, StoredDay } from './store';
 import { daysOlderThan } from './store';
 
 // ============================================================================
@@ -75,6 +75,7 @@ export function createBacktestController(deps: { store: BacktestStore; site: Sit
     let selectSeq = 0;
     let state: BacktestState = { entries: [], latestDate: null, active: null, loading: false, error: null };
     let siteIndex = new Map<string, string[]>();
+    let siteStamps = new Map<string, string>();
     const listeners = new Set<() => void>();
     const set = (patch: Partial<BacktestState>) => {
         state = { ...state, ...patch };
@@ -88,9 +89,20 @@ export function createBacktestController(deps: { store: BacktestStore; site: Sit
 
     async function bytesOf(id: string): Promise<Uint8Array> {
         const held = await store.get(id);
-        if (held) return held.bytes;
+        if (held) return (await newerSiteBytes(id, held)) ?? held.bytes;
         if (!siteIndex.has(id)) throw new UiError('bt.error.notAvailable', { id });
         return site.bytes(siteZipPath(id));
+    }
+
+    /**
+     * The site's zip when it is another one than the copy fetched before: the day archive is written again by every final run
+     * of the evening (review G-18). Null when the copy is the same, is the user's own, or the site does not answer (offline
+     * the copy still opens).
+     */
+    async function newerSiteBytes(id: string, held: StoredDay): Promise<Uint8Array | null> {
+        const stamp = siteStamps.get(id);
+        if (held.source !== 'site' || !stamp || !siteIndex.has(id) || zipStamp(held.bytes) === stamp) return null;
+        return site.bytes(siteZipPath(id)).catch(() => null);
     }
 
     const controller: BacktestController = {
@@ -105,6 +117,7 @@ export function createBacktestController(deps: { store: BacktestStore; site: Sit
                 site.json('api/cache.json').catch(() => null),
             ]);
             siteIndex = parseSiteIndex(index);
+            siteStamps = parseSiteStamps(index);
             set({ latestDate: parseLatest(latest) });
             try {
                 await rebuildEntries();
@@ -124,16 +137,13 @@ export function createBacktestController(deps: { store: BacktestStore; site: Sit
             set({ loading: true, error: null });
             try {
                 const held = await store.get(id);
-                let bytes: Uint8Array;
-                if (held) bytes = held.bytes;
-                else {
-                    if (!siteIndex.has(id)) throw new UiError('bt.error.notInArchive', { label: snapshotLabel(id) });
-                    bytes = await site.bytes(siteZipPath(id));
-                }
+                if (!held && !siteIndex.has(id)) throw new UiError('bt.error.notInArchive', { label: snapshotLabel(id) });
+                const fetched = held ? await newerSiteBytes(id, held) : await site.bytes(siteZipPath(id));
+                const bytes = fetched ?? held!.bytes;
                 const snapshot = openSnapshot(id, bytes);
                 if (!snapshot.tickers.length) throw new UiError('bt.error.noTickers', { label: snapshotLabel(id) });
                 const customLevels = await snapshot.customLevels();
-                if (!held) {
+                if (fetched) {
                     // kept in the browser so it works offline and shows in the manager until the owner cleans it up
                     await store.put({ day: id, source: 'site', size: bytes.length, tickers: snapshot.tickers, addedAt: now(), bytes }).catch(() => undefined);
                     await rebuildEntries().catch(() => undefined);

@@ -72,7 +72,7 @@ export function opexSupported(symbol: string | null | undefined): boolean {
     return !!String(symbol ?? '').trim() && !isFuturesPricedSymbol(symbol) && !futuresRoot(symbol);
 }
 
-/** SPX, NDX, RUT: their monthly options settle at the open of the OPEX day. */
+/** SPX, NDX, RUT, DJX: their monthly options settle at the open of the OPEX day. */
 export function isAmSettledIndex(symbol: string | null | undefined): boolean {
     return AM_SETTLED_ROOTS.has(String(symbol ?? '').trim().toUpperCase().replace(/^[_^.$]/, ''));
 }

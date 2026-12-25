@@ -62,7 +62,7 @@
 /// <reference types="node" />
 
 import { proxyPort } from "./check-ports";
-import { asksPrivateNetwork, corsFor } from "./proxy-cors";
+import { ALLOWED_LOCAL_HOSTS, asksPrivateNetwork, corsFor, isAllowedHost, isForeignPageRequest } from "./proxy-cors";
 import { engineDecision, futuresFileResponse, TvLiveEngine } from "./tv/live";
 import { HybridEngine } from "./tv/hybrid";
 import { CmeOiService } from "./tv/cme-oi";
@@ -413,6 +413,9 @@ const server = Bun.serve({
         // a live stream stays open: no idle timeout for it (keepalive comments every 15 s)
         const live = new URL(req.url).pathname;
         if (live === "/api/futures/live" || live === "/api/tv/live") srv.timeout(req, 0);
+        if (!isAllowedHost(req.headers.get("host"), !ALLOWED_LOCAL_HOSTS.includes(HOST)) || isForeignPageRequest(req.headers)) {
+            return new Response(JSON.stringify({ error: "host or site not allowed" }), { status: 403, headers: { "Content-Type": "application/json" } });
+        }
         // CORS allowlist (scripts/proxy-cors.ts): the local app and the published site only, any other page gets 403; an
         // allowed page asking for private network access (Chrome's preflight from the published site) gets it
         const cors = corsFor(req.headers.get("origin"), asksPrivateNetwork(req.headers));

@@ -24,6 +24,7 @@ import {
   isFuturesPricedSymbol,
   MIN_MINUTES_TO_EXPIRATION,
   setValuationTime,
+  settlementsPassed,
   AM_SETTLEMENT_ET,
   isAmSettled,
   isExpired,
@@ -35,6 +36,7 @@ import {
 } from './greeks';
 import { marketDate, snapshotValuationTime, zonedTimeToMs } from './backtest/snapshot';
 import type { ChainResult, OptionQuote } from './types';
+import { withoutExpired } from './providers/loader';
 import { black76Price } from './vix-pricing';
 
 const root = join(__dirname, '..');
@@ -736,5 +738,33 @@ describe('failed-solve IVs of Yahoo (review G-1)', () => {
     const lone = enrichQuoteWithModelGreeks(quote('call', 100, failed(4)), 100, dividendYieldForSymbol('SPY'));
     expect(lone.gamma).not.toBeNull();
     expect(enrich([lone])[0].gamma).toBeNull();
+  });
+});
+
+describe('VIX and DJX settle in the morning (review G-4)', () => {
+  const ny = (y: number, m: number, d: number, h: number, min = 0) => new Date(zonedTimeToMs(y, m, d, h, min));
+
+  test('the roots DJX, VIX and VIXW are AM-settled, DJXW is not', () => {
+    expect(['DJX261120C00480000', 'VIX261118C00020000', 'VIXW261125C00020000'].map(isAmSettled)).toEqual([true, true, true]);
+    expect(isAmSettled('DJXW261120C00480000')).toBe(false);
+  });
+
+  test('after 9:30 of the day the DJX monthly is over, its DJXW twin lives to 16:00', () => {
+    const djx = { expiration: '2026-11-20', symbol: 'DJX261120C00480000' };
+    const djxw = { expiration: '2026-11-20', symbol: 'DJXW261120C00480000' };
+    expect(withoutExpiredQuotes([djx, djxw], ny(2026, 11, 20, 9))).toEqual([djx, djxw]);
+    expect(withoutExpiredQuotes([djx, djxw], ny(2026, 11, 20, 10))).toEqual([djxw]);
+  });
+
+  test('a VIX date is over at 9:30 as a whole, so no empty expiration stays listed; other tickers keep the close', () => {
+    const meta = { underlyingPrice: 1, expirations: ['2026-11-18', '2026-11-25'] };
+    expect(withoutExpired({ ...meta, symbol: 'VIX' }, ny(2026, 11, 18, 9)).expirations).toEqual(meta.expirations);
+    expect(withoutExpired({ ...meta, symbol: 'VIX' }, ny(2026, 11, 18, 10)).expirations).toEqual(['2026-11-25']);
+    expect(withoutExpired({ ...meta, symbol: 'DJX' }, ny(2026, 11, 18, 10)).expirations).toEqual(meta.expirations);
+  });
+
+  test('settlementsPassed changes at 9:30 and at the close of a listed date, and at no other time (G-22)', () => {
+    const at = (h: number, min: number) => settlementsPassed(['2026-11-20', '2026-11-27'], ny(2026, 11, 20, h, min));
+    expect([at(9, 29), at(9, 31), at(15, 59), at(16, 1), at(23, 0)]).toEqual([0, 1, 1, 2, 2]);
   });
 });

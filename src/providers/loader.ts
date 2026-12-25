@@ -1,5 +1,5 @@
 /// <reference lib="esnext" />
-import { enrichChainResult, enrichQuotesWithModelGreeks, hasFirstOrderGreeks, hasHigherOrderGreeks, isExpired, isFuturesPricedSymbol, PLACEHOLDER_IV_REASON } from '../greeks';
+import { enrichChainResult, enrichQuotesWithModelGreeks, hasFirstOrderGreeks, hasHigherOrderGreeks, isExpired, settlesOnlyInMorning, isFuturesPricedSymbol, PLACEHOLDER_IV_REASON } from '../greeks';
 import { bulkCache, bulkKey, bulkRawKey, cacheGet, cacheSet, pricingKeySuffix } from '../settings-store';
 import { isAsOfProviderId } from './asof';
 import type { ChainMeta, ChainResult, DataProvider, OptionQuote, ProviderContext } from '../types';
@@ -134,7 +134,8 @@ export async function loadMeta(provider: DataProvider, symbol: string, ctx: Prov
  * of now, or of the valuation time in a backtest, so a snapshot of day D keeps its D expiration). `expiredDropped` counts them.
  */
 export function withoutExpired(meta: ChainMeta, now?: Date): ChainMeta {
-    const live = meta.expirations.filter((e) => !(now ? isExpired(e, now) : isExpired(e)));
+    const am = settlesOnlyInMorning(meta.symbol);
+    const live = meta.expirations.filter((e) => !isExpired(e, now, am));
     return live.length === meta.expirations.length ? meta : { ...meta, expirations: live, expiredDropped: meta.expirations.length - live.length };
 }
 

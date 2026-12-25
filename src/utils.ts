@@ -191,12 +191,14 @@ export function isoToUnix(iso: string): number {
  * Estimate the underlying spot via put-call parity for providers that do not
  * return it. At the strike where |callMid - putMid| is smallest, the underlying
  * is approximately: S ≈ K + (callMid - putMid). Returns null if not derivable.
+ * Only quotes with a live bid and ask count: a last trade can be weeks old (review G-20: ARI estimated 5.85 with a close of
+ * 2.32). `allowLast` is for the forward of a VIX expiration, which has its own fallback chain (vix-pricing.ts).
  */
-export function estimateSpot(quotes: OptionQuote[], expiration: string): number | null {
+export function estimateSpot(quotes: OptionQuote[], expiration: string, allowLast: boolean = false): number | null {
     const byStrike = new Map<number, { c?: number; p?: number }>();
     for (const q of quotes) {
         if (q.expiration !== expiration) continue;
-        const mid = q.mid ?? q.last;
+        const mid = computeMid(q.bid, q.ask) ?? (allowLast ? q.mid ?? q.last : null);
         if (mid == null) continue;
         const slot = byStrike.get(q.strike) ?? {};
         if (q.side === 'call') slot.c = mid; else slot.p = mid;

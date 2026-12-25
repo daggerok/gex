@@ -73,6 +73,15 @@ export function contractMultiplier(symbol: string | null | undefined): number {
 }
 
 /**
+ * The carry yield the Gamma Flip sweep and the IV repair price `symbol` with. An option on a future has no drift: the future
+ * already is the forward price, and Black-76 is Black-Scholes with a yield equal to the risk-free rate. The stock value
+ * moved the flip of /ES and /NQ down (review G-9). Every other symbol keeps BS_DIVIDEND_YIELD.
+ */
+export function carryYield(symbol: string | null | undefined): number {
+    return futuresRoot(symbol) ? BS_RISK_FREE_RATE : BS_DIVIDEND_YIELD;
+}
+
+/**
  * Minimum distance from the primary wall, as a fraction of spot, for a strike
  * to qualify as the "second wall" (netGexPlus / netGexMinus).
  * ORIGINAL, UNSOURCED heuristic: no public standard for a "second wall" exists.
@@ -403,7 +412,7 @@ export function nearestGammaFlip(crossings: readonly GammaFlipCrossing[], spot: 
  * Every sign change of the hypothetical-spot sweep, ascending by price (the core of findGammaFlipHypotheticalSpot, see
  * its doc comment for the method). Empty for a non-finite or non-positive spot, no eligible quote, or no sign change.
  */
-export function gammaFlipSweepCrossings(quotes: readonly OptionQuote[], spot: number): GammaFlipCrossing[] {
+export function gammaFlipSweepCrossings(quotes: readonly OptionQuote[], spot: number, dividendYield: number = BS_DIVIDEND_YIELD): GammaFlipCrossing[] {
     if (!Number.isFinite(spot) || spot <= 0) return [];
     // Exclude futures-priced quotes (VIX/VXN) - see doc comment above - and
     // quotes without a usable `iv` (below GAMMA_FLIP_MIN_IV or a failed-solve
@@ -424,7 +433,7 @@ export function gammaFlipSweepCrossings(quotes: readonly OptionQuote[], spot: nu
     // GEX-H9: everything of a quote that does not depend on S is computed once (T once per expiration), the inner loop
     // is gamma only. The arithmetic is blackScholesGreeks' own gamma, term for term in the same order, so the totals are
     // the same numbers; it was 12 greeks, a regex and a clock read per quote and grid point (100-800 ms on SPX).
-    const legs = sweepLegs(eligible);
+    const legs = sweepLegs(eligible, dividendYield);
 
     const grid: { S: number; total: number }[] = [];
     for (let i = 0; i < GAMMA_FLIP_GRID_POINTS; i++) {
@@ -490,10 +499,10 @@ interface SweepLeg {
 
 /**
  * The quotes the sweep can price, in their order, with the terms of blackScholesGreeks' gamma that do not depend on S
- * (its defaults: BS_RISK_FREE_RATE, BS_DIVIDEND_YIELD). Left out like there: no open interest, a non-positive strike or
+ * (its default BS_RISK_FREE_RATE; `dividendYield` is carryYield of the symbol). Left out like there: no open interest, a non-positive strike or
  * IV, an expired or malformed expiration (yearsToExpiration null, read once per expiration and settlement style).
  */
-function sweepLegs(quotes: readonly OptionQuote[]): SweepLeg[] {
+function sweepLegs(quotes: readonly OptionQuote[], dividendYield: number): SweepLeg[] {
     const years = new Map<string, number | null>();
     const legs: SweepLeg[] = [];
     for (const q of quotes) {
@@ -515,8 +524,8 @@ function sweepLegs(quotes: readonly OptionQuote[]): SweepLeg[] {
         legs.push({
             k, sigma, sqrtT,
             sigmaSqrtT: sigma * sqrtT,
-            drift: (BS_RISK_FREE_RATE - BS_DIVIDEND_YIELD + 0.5 * sigma * sigma) * t,
-            discQ: Math.exp(-BS_DIVIDEND_YIELD * t),
+            drift: (BS_RISK_FREE_RATE - dividendYield + 0.5 * sigma * sigma) * t,
+            discQ: Math.exp(-dividendYield * t),
             oi,
             call: q.side === 'call',
         });
@@ -990,7 +999,7 @@ function isForwardPriced(q: Pick<OptionQuote, 'forward'>): boolean {
  * is never mutated and the provider gamma, used by every other level, is untouched. `now` is for tests. `usable` says which
  * IVs are kept and read as neighbours: hasUsableIv for the levels; the model greeks (greeks.ts) also trust a real IV below 5%.
  */
-export function repairImpliedVols(quotes: readonly OptionQuote[], spot: number, now?: Date, usable: (q: OptionQuote) => boolean = hasUsableIv): OptionQuote[] {
+export function repairImpliedVols(quotes: readonly OptionQuote[], spot: number, now?: Date, usable: (q: OptionQuote) => boolean = hasUsableIv, dividendYield: number = BS_DIVIDEND_YIELD): OptionQuote[] {
     const out = quotes.slice();
     if (!Number.isFinite(spot) || spot <= 0) return out;
     const byExp = new Map<string, number[]>();
@@ -1022,7 +1031,7 @@ export function repairImpliedVols(quotes: readonly OptionQuote[], spot: number, 
                 const nearest = nearestStrikeTo(group.map((q) => q.strike), spot);
                 const ivs = group
                     .filter((q) => q.strike === nearest && typeof q.gamma === 'number' && q.gamma > 0)
-                    .map((q) => impliedVolFromGamma(spot, q.strike, years, q.gamma as number))
+                    .map((q) => impliedVolFromGamma(spot, q.strike, years, q.gamma as number, null, dividendYield))
                     .filter((v): v is number => v !== null);
                 ref = ivs.length ? ivs.reduce((a, b) => a + b, 0) / ivs.length : null;
             }
@@ -1048,7 +1057,7 @@ export function repairImpliedVols(quotes: readonly OptionQuote[], spot: number, 
                     iv = other;
                     how = 'otherSide';
                 } else if (years !== null && typeof q.gamma === 'number' && q.gamma > 0) {
-                    iv = impliedVolFromGamma(spot, q.strike, years, q.gamma, refVol());
+                    iv = impliedVolFromGamma(spot, q.strike, years, q.gamma, refVol(), dividendYield);
                     how = iv === null ? null : 'gamma';
                 }
             }
@@ -1190,12 +1199,13 @@ export function computeGexLevels(quotes: readonly OptionQuote[], spot: number, s
     // findGammaFlipHypotheticalSpot's doc comment for why.
     // failed-solve IVs repaired first (repairImpliedVols), for the sweep and the ATM IV of Sigma; the provider gamma of
     // every other level is untouched
-    const repaired = repairImpliedVols(quotes, spot);
+    const dividendYield = carryYield(symbol);
+    const repaired = repairImpliedVols(quotes, spot, undefined, hasUsableIv, dividendYield);
     // GEX-H5: no sweep at all for a futures-priced symbol (VIX, VXN). The sweep is Black-Scholes around one spot and skips
     // every quote with a `forward`, so it only ever saw the quotes of expirations whose forward did NOT resolve, with the
     // provider's spot-model IVs: a flip from those alone is wrong, and a flip from Black-76 forwards is not implemented
     const futuresPriced = isFuturesPricedSymbol(symbol);
-    const crossings = futuresPriced ? [] : gammaFlipSweepCrossings(repaired, spot);
+    const crossings = futuresPriced ? [] : gammaFlipSweepCrossings(repaired, spot, dividendYield);
     const { pos: gammaFlipPos, neg: gammaFlipNeg } = crossingsByDirection(crossings);
     const totalNetGex = profile.reduce((sum, point) => sum + point.netGex, 0);
     // the sweep must see most of the real gamma near spot, else no flip (ivCoverageNearSpot)

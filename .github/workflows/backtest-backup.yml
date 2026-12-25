@@ -38,7 +38,8 @@ on:
 permissions:
   contents: write # needed to commit the backup
 
-# One data job at a time, shared with the refresh workflows (a run waits, none is cancelled)
+# One data job at a time, shared with the refresh workflows. A running one is never cancelled, but only ONE run waits:
+# a newer run of the group cancels the one that waits and takes its place (GitHub docs, "Control workflow concurrency")
 concurrency:
   group: data-refresh
   cancel-in-progress: false

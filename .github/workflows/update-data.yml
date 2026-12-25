@@ -40,7 +40,8 @@ permissions:
   contents: write # needed to commit the refreshed JSON
   actions: write # needed to start the Pages deploy after a commit
 
-# One data refresh at a time, shared with update-partial-data.yml (a run waits, none is cancelled)
+# One data refresh at a time, shared with update-partial-data.yml. A running one is never cancelled, but only ONE run waits:
+# a newer run of the group cancels the one that waits and takes its place (GitHub docs, "Control workflow concurrency")
 concurrency:
   group: data-refresh
   cancel-in-progress: false

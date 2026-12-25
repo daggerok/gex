@@ -11,6 +11,7 @@ import {
   NET_GEX_PLUS_MINUS_MIN_DISTANCE_PCT,
   NET_GEX_PLUS_MINUS_DISTANCE_BY_SYMBOL,
   netGexPlusMinusMinDistance,
+  carryYield,
   computeGexLevels,
   computeGexProfile,
   computeMaxPain,
@@ -45,7 +46,7 @@ import {
   gexPut,
   trimZeroBoundaries,
 } from './gex';
-import { blackScholesGamma, PLACEHOLDER_IV_REASON, setValuationTime } from './greeks';
+import { BS_DIVIDEND_YIELD, BS_RISK_FREE_RATE, blackScholesGamma, PLACEHOLDER_IV_REASON, setValuationTime } from './greeks';
 import { zonedTimeToMs } from './backtest/snapshot';
 import type { OptionQuote } from './types';
 
@@ -1454,5 +1455,34 @@ describe('a strike with an unknown open interest is not a zero', () => {
     expect(levels.maxPain).toBeNull();
     expect(computeBoard(gaps, 100).rows).toEqual([]);
     expect(levels.sigma?.pct.map((l) => l.strike)).toEqual([101, 102, 103, 99, 98, 97]);
+  });
+});
+
+describe('options on futures have no drift in the Gamma Flip (review G-9)', () => {
+  const exp = futureIsoDate(120);
+  const quotes = [{ ...bsQuote('put', 90, 500, 0.2, exp), gamma: 0.03 }, { ...bsQuote('call', 110, 500, 0.2, exp), gamma: 0.01 }];
+
+  test('/ES and ES1! use the risk-free rate as the yield, stocks and indexes keep theirs', () => {
+    expect([carryYield('/ES'), carryYield('NQ1!')]).toEqual([BS_RISK_FREE_RATE, BS_RISK_FREE_RATE]);
+    expect([carryYield('SPX'), carryYield('ES'), carryYield(null)]).toEqual([BS_DIVIDEND_YIELD, BS_DIVIDEND_YIELD, BS_DIVIDEND_YIELD]);
+  });
+
+  test('the flip of /ES is where the Black-76 gammas of the two legs are equal, above the flip of a stock', () => {
+    const es = computeGexLevels(quotes, 100, '/ES').gammaFlip as number;
+    const stock = computeGexLevels(quotes, 100, 'SPX').gammaFlip as number;
+    // gamma of an option on a future of price F (Black-76), written out here; the common factors do not move the zero
+    const T = 120 / 365;
+    const gamma76 = (F: number, K: number) => Math.exp(-(((Math.log(F / K) + 0.02 * T) / (0.2 * Math.sqrt(T))) ** 2) / 2);
+    expect(gamma76(es, 90) / gamma76(es, 110)).toBeCloseTo(1, 2);
+    // the drift only shifts the price: F = S * e^(rT)
+    expect(es / stock).toBeCloseTo(Math.exp(BS_RISK_FREE_RATE * T), 3);
+  });
+
+  test('the IV read back from a gamma uses the same yield', () => {
+    const T = 120 / 365;
+    const g = blackScholesGamma(100, 100, T, 0.3, BS_RISK_FREE_RATE, BS_RISK_FREE_RATE) as number;
+    const [r] = repairImpliedVols([{ ...bsQuote('call', 100, 1, 1e-5, exp), gamma: g }], 100, undefined, undefined, carryYield('/ES'));
+    expect(r.ivRepair).toBe('gamma');
+    expect(r.iv as number).toBeCloseTo(0.3, 6);
   });
 });

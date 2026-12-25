@@ -555,6 +555,21 @@ export function saveSettings(s: Settings): void {
 }
 
 /**
+ * Writes only the changed fields into the record as it is stored NOW. Another open tab may have saved since this one loaded
+ * its settings, and writing the whole object of this tab put the other tab's ticker back to the old one (review G-17).
+ * `tokens` and `secrets` are merged per provider.
+ */
+export function saveSettingsPatch(patch: Partial<Settings>): void {
+    const stored = loadSettings();
+    saveSettings({
+        ...stored,
+        ...patch,
+        tokens: { ...stored.tokens, ...(patch.tokens ?? {}) },
+        secrets: { ...stored.secrets, ...(patch.secrets ?? {}) },
+    });
+}
+
+/**
  * Whether a settings blob was ALREADY persisted before this call (i.e. this
  * is not a brand-new user's very first visit). This is the boot-time "is
  * there something to restore" check main.tsx's restore effect gates on: a
