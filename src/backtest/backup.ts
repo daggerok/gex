@@ -34,13 +34,18 @@ function quoteToCacheFile(q: OptionQuote): Record<string, unknown> {
  * fetcher writes (`symbol`, `updated`, `date`, `underlyingPrice`, `greeks`, `expirations`, `quotes`), quotes cut to the
  * fields the fetcher writes. The higher-order model greeks are left out on purpose, as in the CI files: the app computes
  * them again on load, valued on the snapshot's date, which gives what it showed.
+ *
+ * `updated` and `date` are the chain's own when it was read from a cache file or an archive (review G-13: an old file must
+ * not get the date of the click, as the CI backup copies the file); `now` is only for a live provider, whose data is fresh.
  */
 export function chainToCacheFile(chain: ChainResult, now: Date = new Date()): string {
     const g = chain.greeks ?? {};
+    const written = chain.updated ? Date.parse(chain.updated) : NaN;
+    const known = Number.isFinite(written);
     return JSON.stringify({
         symbol: chain.symbol,
-        updated: isoMarketTime(now),
-        date: marketDay(now),
+        updated: known ? chain.updated : isoMarketTime(now),
+        date: chain.dataDate ?? marketDay(known ? new Date(written) : now),
         underlyingPrice: fin(chain.underlyingPrice),
         greeks: {
             enabled: g.enabled ?? true,

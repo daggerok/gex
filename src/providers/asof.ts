@@ -20,6 +20,9 @@ export const asOfProviderId = (snapshotId: string): string => `${ASOF_PREFIX}${s
 /** True for the provider of an archived snapshot. Its results are never written to the shared query cache. */
 export const isAsOfProviderId = (providerId: string): boolean => providerId.startsWith(ASOF_PREFIX);
 
+/** The snapshot id behind an "As of" provider, null for every other provider. */
+export const asOfSnapshotId = (providerId: string): string | null => (isAsOfProviderId(providerId) ? providerId.slice(ASOF_PREFIX.length) : null);
+
 function rank(query: string, symbol: string): number | null {
     const q = query.trim().toUpperCase();
     if (!q) return 0;

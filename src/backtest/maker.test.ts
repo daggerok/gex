@@ -2,8 +2,15 @@
 /// <reference types="node" />
 import { describe, expect, test } from 'bun:test';
 import type { ChainResult, DataProvider, ProviderContext } from '../types';
+import { setValuationTime } from '../greeks';
+import { computeGexLevels } from '../gex';
+import { chainFromCacheFile } from '../providers/cache';
+import { makeAsOfProvider } from '../providers/asof';
 import { importArchive, openSnapshot } from './archive';
+import { buildBackupZip } from './backup';
+import { loadMeta } from '../providers/loader';
 import { loadFullChain, makeBackup } from './maker';
+import { backupIdOfSnapshot, snapshotValuationTime } from './snapshot';
 import { loadBackupChoice, parseTickerInput, saveBackupChoice } from './prefs';
 
 const ctx = {} as ProviderContext;
@@ -120,5 +127,97 @@ describe('remembered tickers', () => {
     expect(parseTickerInput('spy, ndx;qqq  SPY')).toEqual({ tickers: ['SPY', 'NDX', 'QQQ'], rejected: [] });
     expect(parseTickerInput('SPY ../x $(id)')).toEqual({ tickers: ['SPY'], rejected: ['../X', '$(ID)'] });
     expect(parseTickerInput('   ')).toEqual({ tickers: [], rejected: [] });
+  });
+});
+
+describe('a backup of old data keeps its dates (review G-13)', () => {
+  const CLICK = new Date('2026-12-23T16:00:00Z'); // 11:00 in New York
+  const EXPIRATIONS = ['2026-12-10', '2026-12-18', '2027-01-15'];
+  // Yahoo style: an IV and no greeks, so gamma is the model's and depends on the moment it is valued at
+  const file = (symbol: string, updated?: string, date?: string) => JSON.stringify({
+    symbol, updated, date, underlyingPrice: 100, greeks: { enabled: true }, expirations: EXPIRATIONS,
+    quotes: EXPIRATIONS.flatMap((expiration) => [90, 95, 100, 105, 110].flatMap((strike, i) => (['call', 'put'] as const).map((side) => ({
+      symbol: `${symbol}${expiration.slice(2).replaceAll('-', '')}${side === 'call' ? 'C' : 'P'}${String(strike * 1000).padStart(8, '0')}`,
+      expiration, side, strike, bid: 1, ask: 1.1, mid: 1.05, last: 1, volume: 5, openInterest: side === 'call' ? 100 + 90 * i : 500 - 70 * i, iv: 0.2,
+    })))),
+  });
+  const DAY = '2026-12-10';
+  const archive = async (id = DAY, texts: Record<string, string> = { SPY: file('SPY', '2026-12-10T20:05:11.250000-05:00', DAY) }) =>
+    openSnapshot(id, await buildBackupZip(id, Object.entries(texts).map(([symbol, text]) => ({ symbol, text }))));
+
+  /** What the app shows with a provider at a valuation time (null = the real clock): the live expirations and the levels. */
+  const screen = async (provider: DataProvider, at: number | null, symbol = 'SPY') => {
+    setValuationTime(at);
+    try {
+      const { meta, chain } = await loadBoth(provider, symbol);
+      return { expirations: meta.expirations, levels: computeGexLevels(chain.quotes.filter((x) => meta.expirations.includes(x.expiration)), chain.underlyingPrice!, symbol) };
+    } finally {
+      setValuationTime(null);
+    }
+  };
+  const loadBoth = async (provider: DataProvider, symbol: string) => ({ meta: await loadMeta(provider, symbol, ctx), chain: await loadFullChain(provider, symbol, ctx) });
+  const backupAt = async (provider: DataProvider, at: number | null, symbols: string[], taken = new Set<string>()) => {
+    setValuationTime(at);
+    try {
+      return await makeBackup({ provider, ctx, symbols, taken, now: CLICK });
+    } finally {
+      setValuationTime(null);
+    }
+  };
+
+  test('an open archive: the id is the moment the archive is valued at, the file keeps its dates, the levels are the same', async () => {
+    const source = makeAsOfProvider(await archive());
+    const at = snapshotValuationTime(DAY)!;
+    const shown = await screen(source, at);
+    expect(shown.expirations).toEqual(EXPIRATIONS);
+    const out = await backupAt(source, at, ['SPY']);
+    expect(out.id).toBe('2026-12-10-16-00');
+    const back = openSnapshot(out.id, out.bytes);
+    expect(JSON.parse((await back.read('SPY'))!)).toMatchObject({ updated: '2026-12-10T20:05:11.250000-05:00', date: DAY });
+    expect(await screen(makeAsOfProvider(back), snapshotValuationTime(out.id))).toEqual(shown);
+  });
+
+  test('a second backup of the same archive does not step over the close, where the options of that day are gone', async () => {
+    const source = makeAsOfProvider(await archive());
+    const at = snapshotValuationTime(DAY)!;
+    const out = await backupAt(source, at, ['SPY'], new Set(['2026-12-10-16-00']));
+    expect(out.id).toBe('2026-12-10-15-59');
+    expect((await screen(makeAsOfProvider(openSnapshot(out.id, out.bytes)), snapshotValuationTime(out.id))).expirations).toEqual(EXPIRATIONS);
+  });
+
+  test('an old cache file: the levels on the screen are valued now, so the id is now and the file keeps its own dates', async () => {
+    const texts: Record<string, string> = { XSP: file('XSP', '2026-12-05T17:23:44.455000-05:00', '2026-12-04') };
+    const cache: DataProvider = { ...bulkProvider('g13-old', ['XSP']), fetchAll: async (s) => chainFromCacheFile(s, JSON.parse(texts[s]), s) };
+    const shown = await screen(cache, CLICK.getTime(), 'XSP');
+    expect(shown.expirations).toEqual(['2027-01-15']);
+    const out = await backupAt(cache, CLICK.getTime(), ['XSP']);
+    expect(out.id).toBe('2026-12-23-11-00');
+    const back = openSnapshot(out.id, out.bytes);
+    expect(JSON.parse((await back.read('XSP'))!)).toMatchObject({ updated: '2026-12-05T17:23:44.455000-05:00', date: '2026-12-04', expirations: EXPIRATIONS });
+    expect(await screen(makeAsOfProvider(back), snapshotValuationTime(out.id), 'XSP')).toEqual(shown);
+  });
+
+  test('tickers of different dates: every file keeps its own date under one id; a file without dates gets the moment of the snapshot', async () => {
+    const snap = await archive('2026-12-18-15-00', {
+      OLD: file('OLD', '2026-12-05T17:23:44-05:00', '2026-12-04'), NEW: file('NEW', '2026-12-18T14:58:00-05:00', '2026-12-18'),
+      STAMP: file('STAMP', '2026-12-12T12:00:00-05:00'), NONE: file('NONE'),
+    });
+    const out = await backupAt(makeAsOfProvider(snap), snapshotValuationTime(snap.id), ['OLD', 'NEW', 'STAMP', 'NONE']);
+    expect(out.id).toBe('2026-12-18-15-00');
+    const back = openSnapshot(out.id, out.bytes);
+    const dates = await Promise.all(['OLD', 'NEW', 'STAMP', 'NONE'].map(async (s) => JSON.parse((await back.read(s))!).date));
+    expect(dates).toEqual(['2026-12-04', '2026-12-18', '2026-12-11', '2026-12-18']);
+    expect(JSON.parse((await back.read('NONE'))!).updated).toBe('2026-12-18T15:00:00-05:00');
+  });
+
+  test('backupIdOfSnapshot: the next free minute, never past a settlement or midnight', () => {
+    const id = (source: string, ...taken: string[]) => backupIdOfSnapshot(source, new Set(taken));
+    expect(id('2026-12-10-11-00', '2026-12-10-11-00')).toBe('2026-12-10-11-01');
+    expect(id('2026-12-10-09-30', '2026-12-10-09-30')).toBe('2026-12-10-09-29');
+    expect(id('2026-12-10-16-01', '2026-12-10-16-01')).toBe('2026-12-10-16-02');
+    expect(id('2026-12-10-23-59', '2026-12-10-23-59')).toBe('2026-12-10-23-58');
+    expect(id('2026-12-24')).toBe('2026-12-24-13-00'); // an early close
+    expect(id('2026-12-24', '2026-12-24-13-00')).toBe('2026-12-24-12-59');
+    expect(() => id('latest')).toThrow(/bad snapshot id/);
   });
 });
