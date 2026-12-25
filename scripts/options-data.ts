@@ -1666,20 +1666,33 @@ export interface Payload {
  * never kept (they were refetched, or are gone). Anything that does not look like a cache file gives nothing.
  */
 export function keepLaterExpirations(freshExps: readonly string[], previous: unknown): { expirations: string[]; quotes: Quote[] } {
-    const none = { expirations: [] as string[], quotes: [] as Quote[] };
-    if (!freshExps.length || !previous || typeof previous !== "object") return none;
-    const quotesIn = (previous as { quotes?: unknown }).quotes;
-    if (!Array.isArray(quotesIn)) return none;
+    if (!freshExps.length) return { expirations: [], quotes: [] };
     const last = freshExps[freshExps.length - 1];
+    const all = previousExpirations(previous);
+    return { expirations: all.expirations.filter((e) => e > last), quotes: all.quotes.filter((q) => q.expiration > last) };
+}
+
+/** Every expiration of a previous cache file with its quotes, ready to be written again; nothing for anything else. */
+function previousExpirations(previous: unknown): { expirations: string[]; quotes: Quote[] } {
+    const quotesIn = previous && typeof previous === "object" ? (previous as { quotes?: unknown }).quotes : null;
+    if (!Array.isArray(quotesIn)) return { expirations: [], quotes: [] };
     const quotes: Quote[] = [];
     for (const raw of quotesIn) {
         const q = raw as Partial<Quote> | null;
-        if (!q || typeof q !== "object" || typeof q.expiration !== "string" || typeof q.symbol !== "string" || q.expiration <= last) continue;
+        if (!q || typeof q !== "object" || typeof q.expiration !== "string" || typeof q.symbol !== "string") continue;
         // A strike of exactly 0 is the one value written as a Python int, restore it so the bytes stay the same.
         quotes.push({ ...(q as Quote), strike: q.strike === 0 ? new PyInt(0) : (q.strike as number) });
     }
     const expirations = Array.from(new Set(quotes.map((q) => q.expiration))).sort();
     return { expirations, quotes };
+}
+
+/**
+ * The previous file's quotes of the dates whose answer could not be read this time (`skipped`), so one broken answer does not
+ * drop a listed expiration from the file (review G-8). A date the previous file does not have stays out.
+ */
+export function keepSkippedExpirations(skipped: readonly string[], previous: unknown): { expirations: string[]; quotes: Quote[] } {
+    return skipped.length ? onlyExpirations(previousExpirations(previous), new Set(skipped)) : { expirations: [], quotes: [] };
 }
 
 /** The kept expirations and quotes restricted to `allowed`. */
@@ -1737,14 +1750,22 @@ export async function fetchTicker(symbolIn: string): Promise<Payload | null> {
     const cboeRows = await fetchCboeGreeks(symbol, matched);
     // Later expirations of the previous file are kept as they were, except that the Cboe overlay of this request also
     // reaches them (it covers the whole chain). Without Cboe rows they are left exactly as stored.
-    // a skipped date is left out of the expirations (it has no quotes), the later ones stay
-    let kept = cfg.KEEP_EXPIRATIONS ? keepLaterExpirations(fetched, readPreviousChain(symbol)) : { expirations: [] as string[], quotes: [] as Quote[] };
+    const previous = skipped.length || cfg.KEEP_EXPIRATIONS ? readPreviousChain(symbol) : null;
+    // a skipped date keeps its previous quotes; without any it is left out of the expirations
+    const held = keepSkippedExpirations(skipped, previous);
+    if (held.expirations.length) logErr(`KEEP_EXPIRATION ${symbol} ${held.expirations.join(", ")}: the quotes of the previous file stay`);
+    const heldSet = new Set(held.expirations);
+    let kept = cfg.KEEP_EXPIRATIONS ? keepLaterExpirations(fetched, previous) : { expirations: [] as string[], quotes: [] as Quote[] };
     // a default ticker never keeps an expiration the rule drops (expired ones go anyway, they come before the fresh ones)
     if (byRule && kept.expirations.length) kept = onlyExpirations(kept, new Set(selectDefaultExpirations(kept.expirations, today)));
-    const all = [...quotes, ...kept.quotes];
+    // a skipped date after the last fetched one is in both lists
+    kept = { expirations: kept.expirations.filter((e) => !heldSet.has(e)), quotes: kept.quotes.filter((q) => !heldSet.has(q.expiration)) };
+    const all = held.quotes.length
+        ? [...quotes, ...held.quotes, ...kept.quotes].sort((a, b) => (a.expiration < b.expiration ? -1 : a.expiration > b.expiration ? 1 : 0))
+        : [...quotes, ...kept.quotes];
     const greeks = applyCboeRows(cboeRows.size ? all : quotes, cboeRows, cfg.CBOE_GREEKS);
 
-    return { symbol, updated: nowIso(), date: marketDay(), underlyingPrice: spot, greeks, expirations: [...fetched, ...kept.expirations], quotes: all };
+    return { symbol, updated: nowIso(), date: marketDay(), underlyingPrice: spot, greeks, expirations: held.expirations.length ? [...fetched, ...held.expirations, ...kept.expirations].sort() : [...fetched, ...kept.expirations], quotes: all };
 }
 
 // ---- Cache files, freshness and skiplist ------------------------------------------

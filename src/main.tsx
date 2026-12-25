@@ -825,17 +825,17 @@ import { liveLabel, pickTickerForSnapshot } from './backtest/entries';
 import { makeBackup, type BackupProgress } from './backtest/maker';
 import { saveBackupChoice, type BackupChoice } from './backtest/prefs';
 import { downloadBytes, useBacktest } from './backtest/use-backtest';
-import { setValuationTime, withoutExpiredQuotes } from './greeks';
+import { settlementsPassed, setValuationTime, withoutExpiredQuotes } from './greeks';
 import { DEFAULT_LANGUAGE, I18nProvider, useI18n } from './i18n';
 import { asOfDayOf, makeAsOfProvider, valuationTimeOf } from './providers/asof';
 import { ownCustomLevels, setCustomLevelsOverride } from './use-custom-levels';
 import { ctxFor, isFuturesTicker, providerById, suggestTickers } from './providers';
 import { isLoopbackHost, sourceChain, sourceLabel, type SourceProviderId, useProxyDiscovery } from './proxy-discovery';
 import { futuresFile, loadDefaultTickers } from './providers/cache';
-import { loadExpiration, loadMeta } from './providers/loader';
+import { loadExpiration, loadMeta, withoutExpired } from './providers/loader';
 import { applyLiveChain, nyTime, subscribedProgress, useTvLive } from './futures-live';
 import { CACHE_REFRESH_MS, isNewerCacheFile } from './cache-refresh';
-import { clearAll, clearCacheData, clearSettingsStore, freshDefaultSettings, hasPersistedSettings, loadSettings, saveSettings, SETTINGS_KEY } from './settings-store';
+import { clearAll, clearCacheData, clearSettingsStore, freshDefaultSettings, hasPersistedSettings, loadSettings, saveSettingsPatch, SETTINGS_KEY } from './settings-store';
 import { accentOf, modeFromStorageEvent, useThemeController } from './theme';
 import type { ChainMeta, OptionQuote, Settings, TickerSuggestion } from './types';
 import { useGexQuotesByExp } from './gex-chain';
@@ -859,6 +859,9 @@ const BoardView = lazy(() => import('./views/BoardView').then((m) => ({ default:
 // MAIN APPLICATION COMPONENT
 // ============================================================================
 
+/** How often an open page looks whether an expiration it shows is over. */
+const EXPIRY_CHECK_MS = 15_000;
+
 const App: React.FC = () => {
     const { t: tr, lang } = useI18n();
     // Captured once, synchronously, in the same render as the first
@@ -876,26 +879,17 @@ const App: React.FC = () => {
     // ---- Settings state (persisted) ----------------------------------------
     const [settings, setSettings] = useState<Settings>(() => loadSettings());
     const patchSettings = useCallback((patch: Partial<Settings>) => {
-        setSettings((prev) => {
-            const next = { ...prev, ...patch };
-            saveSettings(next);
-            return next;
-        });
+        setSettings((prev) => ({ ...prev, ...patch }));
+        saveSettingsPatch(patch);
     }, []);
     const setToken = useCallback((providerId: string, token: string) => {
-        setSettings((prev) => {
-            const next = { ...prev, tokens: { ...prev.tokens, [providerId]: token } };
-            saveSettings(next);
-            return next;
-        });
+        setSettings((prev) => ({ ...prev, tokens: { ...prev.tokens, [providerId]: token } }));
+        saveSettingsPatch({ tokens: { [providerId]: token } });
     }, []);
     /** Set (or clear) the API secret for a KEY+SECRET provider (e.g. Alpaca). */
     const setSecret = useCallback((providerId: string, secret: string) => {
-        setSettings((prev) => {
-            const next = { ...prev, secrets: { ...prev.secrets, [providerId]: secret } };
-            saveSettings(next);
-            return next;
-        });
+        setSettings((prev) => ({ ...prev, secrets: { ...prev.secrets, [providerId]: secret } }));
+        saveSettingsPatch({ secrets: { [providerId]: secret } });
     }, []);
 
     useThemeController(settings.theme, settings.colorTheme);
@@ -1007,6 +1001,9 @@ const App: React.FC = () => {
     // the query the shown suggestions were found for: until the debounced search for the typed text answers, the list (and
     // a row highlighted by the mouse resting over it) belongs to an older query and Enter must not pick from it
     const [tickerSuggestionsFor, setTickerSuggestionsFor] = useState<string | null>(null);
+    // the ticker of the loaded meta, for callbacks that must not go stale
+    const loadedSymbolRef = useRef<string>('');
+    loadedSymbolRef.current = meta?.symbol ?? '';
     // AbortControllers so the Cancel button can stop in-flight requests.
     const metaAbort = useRef<AbortController | null>(null);
     const expAbort = useRef<AbortController | null>(null);
@@ -1015,8 +1012,17 @@ const App: React.FC = () => {
 
     const anyLoading = metaLoading || expLoading;
 
+    // the load that brings the previous chain back after a cancel keeps the "cancelled" notice
+    const keepNotice = useRef(false);
+
     /** Cancel whatever request is in flight. */
     const cancelAll = useCallback(() => {
+        // The search emptied the Desk (getDates) while `meta` still is the previous ticker: a new object of the same meta makes
+        // the selection effect load it again, so every tab shows the same ticker (review G-15)
+        if (metaAbort.current && loadedSymbolRef.current) {
+            keepNotice.current = selectedExpsRef.current.length > 0;
+            setMeta((m) => (m ? { ...m } : m));
+        }
         metaAbort.current?.abort();
         expAbort.current?.abort();
         setMetaLoading(false);
@@ -1073,8 +1079,6 @@ const App: React.FC = () => {
     // development, that must not abort the boot restore's request.
     const sourceKey = asOf ? `asof:${asOf.id}` : chainKey;
     const lastSourceKey = useRef(sourceKey);
-    const loadedSymbolRef = useRef<string>('');
-    loadedSymbolRef.current = meta?.symbol ?? '';
     const reloadOnSourceChange = useRef<(symbol: string) => void>(() => {});
     useEffect(() => {
         if (lastSourceKey.current === sourceKey) return;
@@ -1110,6 +1114,7 @@ const App: React.FC = () => {
     selectedExpsRef.current = selectedExps;
     const getDates = useCallback(async (symbol: string, credsOverride?: { token?: string; secret?: string }): Promise<ChainMeta | null> => {
         const sym = symbol.trim().toUpperCase();
+        keepNotice.current = false;
         setError('');
         setNotice('');
         if (!sym) {
@@ -1278,6 +1283,40 @@ const App: React.FC = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cacheRefreshSymbol]);
 
+    const reloadRef = useRef<() => void>(() => {});
+    // ---- Options that expire while the page is open (review G-22): the lists leave out what is over only when a chain is read,
+    // so a page left open past 16:00 kept today's expiration until the next file. Looked at every EXPIRY_CHECK_MS and when
+    // the tab becomes visible; after a settlement (9:30, the close) the shown meta loses the dates that are over and its
+    // chain is read again. Not in a backtest, its clock stands still.
+    const expirySymbol = !asOf && meta ? meta.symbol : null;
+    const metaRef = useRef<ChainMeta | null>(null);
+    metaRef.current = meta;
+    const settledSeen = useRef(0);
+    useEffect(() => { settledSeen.current = settlementsPassed(meta?.expirations ?? []); }, [meta]);
+    useEffect(() => {
+        if (!expirySymbol) return undefined;
+        const check = () => {
+            const shown = metaRef.current;
+            if (!shown || document.visibilityState !== 'visible' || metaAbort.current) return;
+            const live = withoutExpired(shown);
+            if (live === shown && settlementsPassed(shown.expirations) === settledSeen.current) return;
+            if (!live.expirations.length) { reloadRef.current(); return; } // the last date is over: the normal load says so
+            const picked = pickExpirations(selectedExpsRef.current, live.expirations);
+            // "None" stays none, only a selection that lost a date is picked again
+            if (selectedExpsRef.current.length && picked.join(',') !== selectedExpsRef.current.join(',')) {
+                setSelectedExps(picked);
+                patchSettings({ selectedExps: picked });
+            }
+            setMeta({ ...live });
+        };
+        const timer = window.setInterval(check, EXPIRY_CHECK_MS);
+        document.addEventListener('visibilitychange', check);
+        return () => {
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', check);
+        };
+    }, [expirySymbol, patchSettings]);
+
     // Entering, changing or leaving a backtest reloads a ticker from the new source. Opening a snapshot picks the ticker: the
     // only one of a single-ticker backup; with two or more, the stored last ticker when the snapshot has it, else the first one
     // of its list (pickTickerForSnapshot). Leaving puts back the ticker that was open before the backtest. A ticker that is
@@ -1445,7 +1484,8 @@ const App: React.FC = () => {
     const loadChain = useCallback(async () => {
         if (!meta || selectedExps.length === 0) return;
         setError('');
-        setNotice('');
+        if (keepNotice.current) keepNotice.current = false;
+        else setNotice('');
         const ac = new AbortController();
         expAbort.current = ac;
         setExpLoading(true);
@@ -1499,7 +1539,12 @@ const App: React.FC = () => {
             expAbort.current = null;
             setExpLoading(false);
         }
-        if (!meta || selectedExps.length === 0) return;
+        if (!meta) return;
+        if (selectedExps.length === 0) {
+            // nothing selected: no rows of the last selection stay on the Desk (review G-16)
+            setExpData((prev) => (Object.keys(prev).length ? {} : prev));
+            return;
+        }
         // Bulk data is in memory: load at once. Lazy (YAHOO) waits a moment so a quick run of
         // clicks on several dates becomes one load, and each date is already prefetched (below).
         const wait = provider.mode === 'bulk' ? 0 : 200;
@@ -1551,7 +1596,6 @@ const App: React.FC = () => {
     const resetExpirationsRef = useRef(resetExpirations);
     resetExpirationsRef.current = resetExpirations;
     // R reloads the open ticker (the same load as Enter in the ticker field), not while typing, with a modifier or in a backtest
-    const reloadRef = useRef<() => void>(() => {});
     reloadRef.current = () => {
         const symbol = loadedSymbolRef.current;
         if (symbol && !asOf && !lastSourceKey.current.startsWith('asof:')) void getDates(symbol);
@@ -2047,6 +2091,7 @@ const App: React.FC = () => {
                         symbol={meta?.symbol ?? ''}
                         levels={gex.levels}
                         oiUnknown={gex.oiUnknown}
+                        spotEstimated={gex.spotIsEstimated}
                         isFuturesPriced={gex.isFuturesPriced}
                         levelExpCount={selectedExps.length}
                         range={chartRange}

@@ -5,6 +5,7 @@ import { createBacktestController, type SiteReader } from './controller';
 import { siteZipPath } from './entries';
 import { openSnapshot } from './archive';
 import { createMemoryStore } from './store';
+import { zipStamp } from '../history-zip';
 import { errorText } from '../utils';
 import type { ChainResult } from '../types';
 
@@ -228,5 +229,53 @@ describe('backtest errors follow the app language (UiError)', () => {
     const e = c.getState().error;
     expect(e?.message).toBe('Could not open 2099-01-01: 2099-01-01 is not in the archive');
     expect(errorText(e, 'ru')).toBe('Не удалось открыть 2099-01-01: 2099-01-01 нет в архиве');
+  });
+});
+
+describe('a day zip the site wrote again (review G-18)', () => {
+  const ID = '2026-10-09';
+  const path = siteZipPath(ID);
+  const later = async (o: { fail?: boolean } = {}) => {
+    const { store, site } = await (async () => {
+      const s = await setup({ [ID]: ['SPY'] });
+      await s.c.select(ID); // the copy of the first evening run
+      return s;
+    })();
+    const next = await zip(ID, ['SPY', 'QQQ']);
+    site.bytes.set(path, next);
+    const reader: SiteReader = {
+      json: async (p) => (p === 'api/history/index.json' ? { version: 1, snapshots: { [ID]: ['QQQ', 'SPY'] }, stamps: { [ID]: zipStamp(next) } } : site.reader.json(p)),
+      bytes: async (p) => { if (o.fail) throw new Error('offline'); return site.reader.bytes(p); },
+    };
+    const c = createBacktestController({ store, site: reader, now: () => 2000 });
+    await c.refresh();
+    return { c, store, site };
+  };
+
+  test('the list shows the new tickers, opening downloads the new zip once and keeps it', async () => {
+    const { c, site } = await later();
+    expect(c.getState().entries[0].tickers).toEqual(['QQQ', 'SPY']);
+    await c.select(ID);
+    expect(c.getState().active?.snapshot.tickers).toEqual(['QQQ', 'SPY']);
+    await c.select(null);
+    await c.select(ID);
+    expect(site.downloads).toEqual([path, path]); // the old copy, then the new one, no third
+  });
+
+  test('offline the old copy still opens', async () => {
+    const { c } = await later({ fail: true });
+    await c.select(ID);
+    expect(c.getState().error).toBeNull();
+    expect(c.getState().active?.snapshot.tickers).toEqual(['SPY']);
+  });
+
+  test("the user's own file under the same id is never replaced", async () => {
+    const { c, store, site } = await later();
+    const own = await zip(ID, ['SPY']);
+    await store.put({ day: ID, source: 'local', size: own.length, tickers: ['SPY'], addedAt: 1, bytes: own });
+    const before = site.downloads.length;
+    await c.select(ID);
+    expect(site.downloads.length).toBe(before);
+    expect(c.getState().active?.snapshot.tickers).toEqual(['SPY']);
   });
 });

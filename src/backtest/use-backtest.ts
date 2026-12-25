@@ -16,7 +16,8 @@ const siteReader: SiteReader = {
         return JSON.parse(await res.text());
     },
     async bytes(path) {
-        const res = await fetch(path);
+        // a day zip is replaced under the same name: ask the site whether the browser's cached one is still right
+        const res = await fetch(path, { cache: 'no-cache' });
         if (!res.ok) throw new Error(`HTTP ${res.status} for ${path}`);
         return new Uint8Array(await res.arrayBuffer());
     },

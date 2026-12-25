@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { extractEntry, parseZipDirectory } from '../src/history-zip';
+import { extractEntry, parseZipDirectory, zipStamp } from '../src/history-zip';
 import { archiveDay, DamagedZipError, pruneArchives, snapshotsOnDisk, readArchived, readHistoryIndex, syncHistoryIndex, writeFileAtomic, zipPathFor } from './history-archive';
 import { archiveHistory, classifyPayload, fileDay } from './options-data';
 
@@ -38,7 +38,7 @@ describe('archiveDay', () => {
     const bytes = new Uint8Array(readFileSync(zip));
     const manifest = parseZipDirectory(bytes).find((e) => e.name.endsWith('manifest.json'))!;
     expect(JSON.parse(new TextDecoder().decode(extractEntry(bytes, manifest, (x) => new Uint8Array(inflateRawSync(x)))))).toEqual({ version: 1, id: '2026-10-09', date: '2026-10-09', tickers: ['QQQ', 'SPY'] });
-    expect(readHistoryIndex(d.historyDir)).toEqual({ version: 1, snapshots: { '2026-10-09': ['QQQ', 'SPY'] } });
+    expect(readHistoryIndex(d.historyDir)).toEqual({ version: 1, snapshots: { '2026-10-09': ['QQQ', 'SPY'] }, stamps: { '2026-10-09': zipStamp(bytes) } });
   });
 
   test('files of another day and symbols without a file are not archived, no folder is created', () => {
@@ -299,5 +299,31 @@ describe('a damaged day zip (review GEX-M5) and atomic writes (F7)', () => {
     expect(existsSync(`${path}.tmp`)).toBe(false);
     expect(() => writeFileAtomic(join(d.optionsDir, 'missing-dir', 'Y.json'), 'x')).toThrow();
     expect(existsSync(join(d.optionsDir, 'missing-dir', 'Y.json.tmp'))).toBe(false);
+  });
+});
+
+describe('stamps of the index (review G-18)', () => {
+  test('a zip written again on the same day gets another stamp, the zip of another day keeps its own', () => {
+    const d = setup();
+    put(d.optionsDir, 'SPY', '2026-10-08');
+    run(d, ['SPY'], '2026-10-08');
+    put(d.optionsDir, 'SPY', '2026-10-09');
+    run(d, ['SPY'], '2026-10-09');
+    const first = readHistoryIndex(d.historyDir).stamps!;
+    expect(first['2026-10-09']).toBe(zipStamp(new Uint8Array(readFileSync(zipPathFor('2026-10-09', d.historyDir)))));
+    put(d.optionsDir, 'QQQ', '2026-10-09');
+    run(d, ['QQQ'], '2026-10-09');
+    const second = readHistoryIndex(d.historyDir).stamps!;
+    expect(second['2026-10-09']).not.toBe(first['2026-10-09']);
+    expect(second['2026-10-08']).toBe(first['2026-10-08']);
+  });
+
+  test('an index of before the stamps gets them on the next run', () => {
+    const d = setup();
+    put(d.optionsDir, 'SPY', '2026-10-09');
+    run(d, ['SPY'], '2026-10-09');
+    writeFileSync(join(d.historyDir, 'index.json'), JSON.stringify({ version: 1, snapshots: { '2026-10-09': ['SPY'] } }));
+    expect(syncHistoryIndex(d.historyDir)).toBe(true);
+    expect(Object.keys(readHistoryIndex(d.historyDir).stamps!)).toEqual(['2026-10-09']);
   });
 });

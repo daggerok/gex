@@ -38,9 +38,18 @@ export function parseSiteIndex(json: unknown): Map<string, string[]> {
     return out;
 }
 
+/** The fingerprints of the site's zips (`stamps` of api/history/index.json, history-zip.ts zipStamp): id -> stamp. Empty for an older index. */
+export function parseSiteStamps(json: unknown): Map<string, string> {
+    const out = new Map<string, string>();
+    const stamps = (json as { stamps?: unknown } | null)?.stamps;
+    if (!stamps || typeof stamps !== 'object') return out;
+    for (const [id, stamp] of Object.entries(stamps as Record<string, unknown>)) if (isSnapshotId(id) && typeof stamp === 'string') out.set(id, stamp);
+    return out;
+}
+
 /**
  * Site and browser snapshots as one list, newest first. A snapshot in both places is one entry that reads from the browser
- * copy (the one the user brought or fetched), marked `both`.
+ * copy (the one the user brought or fetched), marked `both`; the tickers of a fetched copy are the site's, which may be newer.
  */
 export function mergeEntries(site: ReadonlyMap<string, readonly string[]>, local: ReadonlyArray<Pick<StoredDayMeta, 'day' | 'source' | 'size' | 'tickers'>>): HistoryEntry[] {
     const byId = new Map<string, HistoryEntry>();
@@ -49,7 +58,7 @@ export function mergeEntries(site: ReadonlyMap<string, readonly string[]>, local
         const onSite = site.has(m.day);
         // a site zip that was only fetched and kept is still "site" for the user, an imported or app-made one is "local"
         const source: EntrySource = onSite ? (m.source === 'local' ? 'both' : 'site') : 'local';
-        byId.set(m.day, { id: m.day, label: snapshotLabel(m.day), source, tickers: [...m.tickers], size: m.size });
+        byId.set(m.day, { id: m.day, label: snapshotLabel(m.day), source, tickers: [...(source === 'site' ? site.get(m.day) ?? m.tickers : m.tickers)], size: m.size });
     }
     return Array.from(byId.values()).sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 }

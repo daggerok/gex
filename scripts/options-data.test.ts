@@ -74,6 +74,7 @@ import {
   extraTickers,
   defaultSymbols,
   readTickersFile,
+  DATA_DIR,
   fetchTicker,
   YahooRateLimitError,
   universeRequest,
@@ -974,6 +975,27 @@ describe('fetchTicker fails on HTTP errors instead of writing a partial chain (G
     const p = await fetchTicker('SPY');
     expect(p?.expirations).toEqual(['2026-10-08', '2026-10-10']);
     expect(new Set(p?.quotes.map((q) => q.expiration))).toEqual(new Set(['2026-10-08', '2026-10-10']));
+  });
+
+  test('a date answered with `result: null` keeps the quotes of the previous file, in date order (G-8)', async () => {
+    const file = join(DATA_DIR, 'ZZGEIGHT.json');
+    const old = (expiration: string, strike: number) => ({ symbol: `OLD${strike}`, expiration, side: 'call', strike, openInterest: 7 });
+    try {
+      writeFileSync(file, JSON.stringify({ quotes: [old('2026-10-08', 1), old('2026-10-09', 2), old('2026-10-10', 3)] }));
+      mockChain({ perDate: (d) => (d === D2 ? { status: 200, body: { optionChain: { result: null, error: null } } } : { status: 200, body: chain(d) }) });
+      const p = await fetchTicker('ZZGEIGHT');
+      expect(p?.expirations).toEqual(['2026-10-08', '2026-10-09', '2026-10-10']);
+      expect(p?.quotes.map((q) => q.expiration)).toEqual(['2026-10-08', '2026-10-08', '2026-10-09', '2026-10-10', '2026-10-10']);
+      expect(p?.quotes.filter((q) => q.symbol.startsWith('OLD')).map((q) => q.symbol)).toEqual(['OLD2']); // only the broken date
+      // the last date broken: kept once, not twice, whatever KEEP_EXPIRATIONS says
+      resetYahooSession();
+      mockChain({ perDate: (d) => (d === D3 ? { status: 200, body: { optionChain: { result: null, error: null } } } : { status: 200, body: chain(d) }) });
+      const last = await fetchTicker('ZZGEIGHT');
+      expect(last?.expirations).toEqual(['2026-10-08', '2026-10-09', '2026-10-10']);
+      expect(last?.quotes.filter((q) => q.symbol.startsWith('OLD')).map((q) => q.symbol)).toEqual(['OLD3']);
+    } finally {
+      rmSync(file, { force: true });
+    }
   });
 
   test('every date with the wrong shape fails the ticker instead of reporting "no options"', async () => {

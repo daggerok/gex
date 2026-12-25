@@ -73,7 +73,8 @@ permissions:
   pages: write # the deployment job
   id-token: write # the deployment job
 
-# One data refresh at a time, shared with update-data.yml (a run waits, none is cancelled)
+# One data refresh at a time, shared with update-data.yml. A running one is never cancelled, but only ONE run waits:
+# a newer run of the group cancels the one that waits and takes its place (GitHub docs, "Control workflow concurrency")
 concurrency:
   group: data-refresh
   cancel-in-progress: false

@@ -52,6 +52,11 @@ export function crc32(data: Uint8Array): number {
     return (crc ^ 0xffffffff) >>> 0;
 }
 
+/** Fingerprint of a whole zip file (size and checksum), so the app sees that the site replaced a day zip it holds (review G-18). */
+export function zipStamp(bytes: Uint8Array): string {
+    return `${bytes.length}-${crc32(bytes).toString(16).padStart(8, '0')}`;
+}
+
 /** A name that stays inside the archive: no leading slash, no `..`, no backslash. */
 function safeName(name: string): boolean {
     return name.length > 0 && !name.startsWith('/') && !name.includes('\\') && !name.split('/').includes('..');

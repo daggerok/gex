@@ -119,11 +119,17 @@ function valuationNow(): Date {
  * PM-settled); the same holds for the NDX monthlies (root `NDX`, not the PM-settled `NDXP`) and the RUT monthlies (root
  * `RUT`, not the PM-settled `RUTW`) (owner 2026-10-25, after batch 4). The app treats them as settled at 9:30 New York
  * time that day (the owner's rule, not an exchange time: the settlement value is computed from the opening prices,
- * published later in the morning).
+ * published later in the morning). DJX (not the PM-settled DJXW) and VIX with its weeklys (VIXW) settle the same way (review
+ * G-4): Cboe's specifications end their trading on the business day before the settlement value is calculated. VXN is not
+ * here: Cboe's product list has no VXN options, so there is nothing to confirm its settlement with.
  */
 export const AM_SETTLEMENT_ET = { hour: 9, minute: 30 } as const;
-/** Option roots settled in the morning (the leading letters of an OCC symbol): the SPX, NDX and RUT monthlies (owner 2026-10-25). */
-export const AM_SETTLED_ROOTS: ReadonlySet<string> = new Set(['SPX', 'NDX', 'RUT']);
+/** Option roots settled in the morning (the leading letters of an OCC symbol): the SPX, NDX, RUT and DJX monthlies, all of VIX. */
+export const AM_SETTLED_ROOTS: ReadonlySet<string> = new Set(['SPX', 'NDX', 'RUT', 'DJX', 'VIX', 'VIXW']);
+/** True when EVERY option of `symbol` settles in the morning (VIX: the monthlies and the weeklys), so its dates are over at 9:30. */
+export function settlesOnlyInMorning(symbol: string | null | undefined): boolean {
+    return String(symbol ?? '').trim().toUpperCase().replace(/^[_^.]/, '') === 'VIX';
+}
 /** Smallest time to expiration the model uses before the settlement: 15 minutes (GEX-M1), so gamma stays finite near it. */
 export const MIN_MINUTES_TO_EXPIRATION = 15;
 const YEAR_MS = 365 * 86_400_000;
@@ -144,7 +150,7 @@ export function optionRoot(symbol: string | null | undefined): string {
     return m ? m[1] : '';
 }
 
-/** True for an AM-settled option (AM_SETTLED_ROOTS: SPX, NDX, RUT monthlies, not SPXW, NDXP, RUTW), by its OCC symbol. */
+/** True for an AM-settled option (AM_SETTLED_ROOTS: SPX, NDX, RUT, DJX monthlies and VIX, not SPXW, NDXP, RUTW, DJXW), by its OCC symbol. */
 export function isAmSettled(symbol: string | null | undefined): boolean {
     return AM_SETTLED_ROOTS.has(optionRoot(symbol));
 }
@@ -192,12 +198,26 @@ export function quoteYearsToExpiration(q: { expiration: string; symbol?: string 
  * calendar date, or it is that day after the settlement at the close (batch 4). The same rule as yearsToExpiration's null, so the
  * lists the app shows and the model math agree (GEX-H4). An expiration DATE uses the PM settlement: on an SPX 3rd Friday
  * the date stays listed after 9:30 for its PM-settled SPXW options, its AM-settled SPX quotes are dropped by
- * withoutExpiredQuotes. A malformed date is not "expired" here (yearsToExpiration still refuses it).
+ * withoutExpiredQuotes. `amSettled`: every option of the date settles at 9:30 (settlesOnlyInMorning), so the date ends then.
+ * A malformed date is not "expired" here (yearsToExpiration still refuses it).
  */
-export function isExpired(expiration: string, now: Date = valuationNow()): boolean {
+export function isExpired(expiration: string, now: Date = valuationNow(), amSettled: boolean = false): boolean {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(expiration)) return false;
     if (expiration < marketToday(now)) return true;
-    return expiration === marketToday(now) && now.getTime() > (settlementOf(expiration, false) as number);
+    return expiration === marketToday(now) && now.getTime() > (settlementOf(expiration, amSettled) as number);
+}
+
+/**
+ * How many settlement moments (9:30 and the close of every date) lie before `now`. An open page compares it with the count at
+ * the last look: a different one means that options it shows have expired since (review G-22).
+ */
+export function settlementsPassed(expirations: readonly string[], now: Date = valuationNow()): number {
+    let passed = 0;
+    for (const e of expirations) for (const am of [true, false]) {
+        const settle = settlementOf(e, am);
+        if (settle !== null && now.getTime() > settle) passed += 1;
+    }
+    return passed;
 }
 
 /** True when this quote is over at `now`: isExpired of its date, or an AM-settled quote after 9:30 on its day. */
@@ -367,11 +387,11 @@ const GAMMA_INVERSION_GRID = 64;
  * 7650 with spot 7623.68), so a gamma a little above the Black-Scholes maximum for that strike happens. Then the volatility
  * that comes CLOSEST (the peak) is returned when it is within GAMMA_INVERSION_TOLERANCE of the target, else null.
  */
-export function impliedVolFromGamma(spot: number, strike: number, years: number, gamma: number, refVol?: number | null): number | null {
+export function impliedVolFromGamma(spot: number, strike: number, years: number, gamma: number, refVol?: number | null, dividendYield: number = BS_DIVIDEND_YIELD): number | null {
     if (!(gamma > 0) || !(spot > 0) || !(strike > 0) || !(years > 0)) return null;
     const lnMin = Math.log(GAMMA_INVERSION_MIN_IV);
     const lnMax = Math.log(GAMMA_INVERSION_MAX_IV);
-    const f = (lnSigma: number) => (blackScholesGamma(spot, strike, years, Math.exp(lnSigma)) ?? 0) - gamma;
+    const f = (lnSigma: number) => (blackScholesGamma(spot, strike, years, Math.exp(lnSigma), BS_RISK_FREE_RATE, dividendYield) ?? 0) - gamma;
     const roots: number[] = [];
     let prevX = lnMin;
     let prevF = f(prevX);

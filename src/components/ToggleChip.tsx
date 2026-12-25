@@ -87,6 +87,7 @@ export const ToggleChip: React.FC<{
     const [pos, setPos] = useState({ top: 0, left: 0, placement: 'top' as 'top' | 'bottom' });
 
     const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.target !== e.currentTarget) return; // a key on a swatch opens its palette, it is not the chip's
         if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             onToggle();
