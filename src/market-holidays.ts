@@ -1,6 +1,6 @@
 /// <reference lib="esnext" />
 // ============================================================================
-// US MARKET HOLIDAYS - the full-day NYSE / Nasdaq closures, shared by the fetcher (scripts/options-data.ts: trading days,
+// US MARKET HOLIDAYS - the full-day NYSE / Nasdaq closures and the 13:00 early closes, shared by the fetcher (scripts/options-data.ts: trading days,
 // the monthly expiration, the default expirations) and the app (src/opex.ts: the next OPEX day and the sessions until it).
 // Moved here from scripts/options-data.ts on 2026-12-07 so both read one table. Extend it once a year.
 // ============================================================================
@@ -18,3 +18,16 @@ export const US_MARKET_HOLIDAYS: ReadonlySet<string> = new Set([
     "2028-01-17", "2028-02-21", "2028-04-14", "2028-05-29", "2028-06-19",
     "2028-07-04", "2028-09-04", "2028-11-23", "2028-12-25",
 ]);
+
+/**
+ * `YYYY-MM-DD` of every day the US market closes early, at 13:00 New York (https://www.nyse.com/markets/hours-calendars,
+ * read 2026-12-24; it covers 2026-2028). Extend it together with the holidays.
+ */
+export const US_MARKET_EARLY_CLOSES: ReadonlySet<string> = new Set([
+    "2026-11-27", "2026-12-24",
+    "2027-11-26",
+    "2028-07-03", "2028-11-24",
+]);
+
+/** Hour (New York) the market closes on a `YYYY-MM-DD` day: 13 on an early-close day, else 16. */
+export const marketCloseHour = (day: string): number => (US_MARKET_EARLY_CLOSES.has(day) ? 13 : 16);

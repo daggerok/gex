@@ -2,7 +2,7 @@
 import { zonedTimeToMs } from './backtest/snapshot';
 import { futuresRoot } from './gex';
 import { AM_SETTLED_ROOTS, isFuturesPricedSymbol } from './greeks';
-import { US_MARKET_HOLIDAYS } from './market-holidays';
+import { marketCloseHour, US_MARKET_HOLIDAYS } from './market-holidays';
 import type { NextOpex, OhlcBar, OpexDay, OpexHit, OpexInfo, OpexRate, OpexStats } from './types';
 
 // ============================================================================
@@ -78,13 +78,13 @@ export function isAmSettledIndex(symbol: string | null | undefined): boolean {
 }
 
 /**
- * The last bar is complete once its day's 16:00 New York close has passed at `nowMs` (a bar of an earlier day always is).
+ * The last bar is complete once its day's New York close (marketCloseHour) has passed at `nowMs` (a bar of an earlier day always is).
  * A backtest passes the archived moment as `nowMs`.
  */
 export function lastBarComplete(bars: readonly OhlcBar[], nowMs: number): boolean {
     if (!bars.length) return false;
     const [y, m, d] = dayOf(bars[bars.length - 1].time).split('-').map(Number);
-    return nowMs >= zonedTimeToMs(y, m, d, 16, 0);
+    return nowMs >= zonedTimeToMs(y, m, d, marketCloseHour(dayOf(bars[bars.length - 1].time)), 0);
 }
 
 /**

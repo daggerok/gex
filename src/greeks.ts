@@ -2,6 +2,7 @@
 import type { ChainResult, GreeksSummary, OptionQuote } from './types';
 import { estimateSpot, num } from './utils';
 import { marketDate, zonedTimeToMs } from './backtest/snapshot';
+import { marketCloseHour } from './market-holidays';
 // Lazily-bound to avoid a hard circular-import ordering requirement at module
 // init: vix-pricing.ts itself imports BS_RISK_FREE_RATE/normCdf/normPdf/
 // yearsToExpiration/hasFirstOrderGreeks/hasHigherOrderGreeks from this file.
@@ -99,7 +100,7 @@ let valuationTime: number | null = null;
 
 /**
  * Backtest ("As of" a snapshot): the moment the model greeks are valued at instead of now, in ms since the epoch
- * (snapshotValuationTime: a backup at its own minute, a day archive at the 16:00 close), or null for the real clock. This is
+ * (snapshotValuationTime: a backup at its own minute, a day archive at that day's close), or null for the real clock. This is
  * the only place the app reads the clock for pricing, so a past snapshot shows the greeks it showed at that time. Set when
  * the mode is entered and cleared when it is left.
  */
@@ -112,8 +113,6 @@ function valuationNow(): Date {
     return valuationTime === null ? new Date() : new Date(valuationTime);
 }
 
-/** PM-settled options settle at 16:00 New York time on their expiration day. */
-export const SETTLEMENT_HOUR_ET = 16;
 /**
  * AM-settled options (batch 4, owner 2026-10-25): the SPX monthlies (root `SPX`, not the PM-settled `SPXW`) settle on the
  * opening prints of their expiration day (Cboe lists the standard SPX monthlies as AM-settled and the SPXW weeklies as
@@ -150,7 +149,8 @@ export function isAmSettled(symbol: string | null | undefined): boolean {
     return AM_SETTLED_ROOTS.has(optionRoot(symbol));
 }
 
-/** The settlement moment (ms) of an expiration day: 16:00 New York, or 9:30 for an AM-settled option. Null when malformed. */
+/** The settlement moment (ms) of an expiration day: the market close in New York (16:00, 13:00 on an early-close day,
+ * marketCloseHour) for a PM-settled option, or 9:30 for an AM-settled one. Null when malformed. */
 function settlementOf(expiration: string, amSettled: boolean): number | null {
     const key = amSettled ? `${expiration}|am` : expiration;
     let settle = settlementMs.get(key);
@@ -159,7 +159,7 @@ function settlementOf(expiration: string, amSettled: boolean): number | null {
         if (!m) return null;
         settle = amSettled
             ? zonedTimeToMs(Number(m[1]), Number(m[2]), Number(m[3]), AM_SETTLEMENT_ET.hour, AM_SETTLEMENT_ET.minute)
-            : zonedTimeToMs(Number(m[1]), Number(m[2]), Number(m[3]), SETTLEMENT_HOUR_ET, 0);
+            : zonedTimeToMs(Number(m[1]), Number(m[2]), Number(m[3]), marketCloseHour(expiration), 0);
         settlementMs.set(key, settle);
     }
     return settle;
@@ -167,10 +167,10 @@ function settlementOf(expiration: string, amSettled: boolean): number | null {
 
 /**
  * Years to expiration (GEX-M1, owner-approved 2026-10-25): the real time from `now` to the settlement of the expiration
- * day (16:00 New York, 9:30 for an AM-settled option), as a share of a 365-day calendar year, never below 15 minutes while
+ * day (the market close: 16:00 New York, 13:00 on an early-close day; 9:30 for an AM-settled option), as a share of a 365-day calendar year, never below 15 minutes while
  * the option is alive. Null when the option is over: its expiration day is before the market (New York) calendar date of
- * `now`, or it is that day and `now` is AFTER the settlement (batch 4, owner 2026-10-25: after 16:00 the options expiring
- * today count as expired, no 15-minute floor for them; exactly at the settlement, e.g. a day archive valued at the 16:00
+ * `now`, or it is that day and `now` is AFTER the settlement (batch 4, owner 2026-10-25: after the close the options expiring
+ * today count as expired, no 15-minute floor for them; exactly at the settlement, e.g. a day archive valued at the
  * close, the floor still holds). Replaces the "calendar days + 1" rule of the old Python fetcher (0DTE was 1 day, 24x the
  * real T at 15:00, its at-the-money gamma about 4.9x too low); the day is the New York one, not the browser's local date
  * (review GEX-L2).
@@ -189,7 +189,7 @@ export function quoteYearsToExpiration(q: { expiration: string; symbol?: string 
 
 /**
  * True when the expiration is over at `now` (the valuation time in a backtest): its day is before the market (New York)
- * calendar date, or it is that day after the 16:00 settlement (batch 4). The same rule as yearsToExpiration's null, so the
+ * calendar date, or it is that day after the settlement at the close (batch 4). The same rule as yearsToExpiration's null, so the
  * lists the app shows and the model math agree (GEX-H4). An expiration DATE uses the PM settlement: on an SPX 3rd Friday
  * the date stays listed after 9:30 for its PM-settled SPXW options, its AM-settled SPX quotes are dropped by
  * withoutExpiredQuotes. A malformed date is not "expired" here (yearsToExpiration still refuses it).
