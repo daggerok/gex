@@ -8,6 +8,7 @@ import {
     cacheSet,
     cacheTotalBytes,
     CACHE_MAX_BYTES,
+    clearAll,
     clearCacheData,
     DEFAULT_SETTINGS,
     fmtBytes,
@@ -319,5 +320,26 @@ describe('loadSettings: Auto is the one proxy control (owner 2026-10-26)', () =>
     test('a saved Auto OFF stays OFF, also on a page served from this machine', () => {
         withPage('localhost', JSON.stringify({ proxyAutoPoll: false }), () => expect(loadSettings().proxyAutoPoll).toBe(false));
         expect('localProxyOptIn' in DEFAULT_SETTINGS).toBe(false);
+    });
+});
+
+describe('clearAll', () => {
+    test('removes the app keys but keeps the own custom levels and foreign keys', async () => {
+        const map = new Map([[SETTINGS_KEY, '{}'], ['gex.levelPrefs', '1'], ['gex.customLevels.v1.SPY', '[]'], ['stocks.x', '1']]);
+        const holder = globalThis as unknown as { localStorage?: unknown };
+        const before = holder.localStorage;
+        holder.localStorage = {
+            get length() { return map.size; },
+            key: (i: number) => Array.from(map.keys())[i] ?? null,
+            getItem: (k: string) => map.get(k) ?? null,
+            setItem: (k: string, v: string) => { map.set(k, v); },
+            removeItem: (k: string) => { map.delete(k); },
+        };
+        try {
+            await clearAll();
+            expect(Array.from(map.keys()).sort()).toEqual(['gex.customLevels.v1.SPY', 'stocks.x']);
+        } finally {
+            holder.localStorage = before;
+        }
     });
 });

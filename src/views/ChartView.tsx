@@ -540,6 +540,7 @@ export const ChartView: React.FC<ChartViewProps> = ({ settings, symbol, levels, 
             if (!series) return null;
             let best: { id: string; dist: number } | null = null;
             for (const c of customRef.current) {
+                if (c.hidden) continue; // no line on the chart, so nothing to grab
                 const cy = series.priceToCoordinate(c.price);
                 if (cy == null) continue;
                 const dist = Math.abs(cy - y);

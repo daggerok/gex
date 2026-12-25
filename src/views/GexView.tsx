@@ -898,7 +898,7 @@ export const GexView: React.FC<GexViewProps> = ({
         setDragStart(null);
         setDragEnd(null);
         const strikes = profile.map((p) => p.strike);
-        const existing = customLevels.find((c) => nearestStrike(c.price, strikes) === strike);
+        const existing = customLevels.find((c) => !c.hidden && nearestStrike(c.price, strikes) === strike);
         setLevelDraft(existing
             ? { x, y, price: existing.price, name: existing.name, color: levelColorOf(existing), editId: existing.id }
             : { x, y, price: strike, name: defaultLevelName(customLevels, strike, levels?.spot ?? effSpot, { above: tr('chart.custom.buyside'), below: tr('chart.custom.sellside'), plain: tr('chart.custom.defaultName') }), color: proposeLevelColor(customLevels, strike, levels?.spot ?? effSpot) });

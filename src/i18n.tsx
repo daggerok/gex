@@ -158,7 +158,7 @@ export const translations: Record<Language, Record<string, string>> = {
         'settings.cache.clearSettings': 'Clear settings',
         'settings.cache.clearSettingsHint': 'Provider / theme / color palette / language / keys / proxy / columns',
         'settings.cache.clearAll': 'Clear everything',
-        'settings.cache.clearAllHint': 'Data + settings (full reset)',
+        'settings.cache.clearAllHint': 'Data + settings; your own levels stay',
         'settings.cache.confirm': 'Confirm?',
         'settings.cache.confirmHelp': 'Click “Confirm?” again to proceed, or click away to cancel.',
 
@@ -814,7 +814,7 @@ export const translations: Record<Language, Record<string, string>> = {
         'settings.cache.clearSettings': 'Очистить настройки',
         'settings.cache.clearSettingsHint': 'Провайдер / тема / палитра / язык / ключи / прокси / колонки',
         'settings.cache.clearAll': 'Очистить всё',
-        'settings.cache.clearAllHint': 'Данные + настройки (полный сброс)',
+        'settings.cache.clearAllHint': 'Данные + настройки; свои уровни остаются',
         'settings.cache.confirm': 'Подтвердить?',
         'settings.cache.confirmHelp': 'Нажми «Подтвердить?» ещё раз, чтобы продолжить, или клни вне кнопки для отмены.',
 
