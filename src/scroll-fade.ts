@@ -72,6 +72,9 @@ export function watchScrollFade(box: HTMLElement | null): (() => void) | undefin
     box.setAttribute('data-scroll-fade', '');
     box.addEventListener('scroll', read, { passive: true });
     window.addEventListener('resize', later);
+    // rows that slide in make the box longer for a moment, and no size changes when they land
+    box.addEventListener('animationend', later);
+    box.addEventListener('transitionend', later);
     watchSizes();
     changes?.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     read();
@@ -79,6 +82,8 @@ export function watchScrollFade(box: HTMLElement | null): (() => void) | undefin
         if (frame) cancelAnimationFrame(frame);
         box.removeEventListener('scroll', read);
         window.removeEventListener('resize', later);
+        box.removeEventListener('animationend', later);
+        box.removeEventListener('transitionend', later);
         sizes?.disconnect();
         changes?.disconnect();
     };
