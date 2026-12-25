@@ -9,11 +9,13 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
   - [Features](#features)
   - [Getting started](#getting-started)
   - [TradingView rounds by hand](#tradingview-rounds)
+  - [License](#license)
 - [Оглавление](#russian)
   - [Как пользоваться](#kak-polzovatsya)
   - [Возможности](#vozmozhnosti)
   - [Запуск для разработки](#zapusk)
   - [Раунды TradingView вручную](#raundy-tradingview)
+  - [Лицензия](#licenziya)
 
 ---
 
@@ -206,6 +208,13 @@ The other lines of a round:
 | `partial: publish`, `partial: ok` | tickers and files pushed, the round succeeded |
 
 To change what is printed or how a round works: `scripts/tv/stocks.ts` (ticker lines and the total), `scripts/tv/futures.ts` (futures lines), `scripts/data-local.ts` (publish, squash and deploy)
+
+[back to contents](#toc)
+
+<a id="license"></a>
+## License
+
+MIT, see [LICENSE](LICENSE)
 
 [back to contents](#toc)
 
@@ -402,5 +411,12 @@ DEFAULT_TICKERS="SPY /ES" ./scripts/data-local.ts run partial --tradingview --wa
 | `partial: publish`, `partial: ok` | тикеры и файлы отправлены, раунд прошёл успешно |
 
 Чтобы изменить, что печатается или как работает раунд: `scripts/tv/stocks.ts` (строки тикеров и итог), `scripts/tv/futures.ts` (строки фьючерсов), `scripts/data-local.ts` (публикация, сжатие и deploy)
+
+[к оглавлению](#toc)
+
+<a id="licenziya"></a>
+## Лицензия
+
+MIT, см. [LICENSE](LICENSE)
 
 [к оглавлению](#toc)
