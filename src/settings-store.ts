@@ -1,4 +1,5 @@
 /// <reference lib="esnext" />
+import { STORAGE_PREFIX as CUSTOM_LEVELS_PREFIX } from './custom-levels';
 import { isFuturesPricedSymbol } from './greeks';
 import { DEFAULT_LANGUAGE, LANGUAGES, type Language } from './i18n';
 import { normalizeThemeMode } from './theme-mode';
@@ -357,14 +358,15 @@ export function clearSettingsStore(): void {
 }
 
 /**
- * CLEAR ALL — wipe EVERYTHING this app stored (localStorage settings/legacy
- * keys + the IndexedDB data cache).
+ * CLEAR ALL — wipe what this app stored (localStorage settings/legacy keys + the
+ * IndexedDB data cache). The user's own custom levels stay: they are hand-made,
+ * nothing can download them again.
  */
 export async function clearAll(): Promise<void> {
     try {
         for (let i = localStorage.length - 1; i >= 0; i--) {
             const k = localStorage.key(i);
-            if (k && k.startsWith('gex.')) localStorage.removeItem(k);
+            if (k && k.startsWith('gex.') && !k.startsWith(CUSTOM_LEVELS_PREFIX)) localStorage.removeItem(k);
         }
     } catch { /* ignore */ }
     await idbClear();

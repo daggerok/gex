@@ -117,6 +117,17 @@ async function main(): Promise<void> {
         await button('Delete level').click();
         assert.deepEqual((await stored()).map((l) => l.name), ['Renamed']);
 
+        // a hidden level cannot be grabbed or edited through its invisible line
+        const chip = page.locator('[aria-pressed="true"]:visible', { hasText: 'Renamed' }).first();
+        await chip.click();
+        const kept = (await stored())[0].price;
+        await page.mouse.move(at.x + 60, at.y + 60);
+        await page.mouse.down();
+        await page.mouse.move(at.x + 60, at.y + 120, { steps: 5 });
+        await page.mouse.up();
+        assert.equal((await stored())[0].price, kept, 'a hidden level does not move');
+        await page.locator('[aria-pressed="false"]:visible', { hasText: 'Renamed' }).first().click();
+
         // the GEX tab shows the level
         await page.getByRole('button', { name: 'GEX' }).first().click();
         await page.waitForTimeout(1500);
