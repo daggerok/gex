@@ -14,6 +14,9 @@
  * Not part of the app bundle, never imported by src/ (tests import its helpers).
  *
  * CHANGELOG (newest first)
+ *   t24 - A failed candle request no longer writes a ticker without its price: the spot falls back to quote.regularMarketPrice of
+ *        the options answer. A run that wrote no ticker while at least one failed ends with exit code 1 (runFailed), so
+ *        update-partial-data.yml does not replace the site with the older committed files.
  *   t23 - The flags of every update-data script (owner, 2026-12-15): -h prints the help, -l N / --limit N is MAX_FETCHES=N (for
  *        tests), -p N / --parallel N is CONCURRENCY=N, a flag beats its env var, a wrong value exits 2. The cli-flags block
  *        of etf-std is pasted between its markers (gex cannot import etf-std); runArgs drops the flags before `all` is read.
@@ -976,6 +979,8 @@ interface YahooOptionsResponse {
 export class YahooTicker {
     /** label (YYYY-MM-DD) -> unix expiration, insertion-ordered like yfinance. */
     readonly expirations = new Map<string, number>();
+    /** Price of the underlying in the latest options answer that had one: the spot when the candle request fails. */
+    quotePrice: number | null = null;
 
     constructor(public readonly ticker: string) {}
 
@@ -995,6 +1000,8 @@ export class YahooTicker {
             const first = result[0];
             for (const exp of first.expirationDates as number[]) this.expirations.set(expirationLabel(exp), exp);
             const underlying = (first.quote as Record<string, unknown> | undefined) ?? {};
+            const price = num(underlying.regularMarketPrice);
+            if (price !== null && price > 0) this.quotePrice = price;
             const opt = (first.options as Array<Record<string, unknown>> | undefined) ?? [];
             return opt.length > 0 ? { ...opt[0], underlying } : {};
         }
@@ -1725,7 +1732,8 @@ export async function fetchTicker(symbolIn: string): Promise<Payload | null> {
         return null;
     }
 
-    const spot = await t.lastClose();
+    // one failed candle request must not write a ticker without its price: the options answer carries it too
+    const spot = (await t.lastClose()) ?? t.quotePrice;
     const cboeRows = await fetchCboeGreeks(symbol, matched);
     // Later expirations of the previous file are kept as they were, except that the Cboe overlay of this request also
     // reaches them (it covers the whole chain). Without Cboe rows they are left exactly as stored.
@@ -2106,6 +2114,11 @@ export interface RunCounts {
     unchanged: number;
     "no-options": number;
     failed: number;
+}
+
+/** A run that wrote no ticker while at least one failed: exit code 1, so CI does not build the site from the older committed files. */
+export function runFailed(counts: RunCounts): boolean {
+    return counts.failed > 0 && counts.new + counts.updated + counts.unchanged === 0;
 }
 
 export function outputDoneLine(counts: RunCounts, elapsedSeconds: number, stopped: StopReason | null): string {
@@ -2613,7 +2626,11 @@ export async function main(): Promise<void> {
         for (const p of updatedFiles) console.log(`  * ${p}`);
         console.log(`  (${updatedFiles.length} file(s) written this run)`);
     } else {
-        console.log("  (none - everything was already fresh / skiplisted)");
+        console.log(counts.failed ? "  (none)" : "  (none - everything was already fresh / skiplisted)");
+    }
+    if (runFailed(counts)) {
+        console.error(`${outputLabel("error")} no ticker was written, ${counts.failed} failed: exit code 1`);
+        process.exitCode = 1;
     }
 }
 

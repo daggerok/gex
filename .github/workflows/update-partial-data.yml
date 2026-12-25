@@ -85,6 +85,8 @@ jobs:
     outputs:
       run: ${{ steps.window.outputs.run }}
       chain: ${{ steps.window.outputs.chain }}
+      # true once the site of this run is uploaded: the deploy job needs it, a run whose fetch failed has nothing to publish
+      site: ${{ steps.site.outcome == 'success' }}
     env:
       # THE SWITCH of the intensive mode (see the header): uncommented with "true" = on; commented, "false" or "" = off
       # INTENSIVE: "true"
@@ -198,6 +200,7 @@ jobs:
         uses: actions/configure-pages@v6
 
       - name: Upload the site
+        id: site
         if: steps.window.outputs.run == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
@@ -258,10 +261,11 @@ jobs:
             echo "New York time $now: the session is over, the chain ends here" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-  # Deploys the site the update job built. Shares the `pages` group with github-pages.yml, so a code deploy and this one never overlap.
+  # Deploys the site the update job built, also when only the commit step after the upload failed; no uploaded site (the fetch
+  # wrote no ticker, the build failed) = no deploy, the site of the previous run stays. Shares the `pages` group with github-pages.yml, so a code deploy and this one never overlap.
   deploy:
     needs: update
-    if: ${{ !cancelled() && needs.update.outputs.run == 'true' }}
+    if: ${{ !cancelled() && needs.update.outputs.site == 'true' }}
     runs-on: ubuntu-latest
     concurrency:
       group: pages
