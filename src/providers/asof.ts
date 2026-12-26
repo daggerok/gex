@@ -1,6 +1,6 @@
 /// <reference lib="esnext" />
 import type { Snapshot } from '../backtest/archive';
-import { snapshotDate, snapshotLabel, snapshotValuationTime } from '../backtest/snapshot';
+import { futuresSymbol, snapshotDate, snapshotLabel, snapshotValuationTime } from '../backtest/snapshot';
 import type { DataProvider, TickerSuggestion } from '../types';
 import { chainFromCacheFile, staticProvider } from './cache';
 import { UiError } from '../utils';
@@ -50,7 +50,7 @@ export function makeAsOfProvider(snapshot: Snapshot): DataProvider {
                 .map(({ symbol }) => ({ symbol, source: `Archive ${label}`, hasOptions: true }));
         },
         async fetchAll(symbol) {
-            const raw = symbol.toUpperCase();
+            const raw = futuresSymbol(symbol) ?? symbol.toUpperCase();
             const text = await snapshot.read(raw);
             if (text === null) {
                 throw new UiError('error.asof.missing', { symbol: raw, label, tickers: `${snapshot.tickers.slice(0, 20).join(', ')}${snapshot.tickers.length > 20 ? ', ...' : ''}` });

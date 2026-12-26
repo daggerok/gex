@@ -5,6 +5,8 @@
 // preset of required tickers (the fetcher's default list, api/options/index.json `defaults`).
 // ============================================================================
 
+import { futuresSymbol, isBackupSymbol } from './snapshot';
+
 const KEY = 'gex.backup.choice.v2';
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -16,8 +18,6 @@ type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export type BackupChoice = { mode: 'preset' } | { mode: 'current' } | { mode: 'all' } | { mode: 'custom'; tickers: string[] };
 
 export const PRESET_CHOICE: BackupChoice = { mode: 'preset' };
-
-const TICKER = /^[A-Z0-9][A-Z0-9._-]{0,15}$/;
 
 const defaultStorage = (): Storage | null => {
     try {
@@ -36,7 +36,7 @@ export function loadBackupChoice(storage: Storage | null = defaultStorage()): Ba
         if (j.mode === 'all') return { mode: 'all' };
         if (j.mode === 'current') return { mode: 'current' };
         if (j.mode === 'custom' && Array.isArray(j.tickers)) {
-            const tickers = Array.from(new Set(j.tickers.filter((t): t is string => typeof t === 'string' && TICKER.test(t))));
+            const tickers = Array.from(new Set(j.tickers.filter((t): t is string => typeof t === 'string' && isBackupSymbol(t))));
             if (tickers.length) return { mode: 'custom', tickers };
         }
         return PRESET_CHOICE;
@@ -61,8 +61,9 @@ export function parseTickerInput(text: string): { tickers: string[]; rejected: s
     const tickers: string[] = [];
     const rejected: string[] = [];
     for (const w of words) {
-        if (!/^[A-Z0-9][A-Z0-9._-]{0,15}$/.test(w)) { rejected.push(w); continue; }
-        if (!tickers.includes(w)) tickers.push(w);
+        const symbol = futuresSymbol(w) ?? w;
+        if (!isBackupSymbol(symbol)) { rejected.push(w); continue; }
+        if (!tickers.includes(symbol)) tickers.push(symbol);
     }
     return { tickers, rejected };
 }

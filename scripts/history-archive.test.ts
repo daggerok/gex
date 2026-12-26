@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
+import { buildBackupZip } from '../src/backtest/backup';
 import { extractEntry, parseZipDirectory, zipStamp } from '../src/history-zip';
 import { archiveDay, DamagedZipError, pruneArchives, snapshotsOnDisk, readArchived, readHistoryIndex, syncHistoryIndex, writeFileAtomic, zipPathFor } from './history-archive';
 import { archiveHistory, classifyPayload, fileDay } from './options-data';
@@ -325,5 +326,16 @@ describe('stamps of the index (review G-18)', () => {
     writeFileSync(join(d.historyDir, 'index.json'), JSON.stringify({ version: 1, snapshots: { '2026-10-09': ['SPY'] } }));
     expect(syncHistoryIndex(d.historyDir)).toBe(true);
     expect(Object.keys(readHistoryIndex(d.historyDir).stamps!)).toEqual(['2026-10-09']);
+  });
+});
+
+describe('a backup made in the app with a future, copied into api/history', () => {
+  test('the index lists the future as /ES, not as its file name', async () => {
+    const d = setup();
+    const zip = zipPathFor('2026-10-09-15-42', d.historyDir);
+    mkdirSync(join(zip, '..'), { recursive: true });
+    writeFileSync(zip, await buildBackupZip('2026-10-09-15-42', [{ symbol: '/ES', text: '{}' }, { symbol: 'SPY', text: '{}' }]));
+    expect(syncHistoryIndex(d.historyDir)).toBe(true);
+    expect(readHistoryIndex(d.historyDir).snapshots['2026-10-09-15-42']).toEqual(['/ES', 'SPY']);
   });
 });

@@ -127,6 +127,7 @@ describe('remembered tickers', () => {
     expect(parseTickerInput('spy, ndx;qqq  SPY')).toEqual({ tickers: ['SPY', 'NDX', 'QQQ'], rejected: [] });
     expect(parseTickerInput('SPY ../x $(id)')).toEqual({ tickers: ['SPY'], rejected: ['../X', '$(ID)'] });
     expect(parseTickerInput('   ')).toEqual({ tickers: [], rejected: [] });
+    expect(parseTickerInput('/es es1! ES /zz')).toEqual({ tickers: ['/ES', 'ES'], rejected: ['/ZZ'] });
   });
 });
 
@@ -219,5 +220,46 @@ describe('a backup of old data keeps its dates (review G-13)', () => {
     expect(id('2026-12-24')).toBe('2026-12-24-13-00'); // an early close
     expect(id('2026-12-24', '2026-12-24-13-00')).toBe('2026-12-24-12-59');
     expect(() => id('latest')).toThrow(/bad snapshot id/);
+  });
+});
+
+describe('a backup with a future (/ES)', () => {
+  test('a future alone and in a list with a stock: in the backup and read back under its own name', async () => {
+    const alone = await makeBackup({ provider: bulkProvider('fut-alone', ['/ES']), ctx, symbols: ['/ES'], taken: new Set(), now: NOW });
+    expect(alone.tickers).toEqual(['/ES']);
+    const out = await makeBackup({ provider: bulkProvider('fut-mixed', ['SPY', '/ES']), ctx, symbols: ['SPY', '/ES'], taken: new Set(), now: NOW, customLevels: { '/ES': [{ id: 'a', name: 'ES level', price: 6000 }] } });
+    expect(out.failed).toEqual([]);
+    const back = openSnapshot(out.id, out.bytes);
+    expect(back.tickers).toEqual(['/ES', 'SPY']);
+    expect(JSON.parse((await back.read('/ES'))!).symbol).toBe('/ES');
+    expect(Object.keys(await back.customLevels())).toEqual(['/ES']);
+    const [imported] = await importArchive(out.bytes);
+    expect(imported.tickers).toEqual(['/ES', 'SPY']);
+    // ES is the Eversource stock: the future never takes its name
+    expect(await back.read('ES')).toBeNull();
+    const asOf = makeAsOfProvider(back);
+    expect((await asOf.fetchAll!('es1!', ctx)).symbol).toBe('/ES');
+  });
+
+  test('the opened backup shows the same quotes and levels, the unchanged-OI marks too', async () => {
+    const text = JSON.stringify({
+      symbol: '/ES', updated: '2026-10-09T15:00:00-04:00', date: '2026-10-09', underlyingPrice: 100, expirations: ['2026-10-16'],
+      quotes: [90, 100, 110].flatMap((strike, i) => (['call', 'put'] as const).map((side) => ({
+        symbol: `ES${side}${strike}`, expiration: '2026-10-16', side, strike, bid: 1, ask: 2, mid: 1.5, last: 1.5, volume: 1,
+        openInterest: side === 'call' ? 100 + 90 * i : 500 - 70 * i, oiDate: i ? '2026-10-09' : '2026-10-07', iv: 0.2, gamma: 0.01, greeksSource: 'tradingview',
+      }))),
+    });
+    const source: DataProvider = { ...bulkProvider('fut-levels', ['/ES']), fetchAll: async (s) => chainFromCacheFile(s, JSON.parse(text), s) };
+    setValuationTime(NOW.getTime());
+    try {
+      const shown = await loadFullChain(source, '/ES', ctx);
+      expect(shown.quotes.some((x) => x.oiStale)).toBe(true);
+      const out = await makeBackup({ provider: source, ctx, symbols: ['/ES'], taken: new Set(), now: NOW });
+      const opened = await loadFullChain(makeAsOfProvider(openSnapshot(out.id, out.bytes)), '/ES', ctx);
+      expect(opened.quotes).toEqual(shown.quotes);
+      expect(computeGexLevels(opened.quotes, opened.underlyingPrice!, '/ES')).toEqual(computeGexLevels(shown.quotes, shown.underlyingPrice!, '/ES'));
+    } finally {
+      setValuationTime(null);
+    }
   });
 });

@@ -6,6 +6,7 @@
 // Pure, no Node and no browser APIs. See agentic-workspace docs/repos/gex/spec-backtest.md.
 // ============================================================================
 
+import { futuresRoot } from '../gex';
 import { marketCloseHour } from '../market-holidays';
 
 export const MARKET_TZ = 'America/New_York';
@@ -15,6 +16,31 @@ const ID_RE = /^\d{4}-\d{2}-\d{2}(-\d{2}-\d{2})?$/;
 
 /** A ticker name that is safe to use as a file name inside an archive. */
 export const isTickerName = (s: string): boolean => TICKER_NAME.test(s);
+
+/** `/ES` for any spelling of a known future (`/es`, `ES1!`), null for everything else. */
+export const futuresSymbol = (s: string): string | null => {
+    const root = futuresRoot(s);
+    return root ? `/${root}` : null;
+};
+
+/** What a backup can hold: a ticker name, or a future as `/ES`. */
+export const isBackupSymbol = (s: string): boolean => isTickerName(s) || futuresSymbol(s) === s;
+
+/**
+ * A future's file is `FUTURES-ES.json`: `/` cannot be in a file name, and `ES` is a stock (Eversource). No ticker is
+ * named like that.
+ */
+const FUTURES_FILE = 'FUTURES-';
+const fileNameOfSymbol = (symbol: string): string => (futuresSymbol(symbol) === symbol ? FUTURES_FILE + symbol.slice(1) : symbol);
+
+/** The symbol behind the file name of an entry (without `.json`), null when it is not one a backup can hold. */
+export function symbolOfFileName(name: string): string | null {
+    if (name.startsWith(FUTURES_FILE)) {
+        const future = `/${name.slice(FUTURES_FILE.length)}`;
+        if (futuresSymbol(future) === future) return future;
+    }
+    return isTickerName(name) ? name : null;
+}
 
 /** `YYYY-MM-DD` (automatic end-of-day archive) or `YYYY-MM-DD-HH-mm` (a backup made on demand). */
 export const isSnapshotId = (id: string): boolean => ID_RE.test(id);
@@ -40,8 +66,8 @@ export function snapshotLabel(id: string): string {
     return id.length > 10 ? `${id.slice(0, 10)} ${id.slice(11, 13)}:${id.slice(14, 16)}` : id;
 }
 
-/** `<id>/<SYM>.json` */
-export const tickerEntryName = (id: string, symbol: string): string => `${id}/${symbol}.json`;
+/** `<id>/<SYM>.json`, `<id>/FUTURES-ES.json` for `/ES` */
+export const tickerEntryName = (id: string, symbol: string): string => `${id}/${fileNameOfSymbol(symbol)}.json`;
 
 /** `<id>/manifest.json` */
 export const manifestEntryName = (id: string): string => `${id}/manifest.json`;
