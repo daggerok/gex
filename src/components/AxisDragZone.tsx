@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import * as React from 'react';
+import { useEffect, useRef } from 'react';
 
 /** One running drag: `move` gets the pixels from the press point (right and down are positive), `end` keeps the result */
 export interface AxisDrag {
