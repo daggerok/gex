@@ -656,7 +656,7 @@ async function runTradingView(p: Paths, plan: JobPlan, o: { dryRun: boolean; pub
         return "ok";
     }
     const since = new Date();
-    // a round to publish takes nothing from TradingView that would end up in a public file (candles, open interest, volume, last)
+    // a round to publish takes no candles, volume or last from TradingView, and open interest only when it is newer than Yahoo's can be
     const code = await runLive(plan.command, dirname(__dirname), o.publish ? { ...plan.env, TV_PUBLISH: "1" } : plan.env, null);
     let published = "";
     if (o.publish) {

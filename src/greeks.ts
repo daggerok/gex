@@ -1,8 +1,8 @@
 /// <reference lib="esnext" />
 import type { ChainResult, GreeksSummary, OptionQuote } from './types';
 import { estimateSpot, num } from './utils';
-import { marketDate, zonedTimeToMs } from './backtest/snapshot';
-import { marketCloseHour } from './market-holidays';
+import { marketDate, marketDay, zonedTimeToMs } from './backtest/snapshot';
+import { marketCloseHour, US_MARKET_HOLIDAYS } from './market-holidays';
 // Lazily-bound to avoid a hard circular-import ordering requirement at module
 // init: vix-pricing.ts itself imports BS_RISK_FREE_RATE/normCdf/normPdf/
 // yearsToExpiration/hasFirstOrderGreeks/hasHigherOrderGreeks from this file.
@@ -14,11 +14,13 @@ import { enrichFuturesPricedQuotes } from './vix-pricing';
 import { repairImpliedVols } from './gex';
 
 // ---------------------------------------------------------------------------
-// Client-side Black-Scholes greeks — SINGLE SOURCE OF TRUTH for model math
+// Black-Scholes greeks — SINGLE SOURCE OF TRUTH for model math
 // ---------------------------------------------------------------------------
-// scripts/options-data.ts may attach provider Cboe 1st-order only. All model work
-// (missing 1st-order + λ + 2nd/3rd-order) happens here after every provider
-// fetch, including CACHE. Do not reintroduce BS in the fetcher — that duplicates this.
+// The app calls this file after every provider fetch, including CACHE. The fetcher
+// (scripts/options-data.ts fillModelGreeks, owner 2026-12-25) calls the same functions for
+// the 1st-order greeks a published chain has no provider value for, valued at the time of
+// its quotes (quoteTime); the app adds λ + 2nd/3rd-order to those at that same time
+// (enrichChainResult). Never copy the formulas into scripts/, import them from here.
 // Conventions: theta per calendar day; vega/rho per 1 vol-point / 1pp rate.
 export const BS_RISK_FREE_RATE = 0.045;
 export const BS_DIVIDEND_YIELD = 0.0;
@@ -111,6 +113,34 @@ export function setValuationTime(ms: number | null): void {
 /** "Now" for pricing: the valuation time of a backtest, else the real clock. */
 function valuationNow(): Date {
     return valuationTime === null ? new Date() : new Date(valuationTime);
+}
+
+/** Runs the synchronous `price` with the model valued at `ms`, then puts the earlier valuation time back. */
+export function valuedAt<T>(ms: number, price: () => T): T {
+    const before = valuationTime;
+    setValuationTime(ms);
+    try {
+        return price();
+    } finally {
+        valuationTime = before;
+    }
+}
+
+/** `greeks.fallbackSource` of a cache file whose `black-scholes` greeks the fetcher computed, valued at quoteTime(`updated`). */
+export const FETCHER_MODEL_SOURCE = 'fetcher-black-scholes';
+
+/**
+ * The moment the quotes of a cache file belong to: when it was written (`updated`), but never later than the close of the last
+ * session begun by then. At night, on a weekend and on a holiday the quotes are those of that close, so the greeks of the
+ * same quotes are the same whenever the file is written. Null for an unreadable `updated`.
+ */
+export function quoteTime(updated: string | null | undefined): number | null {
+    const written = Date.parse(updated ?? '');
+    if (!Number.isFinite(written)) return null;
+    const at = (day: string, hour: number) => zonedTimeToMs(Number(day.slice(0, 4)), Number(day.slice(5, 7)), Number(day.slice(8, 10)), hour, 0);
+    let day = marketDay(new Date(written));
+    while (US_MARKET_HOLIDAYS.has(day)) day = marketDay(new Date(at(day, 0))); // midnight still belongs to the weekday before
+    return Math.min(written, at(day, marketCloseHour(day)));
 }
 
 /**
@@ -654,7 +684,14 @@ function withoutModelGreeks(q: OptionQuote): OptionQuote {
  * behavior identical.
  */
 export function enrichChainResult(result: ChainResult, vixFuturesPricing: boolean = false): ChainResult {
-    const quotes = enrichQuotesWithModelGreeks(result.quotes, result.underlyingPrice, result.symbol, vixFuturesPricing);
+    const enrich = () => enrichQuotesWithModelGreeks(result.quotes, result.underlyingPrice, result.symbol, vixFuturesPricing);
+    let quotes = enrich();
+    // what the fetcher computed is completed at the fetcher's time, so all orders of one quote belong to one moment
+    const at = result.greeks?.fallbackSource === FETCHER_MODEL_SOURCE ? quoteTime(result.updated) : null;
+    if (at !== null) {
+        const theirs = valuedAt(at, enrich);
+        quotes = quotes.map((q, i) => (result.quotes[i].greeksSource === 'black-scholes' ? theirs[i] : q));
+    }
     if (quotes === result.quotes && result.greeks) return result;
 
     let computed = 0;

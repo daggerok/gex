@@ -11,7 +11,7 @@ import { resetYahooSession, type Quote } from '../options-data';
 import { TV_SCAN, type Family, type ScanRow } from './chain';
 import { startFakeTv, type FakeTv } from './fake-tv';
 import { assertLocal, DIST_DIR, restoreLocal, saveLocal } from './local-files';
-import { localPayload, occOfScanName, roundTickers, runRound, scanGroups, shareContracts } from './stocks';
+import { localPayload, newestOiDay, occOfScanName, optionValues, roundTickers, runRound, scanGroups, shareContracts } from './stocks';
 import { TV_HTTP } from './ws';
 
 const REPO = join(__dirname, '..', '..');
@@ -347,17 +347,65 @@ describe('TradingView first', () => {
         expect(readFileSync(other, 'utf8')).toBe('{"symbol": "QQQ", "updated": "2026-01-02T10:00:00-05:00"}');
     });
 
-    test('a round to publish asks no candles and no option quotes: Yahoo only', async () => {
-        oiAge = () => 0;
+    test('a round to publish: fresh open interest from TradingView contract by contract, all the rest from Yahoo', async () => {
+        // fresh for the calls from 95 up; the 95 to 105 strikes are the ones Yahoo has (10 a call, 20 a put)
+        oiAge = (symbol) => (/C(9[5-9]|1\d\d)(\.0)?$/.test(symbol) ? 0 : 30);
         process.env.TV_PUBLISH = '1';
         try {
             expect((await round()).failed).toEqual([]);
         } finally {
             delete process.env.TV_PUBLISH;
         }
-        expect(tv.series).toEqual([]);
-        expect(tv.added).toEqual([]);
-        expect(served().sources).toMatchObject({ openInterest: 'yahoo', volume: 'yahoo', last: 'yahoo', chart: 'yahoo' });
+        expect(tv.series).toEqual([]); // no candles
+        const at = (side: string, strike: number) => served().quotes.find((q) => q.strike === strike && q.side === side)!;
+        expect(at('call', 100)).toMatchObject({ openInterest: 100, volume: 3, last: 1.5 }); // 100 + strike % 50 of the fake
+        expect(at('put', 100)).toMatchObject({ openInterest: 20, volume: 3, last: 1.5 }); // an old stamp: Yahoo stays
+        expect(at('call', 110)).toMatchObject({ openInterest: 110, volume: null }); // Yahoo does not know it
+        expect(at('put', 110).openInterest).toBeNull(); // old and unknown to Yahoo: never a made-up value
+        expect(served().sources).toMatchObject({ openInterest: 'mixed', volume: 'yahoo', last: 'yahoo', chart: 'yahoo' });
+    });
+
+    test('a round to publish outside the contract budget keeps Yahoo for the later dates', async () => {
+        oiAge = () => 0;
+        await round({ publish: true, tvContracts: 42 }); // one expiration of 21 strikes
+        const calls = served().quotes.filter((q) => q.strike === 100 && q.side === 'call');
+        expect(calls.map((q) => q.openInterest)).toEqual([100, 10, 10]);
+    });
+
+    test('the newest open interest: 6:30 New York of a trading day, nothing on a weekend or a holiday', () => {
+        const day = (iso: string) => newestOiDay(new Date(iso));
+        expect(day('2026-12-23T11:29:00Z')).toBe('2026-12-22'); // Wednesday 6:29
+        expect(day('2026-12-23T11:30:00Z')).toBe('2026-12-23'); // Wednesday 6:30
+        expect(day('2026-12-25T09:00:00Z')).toBe('2026-12-24'); // the holiday, at night
+        expect(day('2026-12-25T18:00:00Z')).toBe('2026-12-24'); // the holiday, midday
+        expect(day('2026-12-26T05:04:00Z')).toBe('2026-12-24'); // Saturday
+        expect(day('2026-12-28T11:00:00Z')).toBe('2026-12-24'); // Monday 6:00
+        expect(day('2026-12-28T12:00:00Z')).toBe('2026-12-28'); // Monday 7:00
+        expect(day('2026-07-06T10:30:00Z')).toBe('2026-07-06'); // 6:30 in summer time
+    });
+
+    test('SPY 2026-12-28 740: fresh wins, larger or smaller; equal, older, unstamped or missing leaves Yahoo', () => {
+        const w = { symbol: 'OPRA:SPY261228C740.0', root: 'SPY', exp: 20261228, side: 'call' as const, strike: 740 };
+        const occ = 'SPY261228C00740000';
+        const stamp = (iso: string) => Date.parse(iso) / 1000;
+        const scan = new Map<string, ScanRow>([[occ, { name: '', iv: 0.07, delta: 0.5, gamma: 0.07, theta: 0, vega: 0, rho: 0, bid: 1, ask: 2 }]]);
+        const oi = (now: string, answer: unknown, yahoo: number | null = 3092) => {
+            const at = new Date(now);
+            const answers = new Map(answer === undefined ? [] : [[w.symbol, { oi: answer }]]);
+            const tvValues = optionValues(new Map([[occ, w]]), answers, at, newestOiDay(at));
+            return localPayload({ symbol: 'SPY', wanted: [w], scan, yahoo: new Map([[occ, { openInterest: yahoo } as Quote]]), tv: tvValues, publish: true, price: 740, underlyingMode: null, now: at }).payload.quotes[0].openInterest;
+        };
+        const thursday = { value: 6506, time: stamp('2026-12-24T11:30:00Z') };
+        for (const now of ['2026-12-24T12:00:00Z', '2026-12-25T09:00:00Z', '2026-12-26T05:04:00Z', '2026-12-28T11:00:00Z']) expect(oi(now, thursday)).toBe(6506);
+        expect(oi('2026-12-28T12:00:00Z', thursday)).toBe(3092); // Monday 7:00: Yahoo may already have Monday's
+        expect(oi('2026-12-26T05:04:00Z', { ...thursday, value: 5 })).toBe(5); // fresher, not larger
+        expect(oi('2026-12-26T05:04:00Z', { ...thursday, value: 0 })).toBe(0); // a stamped 0 is a value
+        expect(oi('2026-12-26T05:04:00Z', { ...thursday, value: 3092 })).toBe(3092);
+        expect(oi('2026-12-26T05:04:00Z', { value: 6506, time: stamp('2026-12-23T11:30:00Z') })).toBe(3092);
+        expect(oi('2026-12-26T05:04:00Z', { value: 6506 })).toBe(3092); // no stamp
+        expect(oi('2026-12-26T05:04:00Z', { time: thursday.time })).toBe(3092); // no value
+        expect(oi('2026-12-26T05:04:00Z', undefined)).toBe(3092); // not answered
+        expect(oi('2026-12-26T05:04:00Z', undefined, null)).toBeNull();
     });
 
     test('the contract budget goes out one expiration per ticker in turn, nearest first', () => {
