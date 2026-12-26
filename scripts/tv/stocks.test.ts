@@ -11,7 +11,7 @@ import { resetYahooSession, type Quote } from '../options-data';
 import { TV_SCAN, type Family, type ScanRow } from './chain';
 import { startFakeTv, type FakeTv } from './fake-tv';
 import { assertLocal, DIST_DIR, restoreLocal, saveLocal } from './local-files';
-import { localPayload, newestOiDay, occOfScanName, optionValues, roundTickers, runRound, scanGroups, shareContracts } from './stocks';
+import { localPayload, newestOiDay, occOfScanName, optionValues, roundTickers, runRound, scanGroups, shareContracts, TV_FIRST_TICKERS } from './stocks';
 import { TV_HTTP } from './ws';
 
 const REPO = join(__dirname, '..', '..');
@@ -413,6 +413,20 @@ describe('TradingView first', () => {
         expect(shareContracts([[10, 10, 10], [10, 10]], 35)).toEqual([2, 1]);
         expect(shareContracts([[50, 1], [10, 10]], 30)).toEqual([0, 2]);
         expect(shareContracts([[], [10]], 6000)).toEqual([0, 1]);
+    });
+
+    test('SPY, QQQ and SPX take the later expirations first, every ticker keeps its nearest one', () => {
+        const chain = [10, 10, 10, 10];
+        const first = [false, true, false, true];
+        // 40 for the nearest dates of all four, the other 40 to the two marked ones
+        expect(shareContracts([chain, chain, chain, chain], 80, first)).toEqual([1, 3, 1, 3]);
+        // both marked ones have all their dates, the others share the rest
+        expect(shareContracts([chain, chain, chain, chain], 120, first)).toEqual([2, 4, 2, 4]);
+        // too little for every nearest date: list order, nothing extra for the marked ones
+        expect(shareContracts([chain, chain, chain, chain], 30, first)).toEqual([1, 1, 1, 0]);
+        // without a marked ticker as before
+        expect(shareContracts([chain, chain, chain, chain], 80, [false, false, false, false])).toEqual([2, 2, 2, 2]);
+        expect(TV_FIRST_TICKERS).toEqual(['SPY', 'QQQ', 'SPX']);
     });
 });
 
