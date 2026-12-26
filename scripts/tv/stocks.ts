@@ -60,8 +60,8 @@ export const MAX_TV_FAILURES = 3;
 export const ROUND_DEADLINE_MS = 15 * 60_000;
 /** Nearest expirations of a ticker outside the default list (MAX_EXPIRATIONS of the partial job). */
 const OTHER_EXPIRATIONS = 15;
-/** Option contracts a round asks on the quote session for open interest, volume and last (120 messages, about 60 s). */
-export const TV_ROUND_CONTRACTS = 6000;
+/** Option contracts a round asks on the quote session for open interest, volume and last (240 messages, about 2 minutes). */
+export const TV_ROUND_CONTRACTS = 12_000;
 /** An expiration with this share of fresh TradingView open interest needs no Yahoo request. */
 export const FRESH_OI_SHARE = 0.95;
 /** Daily bars asked for one chart, more than the sessions of a year. */
