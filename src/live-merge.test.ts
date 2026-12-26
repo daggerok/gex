@@ -47,6 +47,13 @@ describe('the stream over the published file', () => {
         const none: ChainResult = { ...file, quotes: file.quotes.map((x) => ({ ...x, openInterest: null })) };
         expect(oi({ oiDate: '2098-12-20' }, none)).toMatchObject({ openInterest: 300, oiDate: '2098-12-20' });
     });
+
+    test('a file written on a holiday carries the holiday: open interest of the session before it is current', () => {
+        const oi = (dataDate: string, oiDate: string) => at(mergeLiveOverFile({ ...file, dataDate }, live({ oiDate })), '2099-01-04', 690)[0]!.openInterest;
+        expect(oi('2026-12-25', '2026-12-24')).toBe(300); // Christmas, a Friday
+        expect(oi('2026-12-25', '2026-12-23')).toBe(100);
+        expect(oi('2026-12-28', '2026-12-24')).toBe(100); // a normal Monday
+    });
 });
 
 describe('updates in memory', () => {

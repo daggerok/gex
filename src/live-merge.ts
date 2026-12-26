@@ -1,4 +1,5 @@
 /// <reference lib="esnext" />
+import { sessionOnOrBefore } from './opex';
 import type { ChainResult, OptionQuote } from './types';
 
 // ============================================================================
@@ -19,6 +20,7 @@ export function contractKey(q: Pick<OptionQuote, 'symbol' | 'expiration' | 'side
 /**
  * The streamed contract with the open interest to show. TradingView stamps each value with its day; one from before the
  * trading day of the file is older than the file's value, so the file's is used then, and also when TradingView has none.
+ * `fileDay` is a trading day (mergeLiveOverFile): a file written on a holiday carries the holiday (2026-12-25).
  */
 export function withNewerOi(live: OptionQuote, file: OptionQuote, fileDay: string | null | undefined): OptionQuote {
     const current = live.openInterest != null && (!live.oiDate || !fileDay || live.oiDate >= fileDay);
@@ -37,12 +39,13 @@ export function withNewerOi(live: OptionQuote, file: OptionQuote, fileDay: strin
 export function mergeLiveOverFile(file: ChainResult, live: ChainResult): ChainResult {
     const rest = new Map<string, OptionQuote>();
     file.quotes.forEach((q) => rest.set(contractKey(q), q));
+    const fileDay = file.dataDate ? sessionOnOrBefore(file.dataDate) : null;
     const quotes = live.quotes.map((q) => {
         const key = contractKey(q);
         const old = rest.get(key);
         if (!old) return q;
         rest.delete(key);
-        return withNewerOi(q, old, file.dataDate);
+        return withNewerOi(q, old, fileDay);
     });
     rest.forEach((q) => quotes.push(q));
     quotes.sort((a, b) => (a.expiration < b.expiration ? -1 : a.expiration > b.expiration ? 1 : a.strike - b.strike || (a.side === b.side ? 0 : a.side === 'call' ? -1 : 1)));

@@ -43,7 +43,7 @@ Options GEX board in English and Russian: enter a ticker, pick expirations and s
 - A strike with neither open interest nor volume in the data is left out of the GEX chart and the Board; when the whole selection has none, GEX, Board and Chart say so
 
 **Data source**
-- A ticker opens from the cache published with the site; with the local proxy running, stocks and indices then stream from your TradingView account, 15 minutes delayed, also on the published site. The stream covers expirations within 42 days and strikes within 6% of the price, the rest stays from the cache
+- A ticker opens from the cache published with the site; with the local proxy running, stocks and indices then stream from your TradingView account, 15 minutes delayed, also on the published site. The stream covers expirations within 42 days and strikes within 6% of the price (at least the 10 nearest), the rest stays from the cache
 - With the proxy a ticker that is not in the cache loads from TradingView, and so do the daily candles
 - A label next to the ticker says where the data came from (`TV 15m delayed`, `CACHE 2026-10-23`) and its tooltip says why live is off
 - An Auto switch in the top bar turns the proxy discovery on or off
@@ -240,7 +240,7 @@ To change what is printed or how a round works: `scripts/tv/stocks.ts` (ticker l
 - Страйк, по которому в данных нет ни открытого интереса, ни объёма, не попадает на график GEX и в Board; если их нет во всей выборке, GEX, Board и Chart пишут об этом
 
 **Источник данных**
-- Тикер открывается из кэша, опубликованного с сайтом; с запущенным локальным прокси акции и индексы затем идут потоком из твоего аккаунта TradingView с задержкой 15 минут, и на опубликованном сайте тоже. Поток охватывает экспирации на 42 дня и страйки в пределах 6% от цены, остальное остаётся из кэша
+- Тикер открывается из кэша, опубликованного с сайтом; с запущенным локальным прокси акции и индексы затем идут потоком из твоего аккаунта TradingView с задержкой 15 минут, и на опубликованном сайте тоже. Поток охватывает экспирации на 42 дня и страйки в пределах 6% от цены (не меньше 10 ближайших), остальное остаётся из кэша
 - С прокси тикер, которого нет в кэше, грузится из TradingView, дневные свечи тоже
 - Метка рядом с тикером показывает источник (`TV 15m delayed`, `CACHE 2026-10-23`), её подсказка объясняет, почему нет живых данных
 - Переключатель Auto в верхней панели включает и выключает поиск прокси

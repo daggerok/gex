@@ -50,6 +50,13 @@ const isSession = (day: string): boolean => {
     return wd !== 0 && wd !== 6 && !US_MARKET_HOLIDAYS.has(day);
 };
 
+/** The last trading session on or before `day`: a file written on a holiday carries that day, its data are older. */
+export function sessionOnOrBefore(day: string): string {
+    let d = day;
+    while (!isSession(d)) d = shiftDay(d, -1);
+    return d;
+}
+
 /** `day` itself when it is a trading session, else the first session after it (both `YYYY-MM-DD`). */
 export function sessionOnOrAfter(day: string): string {
     let d = day;

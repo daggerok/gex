@@ -4,7 +4,7 @@
 // symbols, the window, scanner names. No network.
 import { describe, expect, test } from 'bun:test';
 import { occSymbol, oiDay, openInterestOf, opraStrike, optionSymbol, type Family, type ScanRow } from './chain';
-import { hybridWanted, underlyingCandidates, withOpraNames } from './hybrid';
+import { hybridWanted, strikesNear, underlyingCandidates, withOpraNames } from './hybrid';
 
 describe('OPRA symbols', () => {
     test('the strike always carries a decimal; OCC for Cboe; futures unchanged', () => {
@@ -48,11 +48,19 @@ describe('the hybrid window', () => {
         series(20261218, '2026-12-18T21:00:00Z', [760]), // 53 days: out
     ] }];
     test('open expirations within 42 days, strikes within +/-6%, calls and puts in order', () => {
-        const w = hybridWanted(families, 760, now);
+        const w = hybridWanted(families, 760, now, 42, 0.06, 3);
         expect(Array.from(new Set(w.map((x) => x.exp)))).toEqual([20261026, 20261204]);
         expect(Array.from(new Set(w.filter((x) => x.exp === 20261026).map((x) => x.strike)))).toEqual([740, 760, 780]);
         expect(w[0].symbol).toBe('OPRA:SPY261026C740.0');
         expect(w[1].symbol).toBe('OPRA:SPY261026P740.0');
+    });
+
+    test('a cheap stock gets its nearest strikes when 6% of the price holds too few', () => {
+        const cheap = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10];
+        expect(strikesNear(cheap, 2.24)).toEqual([0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6]);
+        expect(strikesNear([7, 8], 2.24)).toEqual([7, 8]);
+        const spy = Array.from({ length: 200 }, (_, i) => 640 + i);
+        expect(strikesNear(spy, 740)).toEqual(spy.filter((k) => k >= 695.6 && k <= 784.4));
     });
 
     test('scanner names of whole strikes found under the quote symbol too', () => {

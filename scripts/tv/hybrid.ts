@@ -13,7 +13,7 @@
  *   GET /api/tv/status            {"hybrid":true,"feeds":[{"symbol","state","options"}]}
  *
  * A feed starts when the first page subscribes and stops HYBRID_IDLE_MS after the last one left; at most
- * HYBRID_MAX_FEEDS at once. Window: expirations within HYBRID_DAYS, strikes within +/- WINDOW_PCT of the price, quote
+ * HYBRID_MAX_FEEDS at once. Window: expirations within HYBRID_DAYS, strikes within +/- WINDOW_PCT of the price and at least HYBRID_MIN_STRIKES, quote
  * sessions of QUOTE_SESSION_LIMIT added 50 symbols per message 0.5 s apart (SPX takes about a minute). OPRA data is for
  * personal use: it is never written to a file, never to api/, never committed. No session value or token is printed.
  */
@@ -30,6 +30,8 @@ import type { Payload } from '../options-data';
 
 /** Expirations within this many days are watched. */
 export const HYBRID_DAYS = 42;
+/** Every expiration has at least this many strikes, the nearest ones: 6% of a $2 stock holds none (PLUG, 2026-12-26). */
+export const HYBRID_MIN_STRIKES = 10;
 /** TradingView's scanner greeks are read this often per feed. */
 export const HYBRID_SCAN_MS = 45_000;
 /** A feed that could not start tries again: a new login or a finished pause, and any other error. */
@@ -56,15 +58,22 @@ export function underlyingCandidates(ticker: string): string[] {
     return INDEX_UNDERLYINGS[t] ?? [`NASDAQ:${t}`, `NYSE:${t}`, `AMEX:${t}`, `CBOE:${t}`, `NYSEARCA:${t}`];
 }
 
+/** Strikes within +/- `pct` of `center`, or the `min` nearest ones when the window holds fewer; ascending. */
+export function strikesNear(strikes: readonly number[], center: number, pct: number = WINDOW_PCT, min: number = HYBRID_MIN_STRIKES): number[] {
+    const inside = strikesInWindow(strikes, center, pct);
+    if (inside.length >= min) return inside;
+    return strikes.slice().sort((a, b) => Math.abs(a - center) - Math.abs(b - center) || a - b).slice(0, min).sort((a, b) => a - b);
+}
+
 /** Calls and puts of every series that expires within `days` (and is still open), strikes within the window. */
-export function hybridWanted(families: readonly Family[], center: number, now: Date, days: number = HYBRID_DAYS, pct: number = WINDOW_PCT): WantedOption[] {
+export function hybridWanted(families: readonly Family[], center: number, now: Date, days: number = HYBRID_DAYS, pct: number = WINDOW_PCT, min: number = HYBRID_MIN_STRIKES): WantedOption[] {
     const out: WantedOption[] = [];
     const until = now.getTime() + days * 86_400_000;
     for (const family of families) {
         for (const series of family.series) {
             const t = new Date(series.expTime).getTime();
             if (!(t > now.getTime()) || t > until) continue;
-            for (const strike of strikesInWindow(series.strikes, center, pct)) {
+            for (const strike of strikesNear(series.strikes, center, pct, min)) {
                 out.push({ symbol: optionSymbol(family.prefix, series.root, series.exp, 'call', strike), root: series.root, exp: series.exp, side: 'call', strike });
                 out.push({ symbol: optionSymbol(family.prefix, series.root, series.exp, 'put', strike), root: series.root, exp: series.exp, side: 'put', strike });
             }
