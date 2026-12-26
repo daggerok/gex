@@ -13,7 +13,8 @@
  *                the scanner: bid, ask, iv and greeks of every contract, one request at a time, at most one a second
  *   Yahoo        what TradingView did not give: the candles of a symbol it refused, open interest of every expiration
  *                with less than FRESH_OI_SHARE fresh values, volume and last where TradingView had none. With
- *                TV_PUBLISH=1 (`--publish`) the candles, open interest, volume and last all come from Yahoo
+ *                TV_PUBLISH=1 (`--publish`) the candles, volume and last all come from Yahoo, and so does the open
+ *                interest of a contract unless TradingView's is stamped with the newest published day (newestOiDay)
  *   Cboe         nothing, never asked
  *
  * The files have the schema of scripts/options-data.ts plus `sources` (which value came from where) and go only into
@@ -32,7 +33,7 @@ import { join } from 'node:path';
 import { futuresRoot } from '../../src/gex';
 import {
     canonical, classifyPayload, dateIso, defaultSymbols, expirationRuleOn, extraTickers, fetchChartFile, isoWithOffset, lastTradingDay, marketDay, mid, PyInt, pyJsonDumps,
-    resolveOptions, rowsFromChain, selectDefaultExpirations, todayDate, universeRequest, YahooRateLimitError, YahooShapeError, type ChartFile, type Payload, type Quote,
+    resolveOptions, rowsFromChain, selectDefaultExpirations, todayDate, universeRequest, wallClock, YahooRateLimitError, YahooShapeError, type ChartFile, type Payload, type Quote,
 } from '../options-data';
 import { chartFileFromBars, openBarsReader, type BarsReader } from './bars';
 import {
@@ -151,6 +152,8 @@ export interface MergeInput {
     tv?: ReadonlyMap<string, OptionValues>;
     /** expirations Yahoo was asked for, they take its open interest; all of them when left out */
     yahooDates?: ReadonlySet<string>;
+    /** `--publish`: open interest in `tv` wins over Yahoo's, contract by contract; volume and last are Yahoo's */
+    publish?: boolean;
     price: number;
     underlyingMode: string | null;
     now: Date;
@@ -181,9 +184,25 @@ const finiteOrNull = (v: unknown): number | null => (typeof v === 'number' && Nu
 const contractsOf = (wanted: readonly WantedOption[], date: string): Map<string, WantedOption> =>
     new Map(wanted.filter((w) => isoDate(w.exp) === date).map((w) => [occSymbol(occRoot(w.root), w.exp, w.side, w.strike), w]));
 
-/** TradingView's answers by OCC symbol; `oi` counts only from the previous trading day on (older values stay for weeks). */
-export function optionValues(wanted: ReadonlyMap<string, WantedOption>, answers: ReadonlyMap<string, QuoteValues>, now: Date): Map<string, OptionValues> {
-    const oldest = dateIso(lastTradingDay(todayDate(new Date(now.getTime() - 86_400_000))));
+/** The last trading day before today (market time). */
+const previousTradingDay = (now: Date): string => dateIso(lastTradingDay(todayDate(new Date(now.getTime() - 86_400_000))));
+
+/** Open interest of the US options comes out once a trading day, at 6:30 New York: TradingView stamps it with that minute. */
+const OI_PUBLISHED_MINUTE = 6 * 60 + 30;
+
+/**
+ * The day of the newest open interest anybody can have at `now`: today from 6:30 New York on a trading day, else the last
+ * trading day before (nothing is published on a weekend or a holiday). Yahoo sends no date with its open interest, so this is
+ * what proves a TradingView value fresh: stamped with this day it cannot be older than Yahoo's.
+ */
+export function newestOiDay(now: Date): string {
+    const today = todayDate(now);
+    const wall = wallClock(now);
+    return wall.hour * 60 + wall.minute >= OI_PUBLISHED_MINUTE ? dateIso(lastTradingDay(today)) : previousTradingDay(now);
+}
+
+/** TradingView's answers by OCC symbol; `oi` counts only from the day `oldest` on (older values stay for weeks), by default the previous trading day. */
+export function optionValues(wanted: ReadonlyMap<string, WantedOption>, answers: ReadonlyMap<string, QuoteValues>, now: Date, oldest: string = previousTradingDay(now)): Map<string, OptionValues> {
     const out = new Map<string, OptionValues>();
     wanted.forEach((w, occ) => {
         const v = answers.get(w.symbol);
@@ -217,13 +236,13 @@ export function localPayload(i: MergeInput): { payload: LocalPayload; withGamma:
         if (g.gamma != null) withGamma++;
         const t = i.tv?.get(occ);
         const fromYahoo = !i.yahooDates || i.yahooDates.has(isoDate(w.exp));
-        const openInterest = fromYahoo ? pick(used.oi, null, y?.openInterest) : pick(used.oi, t?.oi, null);
+        const openInterest = fromYahoo ? pick(used.oi, i.publish ? t?.oi : null, y?.openInterest) : pick(used.oi, t?.oi, null);
         if (openInterest != null) withOi++;
         const bid = g.bid ?? null;
         const ask = g.ask ?? null;
         quotes.push({
             symbol: occ, expiration: isoDate(w.exp), side: w.side, strike: w.strike, bid, ask, mid: mid(bid, ask),
-            last: pick(used.last, t?.last, y?.last), volume: pick(used.volume, t?.volume, y?.volume), openInterest,
+            last: pick(used.last, i.publish ? null : t?.last, y?.last), volume: pick(used.volume, i.publish ? null : t?.volume, y?.volume), openInterest,
             iv: g.iv, delta: g.delta, gamma: g.gamma, theta: g.theta, vega: g.vega, rho: g.rho,
             greeksSource: complete ? 'tradingview' : null, greeksMissingReason: complete ? null : 'tradingview_missing',
         });
@@ -384,7 +403,7 @@ export interface RoundOptions {
     dist?: string;
     session?: TvSession | null;
     scanIntervalMs?: number;
-    /** `--publish`: the candles, open interest, volume and last come from Yahoo only (default: TV_PUBLISH=1) */
+    /** `--publish`: the candles, volume and last come from Yahoo only, open interest from TradingView only when it is of the newest day (default: TV_PUBLISH=1) */
     publish?: boolean;
     /** option contracts a round may ask on the quote session (tests) */
     tvContracts?: number;
@@ -533,7 +552,6 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
 
             // one contract count per wanted expiration of every ticker, to share the round's budget
             const sizes = o.tickers.map((ticker) => {
-                if (publish) return [];
                 try {
                     const { families } = underlyings.find(ticker);
                     const dates = localExpirations(families, new Date(), byRule.has(ticker));
@@ -574,14 +592,16 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                         const perDate = askDates.map((date) => ({ date, contracts: contractsOf(wanted, date) }));
                         const asked = new Map<string, WantedOption>();
                         perDate.forEach((d) => d.contracts.forEach((w, occ) => asked.set(occ, w)));
-                        const tv = asked.size ? optionValues(asked, await readOptions(Array.from(asked.values(), (w) => w.symbol)), new Date()) : new Map<string, OptionValues>();
-                        const covered = new Set(perDate.filter((d) => d.contracts.size > 0
+                        const answers = asked.size ? await readOptions(Array.from(asked.values(), (w) => w.symbol)) : new Map<string, QuoteValues>();
+                        const tv = optionValues(asked, answers, new Date(), publish ? newestOiDay(new Date()) : undefined);
+                        // a round to publish asks Yahoo for every date: the volume and last are Yahoo's there
+                        const covered = new Set(publish ? [] : perDate.filter((d) => d.contracts.size > 0
                             && Array.from(d.contracts.keys()).filter((occ) => tv.get(occ)?.oi != null).length >= d.contracts.size * FRESH_OI_SHARE).map((d) => d.date));
                         const yahooDates = new Set(dates.filter((d) => !covered.has(d)));
                         const yahoo = yahooDates.size ? await yahooRows(ticker, Array.from(yahooDates)) : new Map<string, Quote>();
                         const scan = await readScan(scanUnderlyings(series.name, series.families), groups);
                         const now = underlyings.find(ticker);
-                        const built = localPayload({ symbol: ticker, wanted, scan, yahoo, tv, yahooDates, price: now.price, underlyingMode: now.mode, now: new Date() });
+                        const built = localPayload({ symbol: ticker, wanted, scan, yahoo, tv, yahooDates, publish, price: now.price, underlyingMode: now.mode, now: new Date() });
                         let chart: ChartFile | null = null;
                         try {
                             // the candidate that lists the options is the underlying, its candles are asked under the same name
@@ -680,7 +700,7 @@ async function main(): Promise<void> {
         process.exit(1);
     }, ROUND_DEADLINE_MS).unref();
     const started = Date.now();
-    console.log(`TradingView, local only: ${tickers.length} ticker(s)${futures.length ? ` and ${futures.map((r) => `/${r}`).join(' ')}` : ''} -> dist/api (gitignored); greeks, IV, bid, ask and price from TradingView, ${process.env.TV_PUBLISH === '1' ? 'candles, open interest, volume and last from Yahoo (--publish)' : 'candles, open interest, volume and last from TradingView first, else Yahoo'}, no Cboe`);
+    console.log(`TradingView, local only: ${tickers.length} ticker(s)${futures.length ? ` and ${futures.map((r) => `/${r}`).join(' ')}` : ''} -> dist/api (gitignored); greeks, IV, bid, ask and price from TradingView, ${process.env.TV_PUBLISH === '1' ? 'candles, volume and last from Yahoo, open interest from TradingView where it is of the newest day, else Yahoo (--publish)' : 'candles, open interest, volume and last from TradingView first, else Yahoo'}, no Cboe`);
     const r = await runRound({ tickers, futures });
     console.log(`TradingView round: ${r.updated.length} updated, ${r.unchanged.length} unchanged, ${r.failed.length} failed in ${((Date.now() - started) / 1000).toFixed(1)}s${r.failed.length ? `: ${r.failed.map((f) => f.ticker).join(' ')} keep their earlier file` : ''}`);
     if (r.failed.length) process.exitCode = 1;

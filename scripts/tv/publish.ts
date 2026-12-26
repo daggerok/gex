@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { writeFileAtomic } from '../history-archive';
-import { classifyPayload, dateIso, DEFAULT_SYMBOLS, marketDay, planIndex, PyInt, pyJsonDumps, selectDefaultExpirations, todayDate, writeLatest, type Quote } from '../options-data';
+import { classifyPayload, dateIso, DEFAULT_SYMBOLS, fillModelGreeks, marketDay, planIndex, PyInt, pyJsonDumps, selectDefaultExpirations, todayDate, writeLatest, type Payload, type Quote } from '../options-data';
 import { HOLD_FILE, HOLD_MS, isHeld, readStamps } from './hold';
 import { DIST_DIR, FUTURES_KIND, futuresChartSymbol, LOCAL_DIR, LOCAL_KINDS, updatedOf } from './local-files';
 
@@ -45,7 +45,7 @@ export function publishRound(o: { api: string; since: Date; dist?: string; now?:
             if (came === null) continue;
             const target = join(o.api, kind, name);
             const published = existsSync(target) ? readFileSync(target, 'utf8') : null;
-            const text = kind === 'options' ? withPublishedExpirations(came, published, dateIso(todayDate(now))) : came;
+            const text = kind === 'options' ? withModelGreeks(withPublishedExpirations(came, published, dateIso(todayDate(now)))) : came;
             if (classifyPayload(published, text) === 'unchanged') continue;
             mkdirSync(dirname(target), { recursive: true });
             writeFileAtomic(target, text);
@@ -109,21 +109,35 @@ export function withPublishedExpirations(came: string, published: string | null,
     const kept = new Set(DEFAULT_SYMBOLS.includes(chain.symbol ?? '') ? selectDefaultExpirations(only, today) : only);
     if (!kept.size) return came;
     const old = before.quotes.filter((q) => kept.has(q.expiration));
-    // the counts and a strike of exactly 0 are integers in the file, every other number is a float (pyJsonDumps)
-    const count = (key: string, more: number) => new PyInt(Number(chain.greeks?.[key] ?? 0) + more);
-    return pyJsonDumps({
+    const count = (key: string, more: number) => Number(chain.greeks?.[key] ?? 0) + more;
+    const from = (source: string | null) => old.filter((q) => q.greeksSource === source).length;
+    return chainText({
         ...chain,
         greeks: {
             ...chain.greeks,
             total: count('total', old.length),
-            cboeMatched: count('cboeMatched', old.filter((q) => q.greeksSource === 'cboe').length),
-            computed: count('computed', 0),
-            missing: count('missing', old.filter((q) => q.greeksSource === null).length),
+            cboeMatched: count('cboeMatched', from('cboe')),
+            computed: count('computed', from('black-scholes')),
+            missing: count('missing', from(null)),
             cboeContracts: count('cboeContracts', 0),
         },
         expirations: [...chain.expirations, ...Array.from(kept)].sort(),
-        quotes: [...chain.quotes, ...old].sort((a, b) => a.expiration.localeCompare(b.expiration)).map((q) => ({ ...q, strike: q.strike === 0 ? new PyInt(0) : q.strike })),
+        quotes: [...chain.quotes, ...old].sort((a, b) => a.expiration.localeCompare(b.expiration)),
     });
+}
+
+/** The file text of a parsed chain: the counts and a strike of exactly 0 are integers in it, every other number is a float (pyJsonDumps). */
+function chainText<T extends { greeks?: object; quotes: Quote[] }>(chain: T): string {
+    const greeks = Object.fromEntries(Object.entries(chain.greeks ?? {}).map(([k, v]) => [k, typeof v === 'number' ? new PyInt(v) : v]));
+    return pyJsonDumps({ ...chain, greeks, quotes: chain.quotes.map((q) => ({ ...q, strike: q.strike === 0 ? new PyInt(0) : q.strike })) });
+}
+
+/** The chain with Black-Scholes greeks where no provider gave any (options-data.ts fillModelGreeks); the same text when none is missing. */
+export function withModelGreeks(text: string): string {
+    const chain = JSON.parse(text) as Payload;
+    if (!Array.isArray(chain.quotes) || !chain.quotes.some((q) => q.greeksSource === null || q.greeksSource === 'black-scholes')) return text;
+    fillModelGreeks(chain);
+    return chainText(chain);
 }
 
 /** A ticker the site did not have yet goes into api/options/index.json and leaves its list of tickers without options. */

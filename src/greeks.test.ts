@@ -33,6 +33,8 @@ import {
   quoteYearsToExpiration,
   withoutExpiredQuotes,
   yearsToExpiration,
+  quoteTime,
+  valuedAt,
 } from './greeks';
 import { marketDate, snapshotValuationTime, zonedTimeToMs } from './backtest/snapshot';
 import type { ChainResult, OptionQuote } from './types';
@@ -767,4 +769,47 @@ describe('VIX and DJX settle in the morning (review G-4)', () => {
     const at = (h: number, min: number) => settlementsPassed(['2026-11-20', '2026-11-27'], ny(2026, 11, 20, h, min));
     expect([at(9, 29), at(9, 31), at(15, 59), at(16, 1), at(23, 0)]).toEqual([0, 1, 1, 2, 2]);
   });
+});
+
+describe('greeks the fetcher computed (cache files)', () => {
+    const at = (iso: string) => quoteTime(iso);
+    test('quoteTime: the write time in a session, else the last close; early close, weekend and holiday', () => {
+        expect(at('2026-12-23T11:00:00-05:00')).toBe(Date.parse('2026-12-23T11:00:00-05:00'));
+        expect(at('2026-12-23T18:00:00-05:00')).toBe(Date.parse('2026-12-23T16:00:00-05:00'));
+        expect(at('2026-12-24T09:00:00-05:00')).toBe(Date.parse('2026-12-23T16:00:00-05:00'));
+        for (const iso of ['2026-12-24T15:00:00-05:00', '2026-12-25T02:44:35.215000-05:00', '2026-12-25T12:00:00-05:00', '2026-12-26T00:04:00-05:00', '2026-12-28T09:29:00-05:00']) {
+            expect(at(iso)).toBe(Date.parse('2026-12-24T13:00:00-05:00'));
+        }
+        expect(at('soon')).toBeNull();
+        expect(quoteTime(null)).toBeNull();
+    });
+
+    test('valuedAt puts the earlier valuation time back, also after an error', () => {
+        const years = () => yearsToExpiration('2027-01-15');
+        setValuationTime(Date.parse('2026-12-23T16:00:00-05:00'));
+        const before = years();
+        expect(valuedAt(Date.parse('2027-01-14T16:00:00-05:00'), years)).toBeCloseTo(1 / 365, 9);
+        expect(() => valuedAt(0, () => { throw new Error('x'); })).toThrow('x');
+        expect(years()).toBe(before);
+        setValuationTime(null);
+    });
+
+    test('the app adds the higher orders at the time of the file, whenever it is opened; provider greeks keep the time of viewing', () => {
+        const updated = '2026-12-23T11:00:00-05:00';
+        const base: OptionQuote = { symbol: 'SPY270115C00100000', expiration: '2027-01-15', side: 'call', strike: 100, bid: 1, ask: 2, mid: 1.5, last: 1.5, volume: 1, openInterest: 1, iv: 0.2, delta: null, gamma: null, theta: null, vega: null, rho: null };
+        const all = valuedAt(Date.parse(updated), () => blackScholesGreeks(base, 100)).greeks!;
+        const first = { delta: all.delta, gamma: all.gamma, theta: all.theta, vega: all.vega, rho: all.rho };
+        const chain = (fallbackSource: string): ChainResult => ({
+            symbol: 'SPY', underlyingPrice: 100, expirations: ['2027-01-15'], updated, greeks: { fallbackSource },
+            quotes: [{ ...base, ...first, greeksSource: 'black-scholes' }, { ...base, ...first, greeksSource: 'cboe' }],
+        });
+        const viewed = Date.parse('2027-01-11T11:00:00-05:00');
+        const [ours, cboe] = valuedAt(viewed, () => enrichChainResult(chain('fetcher-black-scholes'))).quotes;
+        const charmLater = valuedAt(viewed, () => blackScholesGreeks(base, 100)).greeks!.charm;
+        expect(ours).toMatchObject({ ...all, greeksSource: 'black-scholes' });
+        expect(cboe.charm).toBe(charmLater);
+        expect(cboe.charm).not.toBe(all.charm);
+        // a backup the app made itself carries its own values, valued at the minute of the backup
+        expect(valuedAt(viewed, () => enrichChainResult(chain('client-black-scholes'))).quotes[0].charm).toBe(charmLater);
+    });
 });

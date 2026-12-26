@@ -20,6 +20,7 @@ import {
   PyInt,
   YahooTicker,
   classifyPayload,
+  fillModelGreeks,
   outputConfigBlock,
   outputConfigEntries,
   outputDoneLine,
@@ -83,7 +84,10 @@ import {
   CLI_FLAGS_HELP,
   limitCaps,
   OPTIONS_DATA_HELP,
+  type Payload,
+  type Quote,
 } from './options-data';
+import { blackScholesGreeks, valuedAt } from '../src/greeks';
 
 const NY = 'America/New_York';
 const root = join(__dirname, '..');
@@ -584,6 +588,70 @@ describe('quote rows and Cboe overlay', () => {
     const stats = applyCboeRows(b, new Map(), false);
     expect(b[0].greeksMissingReason).toBe('cboe_disabled');
     expect(stats.primarySource).toBeNull();
+  });
+});
+
+describe('model greeks where the provider gave none (fillModelGreeks)', () => {
+  const FRIDAY = '2026-12-18T15:00:00-05:00';
+  const quote = (strike: number, over: Partial<Quote> = {}): Quote => ({
+    symbol: `SPY270115C${String(strike * 1000).padStart(8, '0')}`, expiration: '2027-01-15', side: 'call', strike, bid: 1, ask: 2, mid: 1.5, last: 1.5, volume: 1, openInterest: 1,
+    iv: 0.2, delta: null, gamma: null, theta: null, vega: null, rho: null, greeksSource: null, greeksMissingReason: 'cboe_unmatched', ...over,
+  });
+  const payload = (quotes: Quote[], updated = FRIDAY, symbol = 'SPY'): Payload => {
+    const p: Payload = { symbol, updated, date: '2026-12-18', underlyingPrice: 100, greeks: applyCboeRows([], new Map(), true), expirations: ['2027-01-15'], quotes };
+    fillModelGreeks(p);
+    return p;
+  };
+  const values = (q: Quote) => [q.delta, q.gamma, q.theta, q.vega, q.rho];
+
+  test('missing ones are filled with the shared formula at the time of the quotes, the ones of Cboe stay', () => {
+    const cboe = quote(105, { delta: 0.1, gamma: 0.2, theta: null, vega: 0.4, rho: null, greeksSource: 'cboe', greeksMissingReason: null });
+    const p = payload([quote(100), { ...cboe }]);
+    const model = valuedAt(Date.parse(FRIDAY), () => blackScholesGreeks({ ...quote(100), strike: 100 }, 100)).greeks!;
+    values(p.quotes[0]).forEach((v, i) => expect(v! / [model.delta, model.gamma, model.theta, model.vega, model.rho][i]).toBeCloseTo(1, 5));
+    expect(p.quotes[0]).toMatchObject({ greeksSource: 'black-scholes', greeksMissingReason: null });
+    expect(p.quotes[1]).toEqual(cboe);
+    expect(Object.keys(p.quotes[0])).toEqual(Object.keys(quote(100))); // no new field in the file
+    expect(p.greeks).toMatchObject({ total: new PyInt(2), cboeMatched: new PyInt(1), computed: new PyInt(1), missing: new PyInt(0), fallbackSource: 'fetcher-black-scholes' });
+  });
+
+  test('no IV: no greeks; a failed-solve IV is repaired from its neighbours, alone it stays without greeks', () => {
+    const failed = { iv: 0.2500075, bid: 0, ask: 0, mid: null };
+    const p = payload([quote(100, { iv: null }), quote(99), quote(101), quote(102, failed), quote(103)]);
+    expect(p.quotes[0]).toMatchObject({ gamma: null, greeksSource: null, greeksMissingReason: 'cboe_unmatched' });
+    expect(p.quotes[3]).toMatchObject({ iv: 0.2500075, greeksSource: 'black-scholes' });
+    expect(p.quotes[3].gamma! / payload([quote(102)]).quotes[0].gamma!).toBeCloseTo(1, 4); // the 0.2 of the neighbours, not 0.25
+    expect(payload([quote(102, failed)]).quotes[0]).toMatchObject({ gamma: null, greeksSource: null, greeksMissingReason: 'placeholder_iv' });
+  });
+
+  test('VIX and VXN are left alone', () => {
+    for (const symbol of ['VIX', 'VXN']) {
+      const p = payload([quote(100)], FRIDAY, symbol);
+      expect(p.quotes[0]).toEqual(quote(100));
+      expect(p.greeks.fallbackSource).toBe('client-black-scholes');
+    }
+  });
+
+  test('no diff noise: the clock alone changes nothing, a new price or IV does', () => {
+    const text = (updated: string, over: Partial<Quote> = {}, from: Quote[] = [quote(100, over)]) => JSON.stringify(payload(from, updated));
+    const close = text('2026-12-18T16:00:00-05:00');
+    // Friday evening, Saturday, Sunday and Monday before the open: the very same numbers
+    for (const later of ['2026-12-18T21:00:00-05:00', '2026-12-19T12:00:00-05:00', '2026-12-20T12:00:00-05:00', '2026-12-21T09:00:00-05:00']) {
+      expect(JSON.parse(text(later)).quotes).toEqual(JSON.parse(close).quotes);
+    }
+    // during a session the numbers move with the clock, the file still counts as unchanged
+    const later = text('2026-12-18T15:30:00-05:00');
+    expect(JSON.parse(later).quotes[0].gamma).not.toBe(JSON.parse(close).quotes[0].gamma);
+    expect(classifyPayload(later, close)).toBe('unchanged');
+    expect(classifyPayload(close, text('2026-12-18T16:00:00-05:00', { iv: 0.21 }))).toBe('updated');
+    expect(classifyPayload(close, text('2026-12-18T16:00:00-05:00', { openInterest: 2 }))).toBe('updated');
+    expect(classifyPayload(JSON.stringify({ quotes: [quote(100)] }), JSON.stringify({ quotes: payload([quote(100)]).quotes }))).toBe('updated'); // filled for the first time
+  });
+
+  test('computed values of an earlier file are computed again, and go when they no longer can be', () => {
+    const old = { delta: 9, gamma: 9, theta: 9, vega: 9, rho: 9, greeksSource: 'black-scholes', greeksMissingReason: null };
+    expect(payload([quote(100, old)]).quotes[0]).toEqual(payload([quote(100)]).quotes[0]);
+    expect(values(payload([quote(100, { ...old, iv: null })]).quotes[0])).toEqual([null, null, null, null, null]);
   });
 });
 

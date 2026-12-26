@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { publishError, publishTradingView } from '../data-local';
 import { heldTickers, HOLD_MS, isHeld, readStamps } from './hold';
-import { publishRound, STAMP_EVERY_MS, withPublishedExpirations } from './publish';
+import { publishRound, STAMP_EVERY_MS, withModelGreeks, withPublishedExpirations } from './publish';
 
 const REPO = join(__dirname, '..', '..');
 const NOW = new Date('2026-12-23T15:00:30.500Z');
@@ -147,6 +147,26 @@ describe('expirations the round did not ask for', () => {
         expect(site('options/TSLA.json')).toContain('"total":4,');
         // the same round again changes nothing
         expect(publish().files).toBe(0);
+    });
+
+    test('kept greeks of our own model are counted as computed, and valued again at the time of the new file', () => {
+        const quote = (expiration: string, source: string | null) => ({ symbol: `TSLA${expiration.slice(2).replaceAll('-', '')}C00100000`, expiration, side: 'call', strike: 100, bid: 1, ask: 2, last: 1.5, iv: 0.4, delta: 0.9, gamma: 0.9, theta: 0.9, vega: 0.9, rho: 0.9, greeksSource: source });
+        const file = (updated: string, quotes: object[], computed: number) => JSON.stringify({
+            symbol: 'TSLA', updated, underlyingPrice: 100, greeks: { fallbackSource: 'client-black-scholes', total: quotes.length, cboeMatched: 0, computed, missing: 0, cboeContracts: 0 },
+            expirations: quotes.map((q) => (q as { expiration: string }).expiration), quotes,
+        });
+        const merged = withPublishedExpirations(file(ROUND, [quote('2026-12-24', 'tradingview')], 0), file(BEFORE, [quote('2027-01-15', 'black-scholes'), quote('2027-02-19', 'cboe')], 1), '2026-12-23');
+        expect(JSON.parse(merged).greeks).toMatchObject({ total: 3, cboeMatched: 1, computed: 1, missing: 0 });
+        const filled = JSON.parse(withModelGreeks(merged));
+        expect(filled.greeks).toMatchObject({ total: 3, cboeMatched: 1, computed: 1, missing: 0, fallbackSource: 'fetcher-black-scholes' });
+        expect(filled.quotes.map((q: { gamma: number }) => q.gamma === 0.9)).toEqual([true, false, true]); // only our own is computed again
+        expect(filled.quotes[1].gamma).toBeCloseTo(0.0394, 3); // pdf(d1) / (100 x 0.4 x sqrt(23.25 / 365))
+        expect(withModelGreeks(merged)).toContain('"computed":1,');
+    });
+
+    test('a round where TradingView had every greek keeps its bytes', () => {
+        const round = chain('TSLA', ROUND, 2, ['2026-12-24'], 'tradingview');
+        expect(withModelGreeks(round)).toBe(round);
     });
 
     test('a default ticker keeps only what its expiration rule wants', () => {

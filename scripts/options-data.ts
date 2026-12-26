@@ -17,6 +17,8 @@
  *   t24 - A failed candle request no longer writes a ticker without its price: the spot falls back to quote.regularMarketPrice of
  *        the options answer. A run that wrote no ticker while at least one failed ends with exit code 1 (runFailed), so
  *        update-partial-data.yml does not replace the site with the older committed files.
+ *   t24 - Greeks Cboe did not give are computed here (owner, 2026-12-25, fillModelGreeks) with the app's own src/greeks.ts, at the
+ *        time of the quotes, so a published chain has them for everybody. Same fields, `greeksSource: "black-scholes"`.
  *   t23 - The flags of every update-data script (owner, 2026-12-15): -h prints the help, -l N / --limit N is MAX_FETCHES=N (for
  *        tests), -p N / --parallel N is CONCURRENCY=N, a flag beats its env var, a wrong value exits 2. The cli-flags block
  *        of etf-std is pasted between its markers (gex cannot import etf-std); runArgs drops the flags before `all` is read.
@@ -106,7 +108,7 @@
  *        * Output files are byte-compatible with the Python ones: key order,
  *          Python float repr (1.0, 1e-05), ensure_ascii escapes, indent and
  *          separators, trailing newline in index.json.
- *        * No model greeks here (R1): Cboe delayed 1st-order greeks are passed
+ *        * No model greeks here (until t24): Cboe delayed 1st-order greeks are passed
  *          through, higher-order greeks are computed only by the UI.
  *
  * WHAT IT DOES
@@ -188,6 +190,8 @@
 /// <reference types="node" />
 import { archiveDay, pruneArchives, writeFileAtomic } from "./history-archive";
 import { futuresRoot } from "../src/gex";
+import { enrichQuotesWithModelGreeks, FETCHER_MODEL_SOURCE, isFuturesPricedSymbol, PLACEHOLDER_IV_REASON, quoteTime, valuedAt } from "../src/greeks";
+import type { GreeksSource } from "../src/types";
 import { heldTickers } from "./tv/hold";
 import { marketDay as sharedMarketDay } from "../src/backtest/snapshot";
 import { outputPrefixConsole, wantsColumn } from "./output-column";
@@ -1208,7 +1212,7 @@ function cboeCooldown(ms: number): void {
 
 // G12 (2026-11-19): Cloudflare in front of Cboe answers 403 to the fetcher, locally and in Actions. The first ticker
 // whose every candidate gets a 403 before Cboe answered once stops every later Cboe request of this run (greeks then come
-// from the browser), instead of one 403 per ticker.
+// from fillModelGreeks), instead of one 403 per ticker.
 let cboeBlocked: string | null = null;
 /** Cboe answered 200 at least once this run: from then on a 403 means an unknown symbol, never a block. */
 let cboeAnswered = false;
@@ -1275,7 +1279,7 @@ export async function fetchCboeGreeks(symbol: string, matched?: string | null): 
     // G12: every candidate answered 403 and Cboe has not answered once this run -> it refuses us, not the symbol
     if (candidates.length && forbidden.length === candidates.length && !cboeAnswered) {
         cboeBlocked = forbidden[0];
-        logErr(`GREEKS ${symbol}: Cboe ${cboeBlocked}; no more Cboe requests this run, greeks come from the browser`);
+        logErr(`GREEKS ${symbol}: Cboe ${cboeBlocked}; no more Cboe requests this run, greeks are computed with Black-Scholes`);
         return new Map();
     }
     reportForbidden();
@@ -1297,7 +1301,7 @@ export interface GreeksStats {
 
 /**
  * Attach Cboe 1st-order greeks plus open interest and volume when Cboe has a
- * match (yfinance often reports 0 for index options). R1: no model math here.
+ * match (yfinance often reports 0 for index options). What Cboe did not give is filled after it by fillModelGreeks.
  */
 export function applyCboeRows(quotes: Quote[], cboeRows: Map<string, CboeRow>, enabled: boolean): GreeksStats {
     let matched = 0;
@@ -1335,6 +1339,50 @@ export function applyCboeRows(quotes: Quote[], cboeRows: Map<string, CboeRow>, e
         computed: new PyInt(0),
         missing: new PyInt(missing),
         cboeContracts: new PyInt(cboeRows.size),
+    };
+}
+
+// ---- Model greeks where the provider gave none ---------------------------------
+
+const FIRST_ORDER = ["delta", "gamma", "theta", "vega", "rho"] as const;
+/** 6 significant digits: more than Cboe's 4 decimals, and a third of the bytes of a full double. */
+const round6 = (n: number | null | undefined): number | null => (n === null || n === undefined ? null : Number(n.toPrecision(6)) + 0);
+
+/**
+ * The first-order greeks of every quote without provider greeks, by the app's own Black-Scholes (src/greeks.ts, no copy of the
+ * math here), changed in place and tagged `black-scholes`. Every one of them is valued at quoteTime(`updated`) with the
+ * `underlyingPrice` of this file, also on expirations kept from an earlier file: computed values of that file are computed
+ * again. Provider greeks stay as they came. A failed-solve IV is repaired from its neighbours or stays without greeks
+ * (`placeholder_iv`) as in the app. VIX and VXN are left alone: Black-Scholes on the spot is wrong for them.
+ */
+export function fillModelGreeks(p: Pick<Payload, "symbol" | "updated" | "underlyingPrice" | "greeks" | "quotes">): void {
+    const at = quoteTime(p.updated);
+    if (at === null || isFuturesPricedSymbol(p.symbol)) return;
+    const todo = p.quotes.map((q) => q.greeksSource === null || q.greeksSource === "black-scholes");
+    if (!todo.includes(true)) return;
+    const bare = p.quotes.map((q, i) => {
+        const source = q.greeksSource as GreeksSource;
+        return { ...q, strike: Number(q.strike), ...(todo[i] ? { delta: null, gamma: null, theta: null, vega: null, rho: null, greeksSource: null } : { greeksSource: source }) };
+    });
+    const priced = valuedAt(at, () => enrichQuotesWithModelGreeks(bare, p.underlyingPrice, p.symbol));
+    p.quotes.forEach((q, i) => {
+        if (!todo[i]) return;
+        const m = priced[i];
+        if (m.greeksSource === "black-scholes") {
+            for (const field of FIRST_ORDER) q[field] = round6(m[field]);
+            q.greeksSource = "black-scholes";
+            q.greeksMissingReason = null;
+        } else if (q.greeksSource === "black-scholes") {
+            for (const field of FIRST_ORDER) q[field] = null;
+            q.greeksSource = null;
+            q.greeksMissingReason = m.greeksMissingReason ?? "model_error";
+        } else if (m.greeksMissingReason === PLACEHOLDER_IV_REASON) q.greeksMissingReason = PLACEHOLDER_IV_REASON;
+    });
+    const count = (source: string | null) => p.quotes.filter((q) => q.greeksSource === source).length;
+    const computed = count("black-scholes");
+    p.greeks = {
+        ...p.greeks, total: new PyInt(p.quotes.length), cboeMatched: new PyInt(count("cboe")), computed: new PyInt(computed), missing: new PyInt(count(null)),
+        fallbackSource: computed ? FETCHER_MODEL_SOURCE : p.greeks.fallbackSource,
     };
 }
 
@@ -1765,7 +1813,9 @@ export async function fetchTicker(symbolIn: string): Promise<Payload | null> {
         : [...quotes, ...kept.quotes];
     const greeks = applyCboeRows(cboeRows.size ? all : quotes, cboeRows, cfg.CBOE_GREEKS);
 
-    return { symbol, updated: nowIso(), date: marketDay(), underlyingPrice: spot, greeks, expirations: held.expirations.length ? [...fetched, ...held.expirations, ...kept.expirations].sort() : [...fetched, ...kept.expirations], quotes: all };
+    const payload: Payload = { symbol, updated: nowIso(), date: marketDay(), underlyingPrice: spot, greeks, expirations: held.expirations.length ? [...fetched, ...held.expirations, ...kept.expirations].sort() : [...fetched, ...kept.expirations], quotes: all };
+    fillModelGreeks(payload);
+    return payload;
 }
 
 // ---- Cache files, freshness and skiplist ------------------------------------------
@@ -2093,7 +2143,8 @@ function stableForCompare(value: unknown): unknown {
 
 /**
  * new = no previous file, unchanged = same content ignoring the top-level `updated` stamp (stable key order),
- * updated = anything else (an unreadable previous file counts as updated). Both texts are the JSON file contents.
+ * updated = anything else (an unreadable previous file counts as updated). Both texts are the JSON file contents. The values of
+ * `black-scholes` greeks do not count: they follow from the price, IV and strike, which are compared, and from the clock.
  */
 export function classifyPayload(previousText: string | null, nextText: string): "new" | "updated" | "unchanged" {
     if (previousText === null) return "new";
@@ -2101,6 +2152,9 @@ export function classifyPayload(previousText: string | null, nextText: string): 
         const strip = (t: string) => {
             const o = JSON.parse(t) as Record<string, unknown>;
             delete o.updated;
+            if (Array.isArray(o.quotes)) {
+                o.quotes = (o.quotes as Array<Partial<Quote> | null>).map((q) => (q?.greeksSource === "black-scholes" ? { ...q, delta: null, gamma: null, theta: null, vega: null, rho: null } : q));
+            }
             return JSON.stringify(stableForCompare(o));
         };
         return strip(previousText) === strip(nextText) ? "unchanged" : "updated";
