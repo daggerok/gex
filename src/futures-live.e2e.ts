@@ -108,7 +108,7 @@ async function main(): Promise<void> {
         await page.close();
 
         // a stock opens from its file and follows /api/tv/live once it delivers (15 min delayed label): the stream covers the
-        // first expiration only, the others stay from the file
+        // first expiration on screen only, the others stay from the file
         proxy.setTv('manual');
         const spy = JSON.parse(readFileSync(join(ROOT, 'src', 'e2e-fixtures', 'options', 'SPY.json'), 'utf8')) as typeof file;
         const page2 = await (await browser.newContext({ viewport: { width: 1400, height: 800 } })).newPage();
@@ -126,7 +126,9 @@ async function main(): Promise<void> {
         await page2.waitForFunction(() => document.querySelectorAll('.od-atm').length > 0, null, { timeout: 10000 });
         const atm2 = await page2.locator('.od-atm').first().textContent();
         proxy.sendLive('status', { state: 'live', message: 'streaming SPY', until: null, since: Date.now() });
-        const first2 = spy.expirations[0];
+        // the first expiration on screen, not the first of the file: the fixture's early ones expire as it ages
+        const first2 = await page2.locator('.od-atm').first().evaluate((el) => el.closest('[data-exp]')?.getAttribute('data-exp') ?? '');
+        assert.ok(spy.expirations.includes(first2), `the Desk section of the ATM row names its expiration: "${first2}"`);
         const chips = () => page2.locator('[data-exp-chip]').count();
         const chipsBefore = await chips();
         assert.ok(chipsBefore > 1, 'the file has several expirations');
