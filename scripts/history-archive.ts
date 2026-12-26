@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { dirname, join } from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { buildZip, extractEntry, parseZipDirectory, zipStamp } from "../src/history-zip";
-import { manifestEntryName, manifestText, sortEntries, tickerEntryName } from "../src/backtest/snapshot";
+import { manifestEntryName, manifestText, sortEntries, symbolOfFileName, tickerEntryName } from "../src/backtest/snapshot";
 
 // ============================================================================
 // Daily archive of the cache files, see agentic-workspace docs/repos/gex/spec-backtest.md.
@@ -105,11 +105,14 @@ function readDayZip(path: string): Map<string, Uint8Array> {
     return out;
 }
 
+/** `FUTURES-ES` (a backup made in the app) is listed as `/ES`. */
+const tickerOfFile = (name: string): string => symbolOfFileName(name) ?? name;
+
 function tickersOf(day: string, entries: Map<string, Uint8Array>): string[] {
     const prefix = `${day}/`;
     return Array.from(entries.keys())
         .filter((n) => n.startsWith(prefix) && n.endsWith(".json") && n !== `${prefix}manifest.json`)
-        .map((n) => n.slice(prefix.length, -".json".length))
+        .map((n) => tickerOfFile(n.slice(prefix.length, -".json".length)))
         .sort();
 }
 
@@ -193,7 +196,7 @@ function tickersFromZipFile(day: string, historyDir: string): string[] | null {
         const prefix = `${day}/`;
         return names
             .filter((n) => n.startsWith(prefix) && n.endsWith(".json") && n !== `${prefix}manifest.json`)
-            .map((n) => n.slice(prefix.length, -".json".length))
+            .map((n) => tickerOfFile(n.slice(prefix.length, -".json".length)))
             .sort();
     } catch {
         return null;

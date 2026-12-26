@@ -1,6 +1,6 @@
 /// <reference lib="esnext" />
 import { parseCustomLevelsFile, type CustomLevel } from '../custom-levels';
-import { customLevelsEntryName, isSnapshotId, isTickerName, snapshotDate, snapshotLabel } from './snapshot';
+import { customLevelsEntryName, isSnapshotId, snapshotDate, snapshotLabel, symbolOfFileName } from './snapshot';
 import {
     ZIP_LIMITS,
     ZipError,
@@ -74,8 +74,9 @@ export function openSnapshot(id: string, bytes: Uint8Array, limits: ZipLimits = 
     for (const e of parseZipDirectory(bytes, limits)) {
         if (e.name === customLevelsEntryName(id)) levelsEntry = e;
         if (!e.name.startsWith(prefix) || !e.name.endsWith('.json')) continue;
-        const symbol = e.name.slice(prefix.length, -'.json'.length);
-        if (symbol && symbol !== 'manifest' && isTickerName(symbol)) byTicker.set(symbol, e);
+        const name = e.name.slice(prefix.length, -'.json'.length);
+        const symbol = name === 'manifest' ? null : symbolOfFileName(name);
+        if (symbol) byTicker.set(symbol, e);
     }
     const decoder = new TextDecoder();
     return {

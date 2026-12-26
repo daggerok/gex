@@ -1,7 +1,7 @@
 /// <reference lib="esnext" />
 import type { ChainResult, OptionQuote } from '../types';
 import { ZipError, buildZipFromRaw, crc32, type RawZipEntry } from '../history-zip';
-import { customLevelsEntryName, isoMarketTime, isSnapshotId, isTickerName, manifestEntryName, manifestText, marketDay, sortEntries, tickerEntryName } from './snapshot';
+import { customLevelsEntryName, isoMarketTime, isBackupSymbol, isSnapshotId, manifestEntryName, manifestText, marketDay, sortEntries, tickerEntryName } from './snapshot';
 
 // ============================================================================
 // BACKTEST BACKUP MADE IN THE APP - the same archive the CI job makes with
@@ -26,6 +26,8 @@ function quoteToCacheFile(q: OptionQuote): Record<string, unknown> {
         const v = (q as unknown as Record<string, unknown>)[k];
         out[k] = typeof v === 'number' ? fin(v) : v === undefined ? null : v;
     }
+    // only futures quotes carry it (the day of their OI), it keeps the unchanged-OI marks of an opened backup
+    if (q.oiDate) out.oiDate = q.oiDate;
     return out;
 }
 
@@ -82,7 +84,7 @@ export interface BackupFile {
  */
 export async function buildBackupZip(id: string, files: readonly BackupFile[], customLevelsText: string | null = null): Promise<Uint8Array> {
     if (!isSnapshotId(id)) throw new ZipError(`bad snapshot id: ${id}`);
-    const bad = files.find((f) => !isTickerName(f.symbol));
+    const bad = files.find((f) => !isBackupSymbol(f.symbol));
     if (bad) throw new ZipError(`not a ticker name: ${bad.symbol}`);
     const enc = new TextEncoder();
     const items = sortEntries([
