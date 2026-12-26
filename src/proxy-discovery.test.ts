@@ -2,14 +2,14 @@
 /// <reference types="node" />
 import { describe, expect, test } from 'bun:test';
 import {
-    FIXED_LIVE_PROVIDERS, isLoopbackHost, normalizeProxyBase, probeProxy, probeProxyDetailed, sanitizeSourceOverride, sourceChain, sourceLabel,
+    FIXED_PROVIDERS, isLoopbackHost, normalizeProxyBase, probeProxy, probeProxyDetailed, sanitizeSourceOverride, sourceChain, sourceLabel,
 } from './proxy-discovery';
 
 const fetchOf = (fn: (url: string, init?: RequestInit) => Promise<Response>) => fn as unknown as typeof fetch;
 
 describe('sourceChain: which providers a ticker tries (auto proxy, owner 2026-10-25)', () => {
     test('Auto with the proxy up: CBOE, YAHOO, NASDAQ, then the cache', () => {
-        expect(FIXED_LIVE_PROVIDERS).toEqual(['cboe', 'yahoo', 'nasdaq']);
+        expect(FIXED_PROVIDERS).toEqual(['cboe', 'yahoo', 'nasdaq']);
         expect(sourceChain('auto', true)).toEqual(['static', 'tv']);
     });
     test('Auto with the proxy down or not probed yet: only the cache', () => {

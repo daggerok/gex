@@ -25,14 +25,14 @@ export const PROXY_POLL_MS = 30_000;
 export const DEFAULT_PROXY_BASE = 'http://localhost:8787';
 
 /** The live providers the advanced settings can fix; Auto never asks them. */
-export const FIXED_LIVE_PROVIDERS = ['cboe', 'yahoo', 'nasdaq'] as const;
-export type LiveProviderId = typeof FIXED_LIVE_PROVIDERS[number];
+export const FIXED_PROVIDERS = ['cboe', 'yahoo', 'nasdaq'] as const;
+export type LiveProviderId = typeof FIXED_PROVIDERS[number];
 /** 'tv': TradingView alone, for a ticker without a published file (providers/tradingview.ts). */
 export type SourceProviderId = LiveProviderId | 'static' | 'tv';
 
 /** Data source setting: 'auto' (default) or a manual override from the advanced settings. */
 export type SourceOverride = 'auto' | 'static' | LiveProviderId;
-export const SOURCE_OVERRIDES: readonly SourceOverride[] = ['auto', 'static', ...FIXED_LIVE_PROVIDERS];
+export const SOURCE_OVERRIDES: readonly SourceOverride[] = ['auto', 'static', ...FIXED_PROVIDERS];
 
 /** A saved value that is not a known override (missing, removed, wrong type) is Auto. */
 export function sanitizeSourceOverride(v: unknown): SourceOverride {

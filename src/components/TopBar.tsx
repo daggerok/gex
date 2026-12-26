@@ -3,7 +3,7 @@ import * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tip } from './Tip';
 import { useI18n, type Language } from '../i18n';
-import { FIXED_LIVE_PROVIDERS, PROXY_POLL_MS, type ProxyDiscovery, SOURCE_OVERRIDES, type SourceLabel, sanitizeSourceOverride, useLocalNetworkDenied } from '../proxy-discovery';
+import { FIXED_PROVIDERS, PROXY_POLL_MS, type ProxyDiscovery, SOURCE_OVERRIDES, type SourceLabel, sanitizeSourceOverride, useLocalNetworkDenied } from '../proxy-discovery';
 import { normalizeColorTheme } from '../settings-store';
 import { accentOf, nextThemeMode, themeIcon, themeTitleKey, useSystemDark } from '../theme';
 import type { DataProvider, Settings, ThemeMode, TickerSuggestion } from '../types';
@@ -591,7 +591,7 @@ export const TopBar: React.FC<{
                                                     }`}
                                                 >
                                                     {SOURCE_OVERRIDES.map((o) => (
-                                                        <option key={o} value={o} disabled={!proxyAllowed && (FIXED_LIVE_PROVIDERS as readonly string[]).includes(o)}>{overrideLabel(o)}</option>
+                                                        <option key={o} value={o} disabled={!proxyAllowed && (FIXED_PROVIDERS as readonly string[]).includes(o)}>{overrideLabel(o)}</option>
                                                     ))}
                                                 </select>
                                             </div>
