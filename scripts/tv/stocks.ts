@@ -62,6 +62,8 @@ export const ROUND_DEADLINE_MS = 15 * 60_000;
 const OTHER_EXPIRATIONS = 15;
 /** Option contracts a round asks on the quote session for open interest, volume and last (240 messages, about 2 minutes). */
 export const TV_ROUND_CONTRACTS = 12_000;
+/** They get the rest of the round's contracts once every ticker has its nearest expiration (owner 2026-12-26). */
+export const TV_FIRST_TICKERS: readonly string[] = ['SPY', 'QQQ', 'SPX'];
 /** An expiration with this share of fresh TradingView open interest needs no Yahoo request. */
 export const FRESH_OI_SHARE = 0.95;
 /** Daily bars asked for one chart, more than the sessions of a year. */
@@ -162,18 +164,26 @@ export interface MergeInput {
 const sourceOf = (tv: number, yahoo: number): ValueSource => (tv && yahoo ? 'mixed' : tv ? 'tradingview' : 'yahoo');
 
 /**
- * How many of its nearest expirations each ticker asks TradingView for: one expiration per ticker in turn until `budget`
- * contracts are given out. `sizes` holds the contracts of every expiration of every ticker, nearest first.
+ * How many of its nearest expirations each ticker asks TradingView for, within `budget` contracts: first one expiration
+ * per ticker, then the tickers marked in `first` take one more each in turn, then the others share what is left the same
+ * way. `sizes` holds the contracts of every expiration of every ticker, nearest first.
  */
-export function shareContracts(sizes: readonly (readonly number[])[], budget: number): number[] {
+export function shareContracts(sizes: readonly (readonly number[])[], budget: number, first: readonly boolean[] = []): number[] {
     const out = sizes.map(() => 0);
     let left = budget;
-    for (let depth = 0; sizes.some((s) => depth < s.length); depth++) {
-        sizes.forEach((s, i) => {
-            if (out[i] !== depth || depth >= s.length || s[depth] > left) return;
-            left -= s[depth];
-            out[i]++;
-        });
+    const giveOne = (i: number, depth: number) => {
+        if (out[i] !== depth || depth >= sizes[i].length || sizes[i][depth] > left) return;
+        left -= sizes[i][depth];
+        out[i]++;
+    };
+    const deepest = Math.max(0, ...sizes.map((s) => s.length));
+    sizes.forEach((_, i) => giveOne(i, 0));
+    for (const turn of [true, false]) {
+        for (let depth = 1; depth < deepest; depth++) {
+            sizes.forEach((_, i) => {
+                if (Boolean(first[i]) === turn) giveOne(i, depth);
+            });
+        }
     }
     return out;
 }
@@ -561,7 +571,7 @@ export async function runRound(o: RoundOptions): Promise<RoundResult> {
                     return []; // the worker reports it
                 }
             });
-            const shares = shareContracts(sizes, o.tvContracts ?? TV_ROUND_CONTRACTS);
+            const shares = shareContracts(sizes, o.tvContracts ?? TV_ROUND_CONTRACTS, o.tickers.map((t) => TV_FIRST_TICKERS.includes(t)));
             // the websocket too: one request at a time
             let quoteTurn: Promise<unknown> = Promise.resolve();
             const readOptions = (symbols: string[]) => {
