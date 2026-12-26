@@ -2,15 +2,15 @@
 /// <reference types="node" />
 import { describe, expect, test } from 'bun:test';
 import {
-    AUTO_LIVE_ORDER, isLoopbackHost, normalizeProxyBase, probeProxy, probeProxyDetailed, sanitizeSourceOverride, sourceChain, sourceLabel,
+    FIXED_LIVE_PROVIDERS, isLoopbackHost, normalizeProxyBase, probeProxy, probeProxyDetailed, sanitizeSourceOverride, sourceChain, sourceLabel,
 } from './proxy-discovery';
 
 const fetchOf = (fn: (url: string, init?: RequestInit) => Promise<Response>) => fn as unknown as typeof fetch;
 
 describe('sourceChain: which providers a ticker tries (auto proxy, owner 2026-10-25)', () => {
     test('Auto with the proxy up: CBOE, YAHOO, NASDAQ, then the cache', () => {
-        expect(AUTO_LIVE_ORDER).toEqual(['cboe', 'yahoo', 'nasdaq']);
-        expect(sourceChain('auto', true)).toEqual(['cboe', 'yahoo', 'nasdaq', 'static']);
+        expect(FIXED_LIVE_PROVIDERS).toEqual(['cboe', 'yahoo', 'nasdaq']);
+        expect(sourceChain('auto', true)).toEqual(['static', 'tv']);
     });
     test('Auto with the proxy down or not probed yet: only the cache', () => {
         expect(sourceChain('auto', false)).toEqual(['static']);
@@ -85,19 +85,19 @@ describe('probeProxyDetailed: why the proxy did not answer (Chrome hint, owner 2
 
 describe('sourceLabel', () => {
     test('the provider that served the ticker, with the cache day', () => {
-        expect(sourceLabel({ chain: ['cboe', 'yahoo', 'nasdaq', 'static'], probing: false, servedBy: 'yahoo', dataDate: null })).toEqual({ kind: 'live', provider: 'YAHOO' });
-        expect(sourceLabel({ chain: ['cboe', 'yahoo', 'nasdaq', 'static'], probing: false, servedBy: 'static', dataDate: '2026-10-23' })).toEqual({ kind: 'cache', date: '2026-10-23' });
+        expect(sourceLabel({ chain: ['static', 'tv'], probing: false, servedBy: 'yahoo', dataDate: null })).toEqual({ kind: 'live', provider: 'YAHOO' });
+        expect(sourceLabel({ chain: ['static', 'tv'], probing: false, servedBy: 'static', dataDate: '2026-10-23' })).toEqual({ kind: 'cache', date: '2026-10-23' });
     });
     test('an open "As of" day is ARCHIVE <day>, whatever served the ticker or streams', () => {
         const tvLive = { streaming: true, at: '10:00:00', status: null };
-        expect(sourceLabel({ chain: ['cboe', 'yahoo', 'nasdaq', 'static'], probing: false, servedBy: 'static', dataDate: '2026-10-23', futuresAt: '2026-10-25 21:40', tvLive, archive: '2026-10-23' })).toEqual({ kind: 'archive', date: '2026-10-23' });
+        expect(sourceLabel({ chain: ['static', 'tv'], probing: false, servedBy: 'static', dataDate: '2026-10-23', futuresAt: '2026-10-25 21:40', tvLive, archive: '2026-10-23' })).toEqual({ kind: 'archive', date: '2026-10-23' });
         expect(sourceLabel({ chain: ['static'], probing: true, servedBy: null, dataDate: null, archive: '2026-10-23 16:00' })).toEqual({ kind: 'archive', date: '2026-10-23 16:00' });
         expect(sourceLabel({ chain: ['static'], probing: false, servedBy: 'static', dataDate: '2026-10-23', archive: null })).toEqual({ kind: 'cache', date: '2026-10-23' });
     });
     test('before a ticker is loaded: what the next load uses, or checking during the first probe', () => {
         expect(sourceLabel({ chain: ['static'], probing: true, servedBy: null, dataDate: null })).toEqual({ kind: 'checking' });
         expect(sourceLabel({ chain: ['static'], probing: false, servedBy: null, dataDate: null })).toEqual({ kind: 'cache', date: null });
-        expect(sourceLabel({ chain: ['cboe', 'yahoo', 'nasdaq', 'static'], probing: false, servedBy: null, dataDate: null })).toEqual({ kind: 'live', provider: null });
+        expect(sourceLabel({ chain: ['static', 'tv'], probing: false, servedBy: null, dataDate: null })).toEqual({ kind: 'live', provider: null });
     });
     test('a futures file: its own time, not the trading day (owner bug: CACHE 2026-10-23 next to "as of 2026-10-25 21:40")', () => {
         expect(sourceLabel({ chain: ['static'], probing: false, servedBy: 'static', dataDate: '2026-10-23', futuresAt: '2026-10-25 21:40' })).toEqual({ kind: 'cache', date: '2026-10-25 21:40' });
@@ -106,7 +106,7 @@ describe('sourceLabel', () => {
         expect(sourceLabel({ chain: ['static'], probing: false, servedBy: 'static', dataDate: '2026-10-23' })).toEqual({ kind: 'cache', date: '2026-10-23' });
     });
     test('TradingView live mode: LIVE TV hh:mm:ss while streaming, the engine state when it cannot, the file before the first snapshot', () => {
-        const base = { chain: ['cboe', 'static'] as ('cboe' | 'static')[], probing: false, servedBy: 'static' as const, dataDate: '2026-10-23', futuresAt: '2026-10-25 21:40' };
+        const base = { chain: ['static', 'tv'] as ('static' | 'tv')[], probing: false, servedBy: 'static' as const, dataDate: '2026-10-23', futuresAt: '2026-10-25 21:40' };
         const live = { state: 'live', message: 'streaming ES', until: null };
         expect(sourceLabel({ ...base, tvLive: { streaming: true, at: '10:05:07', status: live } })).toEqual({ kind: 'live', provider: 'TV', at: '10:05:07' });
         expect(sourceLabel({ ...base, tvLive: { streaming: false, at: '', status: { state: 'starting', message: 'subscribing NQ 2/4', until: null, progress: 'NQ 2/4' } } })).toEqual({ kind: 'tv', state: 'starting', message: 'subscribing NQ 2/4', until: null, date: '2026-10-25 21:40', progress: 'NQ 2/4' });
@@ -119,11 +119,15 @@ describe('sourceLabel', () => {
         const expired = { state: 'expired', message: 'log in to tradingview.com in Chrome', until: null };
         expect(sourceLabel({ ...base, tvLive: { streaming: true, at: '10:05:07', status: expired } })).toEqual({ kind: 'tv', state: 'expired', message: 'log in to tradingview.com in Chrome', until: null, date: '2026-10-25 21:40' });
     });
-    test('TradingView hybrid (a stock through CBOE): TV 15m delayed while streaming, else the provider\'s own label', () => {
-        const base = { chain: ['cboe', 'static'] as ('cboe' | 'static')[], probing: false, servedBy: 'cboe' as const, dataDate: null };
-        const live = { state: 'live', message: 'streaming SPY', until: null };
-        expect(sourceLabel({ ...base, tvLive: { streaming: true, at: '10:05:07', status: live, hybrid: true } })).toEqual({ kind: 'live', provider: 'TV', at: '10:05:07', delayedMin: 15 });
-        expect(sourceLabel({ ...base, tvLive: { streaming: false, at: '', status: null, hybrid: true } })).toEqual({ kind: 'live', provider: 'CBOE' });
-        expect(sourceLabel({ ...base, tvLive: { streaming: true, at: '10:05:07', status: { state: 'expired', message: 'x', until: null }, hybrid: true } })).toEqual({ kind: 'live', provider: 'CBOE' });
+    test('a stock or index: TV 15m delayed with the time of the file under it, the reason when it cannot stream', () => {
+        const base = { chain: ['static', 'tv'] as ('static' | 'tv')[], probing: false, servedBy: 'static' as const, dataDate: '2026-12-24' };
+        const live = { state: 'live', message: 'x', until: null };
+        const fileAt = '2026-12-24 16:10';
+        expect(sourceLabel({ ...base, tvLive: { streaming: true, at: '10:05:07', status: live, hybrid: true, fileAt } })).toEqual({ kind: 'live', provider: 'TV', at: '10:05:07', delayedMin: 15, file: fileAt });
+        expect(sourceLabel({ ...base, tvLive: { streaming: false, at: '', status: null, hybrid: true, fileAt } })).toEqual({ kind: 'cache', date: '2026-12-24' });
+        expect(sourceLabel({ ...base, tvLive: { streaming: false, at: '', status: { state: 'expired', message: 'x', until: null }, hybrid: true, fileAt } })).toEqual({ kind: 'tv', state: 'expired', message: 'x', until: null, date: fileAt });
+        // without a published file: TradingView alone
+        expect(sourceLabel({ ...base, servedBy: 'tv', tvLive: { streaming: true, at: '10:05:07', status: live, hybrid: true, fileAt: null } })).toEqual({ kind: 'live', provider: 'TV', at: '10:05:07', delayedMin: 15 });
+        expect(sourceLabel({ ...base, servedBy: 'cboe', tvLive: null })).toEqual({ kind: 'live', provider: 'CBOE' });
     });
 });

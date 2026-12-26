@@ -114,12 +114,16 @@ export interface ChainMeta {
     expiredDropped?: number;
     /** Lazy providers: when loadMeta fetched this meta (ms since the epoch); cached expirations of another fetch are stale (GEX-H6). */
     fetchedAt?: number;
+    /** TradingView over the published file (live-merge.ts): when the file was written; `updated` is the stream's time then. */
+    fileUpdated?: string | null;
 }
 
 /** Full chain result for a symbol (used internally by BULK providers). */
 export interface ChainResult extends ChainMeta {
     /** All contracts across all expirations. */
     quotes: OptionQuote[];
+    /** The two chains a merged one was made of (live-merge.ts); such a chain is never stored. */
+    parts?: { file: ChainResult; live: ChainResult };
 }
 
 /** Runtime context handed to a provider so it can honor user settings. */

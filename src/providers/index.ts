@@ -4,6 +4,7 @@ import { dbg, isAbortError } from '../utils';
 import { dedupeTickerSuggestions, futuresFile, staticProvider, staticTickerSuggestions } from './cache';
 import { cboeProvider } from './cboe';
 import { nasdaqProvider } from './nasdaq';
+import { tradingviewProvider } from './tradingview';
 import { yahooProvider } from './yahoo';
 
 /**
@@ -13,9 +14,10 @@ import { yahooProvider } from './yahoo';
  *   NASDAQ = full chain via proxy /api/nasdaq
  *   YAHOO  = option chain via proxy /api/options (lazy)
  *
- * There is no provider menu: the source is picked automatically (src/proxy-discovery.ts). Proxy found -> per ticker
- * CBOE, then YAHOO, then NASDAQ, then CACHE (AUTO_LIVE_ORDER); no proxy -> CACHE. The advanced settings may fix the
- * source to CACHE or one live provider.
+ * There is no provider menu: the source is picked automatically (src/proxy-discovery.ts). Auto opens a ticker from CACHE and,
+ * with the proxy found, TradingView streams over it; a ticker without a published file comes from TradingView alone
+ * (tradingview.ts, not listed here: it cannot be fixed as the source). CBOE, NASDAQ and YAHOO are asked only when the advanced
+ * settings fix the source to one of them.
  */
 export const PROVIDERS: DataProvider[] = [
     staticProvider,  // CACHE
@@ -26,7 +28,7 @@ export const PROVIDERS: DataProvider[] = [
 
 /** The provider of an id; CACHE for an unknown one. */
 export function providerById(id: string): DataProvider {
-    return PROVIDERS.find((p) => p.id === id) ?? staticProvider;
+    return id === tradingviewProvider.id ? tradingviewProvider : PROVIDERS.find((p) => p.id === id) ?? staticProvider;
 }
 
 /** True for a futures ticker (`/ES`, `ES1!`, the micros): its options come from api/futures/<ROOT>.json (cache.ts futuresFile). */

@@ -128,13 +128,11 @@ export function occSymbol(root: string, exp: number, side: 'call' | 'put', strik
 }
 
 /**
- * The open interest of one option, one rule for every TradingView chain (owner decision G10, option C: keep and mark).
- * TradingView keeps each contract's OI of the LAST day it got one (`oi.time`), on US options often weeks old and low
- * (probe 2026-10-26: 9-30% below Cboe). So: the Cboe OI when there is one (`day` null: current); else TradingView's value
- * with its day, which the app compares with the chain's newest day and shows pale when older (src/oi-dates.ts); else null.
+ * The open interest of one option with its day, one rule for every TradingView chain (owner decision G10, option C: keep and
+ * mark). TradingView keeps each contract's OI of the LAST day it got one (`oi.time`), on US options sometimes weeks old: the
+ * app takes the published file's value for an old one (src/live-merge.ts), else marks the day (src/oi-dates.ts).
  */
-export function openInterestOf(tv: { time?: unknown; value?: unknown } | null | undefined, cboe: number | null | undefined): { value: number; day: string | null } | null {
-    if (typeof cboe === 'number' && Number.isFinite(cboe)) return { value: cboe, day: null };
+export function openInterestOf(tv: { time?: unknown; value?: unknown } | null | undefined): { value: number; day: string | null } | null {
     const value = numOrNull(tv?.value);
     if (value == null) return null;
     const t = numOrNull(tv?.time);

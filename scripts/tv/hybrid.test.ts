@@ -1,10 +1,10 @@
 /// <reference types="node" />
 /// <reference types="bun" />
-// TradingView hybrid for stock and index options (scripts/tv/hybrid.ts) and the shared OI rule (chain.ts trustedOi):
-// symbols, the window, scanner names, Cboe OI. No network.
+// TradingView hybrid for stock and index options (scripts/tv/hybrid.ts) and the shared OI rule (chain.ts openInterestOf):
+// symbols, the window, scanner names. No network.
 import { describe, expect, test } from 'bun:test';
 import { occSymbol, oiDay, openInterestOf, opraStrike, optionSymbol, type Family, type ScanRow } from './chain';
-import { fetchCboeOi, hybridWanted, underlyingCandidates, withOpraNames } from './hybrid';
+import { hybridWanted, underlyingCandidates, withOpraNames } from './hybrid';
 
 describe('OPRA symbols', () => {
     test('the strike always carries a decimal; OCC for Cboe; futures unchanged', () => {
@@ -21,6 +21,7 @@ describe('OPRA symbols', () => {
     test('underlyings to try: indices by their TradingView name, stocks on the usual exchanges, junk none', () => {
         expect(underlyingCandidates('SPX')).toEqual(['SP:SPX']);
         expect(underlyingCandidates('spy')).toEqual(['NASDAQ:SPY', 'NYSE:SPY', 'AMEX:SPY', 'CBOE:SPY', 'NYSEARCA:SPY']);
+        expect(underlyingCandidates('BRK-B')[1]).toBe('NYSE:BRK.B');
         expect(underlyingCandidates('../x')).toEqual([]);
         expect(underlyingCandidates('')).toEqual([]);
     });
@@ -28,12 +29,11 @@ describe('OPRA symbols', () => {
 
 describe('which open interest to use (one rule for every TradingView chain, owner decision G10: keep and mark)', () => {
     const day = (iso: string) => Date.parse(`${iso}T02:40:00Z`) / 1000;
-    test('Cboe first (current, no day); else TradingView with its own day (the app marks an old one); else null, not 0', () => {
-        expect(openInterestOf({ time: day('2026-10-15'), value: 100 }, 117)).toEqual({ value: 117, day: null });
-        expect(openInterestOf({ time: day('2026-10-15'), value: 268 }, undefined)).toEqual({ value: 268, day: '2026-10-15' });
-        expect(openInterestOf({ value: 5 }, null)).toEqual({ value: 5, day: null });
-        expect(openInterestOf(undefined, undefined)).toBeNull();
-        expect(openInterestOf({ time: day('2026-10-23') }, null)).toBeNull();
+    test('TradingView with its own day (the app replaces or marks an old one); else null, not 0', () => {
+        expect(openInterestOf({ time: day('2026-10-15'), value: 268 })).toEqual({ value: 268, day: '2026-10-15' });
+        expect(openInterestOf({ value: 5 })).toEqual({ value: 5, day: null });
+        expect(openInterestOf(undefined)).toBeNull();
+        expect(openInterestOf({ time: day('2026-10-23') })).toBeNull();
         expect(oiDay(day('2026-10-22'))).toBe('2026-10-22');
     });
 });
@@ -62,22 +62,5 @@ describe('the hybrid window', () => {
         expect(m.get('SPY261026C760.0')).toBe(row);
         expect(m.get('NVDA261030P207.5')).toBe(half);
         expect(m.has('NVDA261030P207.5.0')).toBe(false);
-    });
-});
-
-describe('Cboe open interest', () => {
-    test('by OCC symbol; an index as _SPX; any error -> empty, never a throw', async () => {
-        const urls: string[] = [];
-        const ok = (async (url: string) => {
-            urls.push(url);
-            return new Response(JSON.stringify({ data: { options: [{ option: 'SPXW261026P07625000', open_interest: 42 }, { option: 'X', open_interest: null }] } }));
-        }) as unknown as typeof fetch;
-        const m = await fetchCboeOi('SPX', ok);
-        expect(urls[0]).toBe('https://cdn.cboe.com/api/global/delayed_quotes/options/_SPX.json');
-        expect(Array.from(m.entries())).toEqual([['SPXW261026P07625000', 42]]);
-        const bad = (async () => new Response('nope', { status: 500 })) as unknown as typeof fetch;
-        expect((await fetchCboeOi('SPY', bad)).size).toBe(0);
-        const boom = (async () => { throw new Error('offline'); }) as unknown as typeof fetch;
-        expect((await fetchCboeOi('SPY', boom)).size).toBe(0);
     });
 });

@@ -6,10 +6,10 @@ import { eventually, noProxy, startFakeProxy, startTestSite, type FakeProxy } fr
 
 // ============================================================================
 // Browser check of the auto proxy (owner 2026-10-25, src/proxy-discovery.ts): no provider menu and no cache / live switch;
-// the app looks for the local proxy and loads live data through it (CBOE first) or the cache when there is none, with a
-// source label next to the ticker. Proxy down -> CACHE <date>; up -> LIVE CBOE. "Auto" is the one control (owner
+// the app looks for the local proxy and loads live data through it (TradingView over the cache) or the cache when there is none, with a
+// source label next to the ticker. Proxy down -> CACHE <date>; up -> TV 15m delayed. "Auto" is the one control (owner
 // 2026-10-26): OFF never contacts the proxy (the cache only, also on a page served from this machine), ON probes at once
-// after the click, every 30 s and on focus and switches by itself; CBOE failing -> the cache in the end; on a host not
+// after the click, every 30 s and on focus and switches by itself; no TradingView session -> the cache and TV LOGIN; on a host not
 // served from this machine (the published site) Auto starts OFF and no request at all reaches this machine before it is
 // turned on. A fake proxy (e2e-site.ts) stands in for scripts/options-local-proxy.ts. Run: `bun run test:e2e proxy-auto`.
 // ============================================================================
@@ -79,7 +79,6 @@ async function main(): Promise<void> {
         //    returns to the cache at once
         {
             proxy.setUp(true);
-            proxy.setCboe(true);
             await drained(proxy);
             const before = proxy.hits.length;
             const page = await pageWith(browser, { proxyBase: proxy.base, lastTicker: 'SPY', proxyAutoPoll: false });
@@ -97,7 +96,7 @@ async function main(): Promise<void> {
             assert.deepEqual(proxy.hits.slice(before).filter((h) => h.origin === new URL(site.url).origin), [], 'the proxy saw nothing from this page');
             await page.locator('[data-topbar-auto] [role=switch]').click();
             assert.ok(await eventually(async () => local.includes('/health'), 2000), 'Auto on: the first /health right after the click');
-            await waitLabel(page, /^LIVE CBOE$/, 'Auto on, proxy up');
+            await waitLabel(page, /^TV 15m delayed 10:05:07$/, 'Auto on, proxy up');
             await page.locator('[data-topbar-auto] [role=switch]').click();
             await waitLabel(page, /^CACHE \d{4}-\d{2}-\d{2}$/, 'Auto off again: back to the cache');
             const probes = local.filter((p) => p === '/health').length;
@@ -114,32 +113,40 @@ async function main(): Promise<void> {
             await waitLabel(page, /^CACHE \d{4}-\d{2}-\d{2}$/, 'ON: proxy down at load');
             proxy.setUp(true);
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-            await waitLabel(page, /^LIVE CBOE$/, 'ON: the proxy started, focus probes again');
+            await waitLabel(page, /^TV 15m delayed 10:05:07$/, 'ON: the proxy started, focus probes again');
             proxy.setUp(false);
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             await waitLabel(page, /^CACHE \d{4}-\d{2}-\d{2}$/, 'ON: the proxy stopped');
             await page.close();
         }
 
-        // 4. fallback: CBOE fails, YAHOO and NASDAQ too (the fake serves only CBOE) -> the cache serves SPY
+        // 4. TradingView has no session: the cache stays and the label says why; no other provider is asked (owner 2026-12-26:
+        //    "not yahoo or cboe"). A fixed provider in the advanced settings still works
         {
             proxy.setUp(true);
-            proxy.setCboe(false);
+            proxy.setTv('login');
             await drained(proxy);
             const before = proxy.hits.length;
             const page = await pageWith(browser, { proxyBase: proxy.base, lastTicker: 'SPY' });
             await page.goto(site.url);
-            await waitLabel(page, /^CACHE \d{4}-\d{2}-\d{2}$/, 'every live provider failed');
-            const tried = proxy.hits.slice(before).map((h) => h.path);
-            assert.ok(tried.includes('/api/cboe'), `CBOE was tried first: ${tried.join(', ')}`);
-            assert.ok(tried.indexOf('/api/cboe') < tried.lastIndexOf('/api/nasdaq'), `then NASDAQ: ${tried.join(', ')}`);
+            await waitLabel(page, /^TV LOGIN$/, 'no TradingView session');
+            await page.waitForFunction(() => document.querySelectorAll('.od-atm').length > 0, null, { timeout: 10000 });
             await page.close();
+            await drained(proxy);
+            const tried = proxy.hits.slice(before).map((h) => h.path);
+            const others = ['/api/cboe', '/api/options', '/api/nasdaq', '/api/chart', '/api/search'];
+            assert.deepEqual(tried.filter((p) => others.includes(p)), [], 'only TradingView is asked');
+            assert.ok(tried.includes('/api/tv/live') && tried.includes('/api/tv/chart'), `the chain and the candles from TradingView: ${tried.join(', ')}`);
+            proxy.setTv('live');
+            const fixed = await pageWith(browser, { proxyBase: proxy.base, lastTicker: 'SPY', source: 'cboe' });
+            await fixed.goto(site.url);
+            await waitLabel(fixed, /^LIVE CBOE$/, 'CBOE fixed in the advanced settings');
+            await fixed.close();
         }
 
         // 5. the "Always cache" override: cache with the proxy running, and no probe at all
         {
             proxy.setUp(true);
-            proxy.setCboe(true);
             await drained(proxy);
             const before = healthHits(proxy);
             const page = await pageWith(browser, { proxyBase: proxy.base, lastTicker: 'SPY', source: 'static' });
@@ -154,7 +161,7 @@ async function main(): Promise<void> {
             proxy.setUp(true);
             const page = await pageWith(browser, { proxyBase: proxy.base, lastTicker: 'SPY', providerId: 'yahoo' });
             await page.goto(site.url);
-            await waitLabel(page, /^LIVE CBOE$/, 'old providerId: yahoo');
+            await waitLabel(page, /^TV 15m delayed 10:05:07$/, 'old providerId: yahoo');
             const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), SETTINGS_KEY);
             assert.equal(saved.providerId, undefined, 'the old providerId is gone from the saved settings');
             assert.equal(saved.source, 'auto');
@@ -163,7 +170,6 @@ async function main(): Promise<void> {
         // 7. published site (any host not served from this machine): Auto starts OFF, no request to this machine before Auto ON
         {
             proxy.setUp(true);
-            proxy.setCboe(true);
             await drained(proxy);
             const before = proxy.hits.length;
             const pages = await chromium.launch({ args: ['--mute-audio', '--host-resolver-rules=MAP gex.test 127.0.0.1'] });
@@ -194,12 +200,12 @@ async function main(): Promise<void> {
                 assert.equal(await page.locator('[data-proxy-status]').getAttribute('data-proxy-status'), 'off');
                 assert.match(await page.locator('[data-proxy-status]').textContent() ?? '', /Local proxy: not in use \(Auto is off\)/);
                 await page.locator('[data-proxy-autopoll] [role=switch]').click();
-                await waitLabel(page, /^LIVE CBOE$/, 'published site, after Auto on');
+                await waitLabel(page, /^TV 15m delayed 10:05:07$/, 'published site, after Auto on');
                 assert.match(await page.locator('[data-proxy-status]').textContent() ?? '', /Local proxy: in use \(.+, live\)/);
                 const seen = proxy.hits.slice(before);
                 assert.ok(seen.some((h) => h.path === '/health' && h.origin === new URL(url).origin), 'the probe came from the published origin');
                 await page.reload();
-                await waitLabel(page, /^LIVE CBOE$/, 'Auto on is remembered after a reload');
+                await waitLabel(page, /^TV 15m delayed 10:05:07$/, 'Auto on is remembered after a reload');
                 await page.close();
             } finally {
                 await pages.close();

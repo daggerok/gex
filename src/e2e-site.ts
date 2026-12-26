@@ -184,6 +184,11 @@ export interface FakeProxy {
     setUp: (up: boolean) => void;
     /** /api/cboe serves SPY and QQQ (true) or answers 500 (false), to check the fallback */
     setCboe: (ok: boolean) => void;
+    /**
+     * /api/tv/live: 'live' sends the cached SPY / QQQ chain (TEST: SPY's, without a file on the site) at once (made at 10:05:07 New York), 'manual' nothing (the test uses
+     * sendLive), 'login' the status of an expired session
+     */
+    setTv: (mode: 'live' | 'manual' | 'login') => void;
     /** paths requested so far (with the Origin header seen and the query string) */
     hits: Array<{ path: string; origin: string | null; query?: string }>;
     /** send one TradingView live mode event (status, snapshot, delta, greeks) to every /api/futures/live client (scripts/tv/live.ts) */
@@ -195,12 +200,13 @@ export interface FakeProxy {
 
 /**
  * A stand-in for scripts/options-local-proxy.ts: /health, and /api/cboe with the cached SPY / QQQ chains in the Cboe
- * shape; every other /api route answers 500 (so YAHOO and NASDAQ fail and the cache is the last fallback). CORS for
+ * shape, the TradingView stream (setTv); every other /api route answers 500. CORS for
  * any Origin plus the private network preflight answer, like the real proxy for its allowed origins.
  */
 export function startFakeProxy(): FakeProxy {
     let up = true;
     let cboe = true;
+    let tv: 'live' | 'manual' | 'login' = 'live';
     const hits: FakeProxy['hits'] = [];
     const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
     const enc = new TextEncoder();
@@ -213,6 +219,15 @@ export function startFakeProxy(): FakeProxy {
             iv: q.iv, delta: q.delta, gamma: q.gamma, theta: q.theta, vega: q.vega, rho: q.rho,
         }));
         return JSON.stringify({ data: { current_price: j.underlyingPrice, options } });
+    };
+    const tvHello = (symbol: string): string => {
+        const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+        if (tv === 'login') return event('status', { state: 'expired', message: 'log in to tradingview.com in Chrome', until: null, since: Date.now() });
+        // TEST: a ticker the site has no file of, with SPY's chain
+        const file = join(ROOT, 'src', 'e2e-fixtures', 'options', `${symbol === 'TEST' ? 'SPY' : symbol}.json`);
+        if (tv === 'manual' || !existsSync(file)) return '';
+        const payload = { ...JSON.parse(readFileSync(file, 'utf8')), updated: '2026-10-26T14:05:07.000Z' };
+        return event('status', { state: 'live', message: `streaming ${symbol}`, until: null, since: Date.now() }) + event('snapshot', { root: symbol, payload });
     };
     const server = Bun.serve({
         port: 0,
@@ -235,7 +250,7 @@ export function startFakeProxy(): FakeProxy {
                 srv.timeout(req, 0);
                 let self: ReadableStreamDefaultController<Uint8Array> | null = null;
                 const stream = new ReadableStream<Uint8Array>({
-                    start: (c) => { self = c; streams.add(c); c.enqueue(enc.encode(': connected\n\n')); },
+                    start: (c) => { self = c; streams.add(c); c.enqueue(enc.encode(': connected\n\n')); if (url.pathname === '/api/tv/live') c.enqueue(enc.encode(tvHello(url.searchParams.get('symbol') ?? ''))); },
                     cancel: () => { if (self) streams.delete(self); },
                 });
                 return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
@@ -251,6 +266,7 @@ export function startFakeProxy(): FakeProxy {
         base: `http://localhost:${server.port}`,
         setUp: (v) => { up = v; },
         setCboe: (v) => { cboe = v; },
+        setTv: (v) => { tv = v; },
         hits,
         sendLive: (event, data) => {
             const bytes = enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);

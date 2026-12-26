@@ -7,7 +7,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 //
 // The app finds the local proxy (scripts/options-local-proxy.ts, default http://localhost:8787) by itself instead of a
 // provider menu and a cache / live switch:
-//   - proxy up   -> live data, per ticker CBOE -> YAHOO -> NASDAQ, the cache as the last fallback
+//   - proxy up   -> the published cache at once, then TradingView's stream over it (futures-live.ts, live-merge.ts; owner
+//                   2026-12-26: "not yahoo or cboe"); a ticker without a published file comes from TradingView alone
 //   - proxy down -> the cache, never an error
 // The probe is GET {proxyBase}/health with a short timeout. The one control is "Auto" (setting `proxyAutoPoll`, owner
 // 2026-10-26: "we don't need this many buttons"): ON looks for the proxy at once, every PROXY_POLL_MS and when the tab gets
@@ -23,14 +24,15 @@ export const PROXY_POLL_MS = 30_000;
 /** Default proxy base: the local Bun proxy (`bun run proxy`). */
 export const DEFAULT_PROXY_BASE = 'http://localhost:8787';
 
-/** The live providers in the order Auto tries them for a ticker; the cache comes after them. */
-export const AUTO_LIVE_ORDER = ['cboe', 'yahoo', 'nasdaq'] as const;
-export type LiveProviderId = typeof AUTO_LIVE_ORDER[number];
-export type SourceProviderId = LiveProviderId | 'static';
+/** The live providers the advanced settings can fix; Auto never asks them. */
+export const FIXED_LIVE_PROVIDERS = ['cboe', 'yahoo', 'nasdaq'] as const;
+export type LiveProviderId = typeof FIXED_LIVE_PROVIDERS[number];
+/** 'tv': TradingView alone, for a ticker without a published file (providers/tradingview.ts). */
+export type SourceProviderId = LiveProviderId | 'static' | 'tv';
 
 /** Data source setting: 'auto' (default) or a manual override from the advanced settings. */
-export type SourceOverride = 'auto' | SourceProviderId;
-export const SOURCE_OVERRIDES: readonly SourceOverride[] = ['auto', 'static', ...AUTO_LIVE_ORDER];
+export type SourceOverride = 'auto' | 'static' | LiveProviderId;
+export const SOURCE_OVERRIDES: readonly SourceOverride[] = ['auto', 'static', ...FIXED_LIVE_PROVIDERS];
 
 /** A saved value that is not a known override (missing, removed, wrong type) is Auto. */
 export function sanitizeSourceOverride(v: unknown): SourceOverride {
@@ -46,7 +48,7 @@ export function sanitizeSourceOverride(v: unknown): SourceOverride {
 export function sourceChain(override: SourceOverride, proxyUp: boolean | null, proxyAllowed = true): SourceProviderId[] {
     if (override === 'static' || !proxyAllowed) return ['static'];
     if (override !== 'auto') return [override];
-    return proxyUp === true ? [...AUTO_LIVE_ORDER, 'static'] : ['static'];
+    return proxyUp === true ? ['static', 'tv'] : ['static'];
 }
 
 /**
@@ -154,9 +156,10 @@ export type SourceLabel =
     | { kind: 'checking' }
     /**
      * `at`: the New York time (hh:mm:ss) of the last live update, for the TradingView live mode (LIVE TV 10:05:07);
+     * `file`: the time of the published file that fills what the stream does not cover (stocks and indices);
      * `progress`: the futures options still joining the proxy's websocket ("ES 3,200/5,560", the tooltip says so)
      */
-    | { kind: 'live'; provider: string | null; at?: string; delayedMin?: number; progress?: string }
+    | { kind: 'live'; provider: string | null; at?: string; delayedMin?: number; progress?: string; file?: string }
     | { kind: 'cache'; date: string | null }
     /** an "As of" day of the backtest is open (owner 2026-10-26): its saved data is shown and live is off on purpose */
     | { kind: 'archive'; date: string }
@@ -171,8 +174,10 @@ export interface TvLiveLabelInput {
     at: string;
     /** the engine's state; null before the stream answered */
     status: { state: string; message: string; until: number | null; progress?: string } | null;
-    /** a stock or index through the TradingView hybrid: 15 minutes delayed; its failures keep the provider's own label */
+    /** a stock or index: OPRA options, 15 minutes delayed */
     hybrid?: boolean;
+    /** the time of the published file under the stream of a stock or index, null without one */
+    fileAt?: string | null;
     /** futures fast start: "ES 3,200/5,560" while the proxy still subscribes (futures-live.ts subscribedProgress), else null */
     progress?: string | null;
 }
@@ -197,24 +202,20 @@ export function sourceLabel(opts: {
     archive?: string | null;
 }): SourceLabel {
     if (opts.archive) return { kind: 'archive', date: opts.archive };
-    if (opts.tvLive?.hybrid && opts.servedBy) {
-        const { streaming, at, status } = opts.tvLive;
-        if (streaming && (!status || status.state === 'live')) return { kind: 'live', provider: 'TV', ...(at ? { at } : {}), delayedMin: 15 };
-        return { kind: 'live', provider: opts.servedBy.toUpperCase() };
-    }
-    if (opts.servedBy === 'static' && opts.tvLive) {
-        const { streaming, at, status } = opts.tvLive;
+    if ((opts.servedBy === 'static' || opts.servedBy === 'tv') && opts.tvLive) {
+        const { streaming, at, status, hybrid, fileAt } = opts.tvLive;
         const state = status?.state ?? null;
-        if (state && state !== 'live' && state !== 'starting') return { kind: 'tv', state, message: status!.message, until: status!.until, date: opts.futuresAt ?? opts.dataDate };
+        const date = opts.futuresAt ?? fileAt ?? opts.dataDate;
+        if (state && state !== 'live' && state !== 'starting') return { kind: 'tv', state, message: status!.message, until: status!.until, date };
         // fast start: live from the scanner snapshot on, the websocket subscription runs on (its progress in the tooltip)
-        if (streaming) return { kind: 'live', provider: 'TV', ...(at ? { at } : {}), ...(opts.tvLive.progress ? { progress: opts.tvLive.progress } : {}) };
+        if (streaming) return { kind: 'live', provider: 'TV', ...(at ? { at } : {}), ...(hybrid ? { delayedMin: 15 } : {}), ...(fileAt ? { file: fileAt } : {}), ...(opts.tvLive.progress ? { progress: opts.tvLive.progress } : {}) };
         // the engine is still reading the roots (a few seconds after the proxy starts): say so, the page goes live by itself
-        if (state === 'starting') return { kind: 'tv', state, message: status!.message, until: null, date: opts.futuresAt ?? opts.dataDate, ...(status!.progress ? { progress: status!.progress } : {}) };
+        if (state === 'starting') return { kind: 'tv', state, message: status!.message, until: null, date, ...(status!.progress ? { progress: status!.progress } : {}) };
     }
     if (opts.servedBy === 'static') return { kind: 'cache', date: opts.futuresAt ?? opts.dataDate };
     if (opts.servedBy) return { kind: 'live', provider: opts.servedBy.toUpperCase() };
     if (opts.probing) return { kind: 'checking' };
-    return opts.chain[0] === 'static' ? { kind: 'cache', date: null } : { kind: 'live', provider: null };
+    return opts.chain.every((id) => id === 'static') ? { kind: 'cache', date: null } : { kind: 'live', provider: null };
 }
 
 /**

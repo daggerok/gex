@@ -6,8 +6,8 @@
  *
  * When the app has a stock or index ticker open through the proxy (SPY, QQQ, NVDA, SPX...), the proxy streams its chain
  * from TradingView: bid, ask, last and volume of OPRA options (15 minutes delayed without an OPRA subscription,
- * `delayed_streaming_900`), TradingView's scanner greeks every HYBRID_SCAN_MS, open interest from Cboe (TradingView's is
- * stale per contract, chain.ts openInterestOf). Same server-sent events as the futures live mode (live.ts):
+ * `delayed_streaming_900`) and open interest with its day (chain.ts openInterestOf), TradingView's scanner greeks every
+ * HYBRID_SCAN_MS. Nothing is asked from Cboe or Yahoo (owner 2026-12-26). Same server-sent events as the futures live mode (live.ts):
  *
  *   GET /api/tv/live?symbol=SPY   event: status | snapshot | delta | greeks (the shapes of live.ts)
  *   GET /api/tv/status            {"hybrid":true,"feeds":[{"symbol","state","options"}]}
@@ -18,11 +18,11 @@
  * personal use: it is never written to a file, never to api/, never committed. No session value or token is printed.
  */
 import {
-    allocateSessions, familiesOf, futuresPrice, occSymbol, optionSymbol, QUOTE_FIELDS, QUOTE_SESSION_LIMIT, scanGreeks, scanUnderlyings,
+    allocateSessions, familiesOf, futuresPrice, optionSymbol, QUOTE_FIELDS, QUOTE_SESSION_LIMIT, scanGreeks, scanUnderlyings,
     strikesInWindow, TvRateLimitError, openInterestOf, WINDOW_PCT, WS_BATCH, WS_BATCH_PAUSE_MS, WS_BATCH_TIMEOUT_MS, buildPayload,
     type Family, type QuoteValues, type ScanRow, type WantedOption,
 } from './chain';
-import { jwtExpiresAt, loadTvSession, redact, sleep, UA, type TvSession } from './env';
+import { jwtExpiresAt, loadTvSession, redact, sleep, type TvSession } from './env';
 import { AUTH_FALLBACK_LIFETIME_MS, rateLimitPauseMs, RECONNECT_MAX_MS, RECONNECT_MIN_MS, renewDueAt, type LiveGreekRow, type LiveValueRow, type WatcherState, type WatcherStatus } from './futures';
 import { snapshotEvent, sseEvent } from './live';
 import { fetchAuthToken, randomId, type TvMessage, TvSocket } from './ws';
@@ -32,8 +32,9 @@ import type { Payload } from '../options-data';
 export const HYBRID_DAYS = 42;
 /** TradingView's scanner greeks are read this often per feed. */
 export const HYBRID_SCAN_MS = 45_000;
-/** Cboe open interest is read again this often (it changes once a day). */
-export const HYBRID_OI_MS = 6 * 60 * 60_000;
+/** A feed that could not start tries again: a new login or a finished pause, and any other error. */
+export const HYBRID_LOGIN_RETRY_MS = 60_000;
+export const HYBRID_ERROR_RETRY_MS = 5 * 60_000;
 /** The window follows the price this often. */
 export const HYBRID_WINDOW_MS = 5 * 60_000;
 /** A feed without pages stops after this long. */
@@ -50,7 +51,7 @@ const INDEX_UNDERLYINGS: Readonly<Record<string, string[]>> = {
 
 /** The TradingView symbols to try for an app ticker, the first one with options wins. */
 export function underlyingCandidates(ticker: string): string[] {
-    const t = ticker.trim().toUpperCase().replace(/^[_^]/, '');
+    const t = ticker.trim().toUpperCase().replace(/^[_^]/, '').replace(/-/g, '.'); // BRK-B is BRK.B there
     if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(t)) return [];
     return INDEX_UNDERLYINGS[t] ?? [`NASDAQ:${t}`, `NYSE:${t}`, `AMEX:${t}`, `CBOE:${t}`, `NYSEARCA:${t}`];
 }
@@ -79,22 +80,6 @@ export function withOpraNames(rows: ReadonlyMap<string, ScanRow>): Map<string, S
     return out;
 }
 
-/** Cboe's delayed quotes of a ticker -> open interest by OCC symbol (indices as _SPX). Empty on any error. */
-export async function fetchCboeOi(ticker: string, fetchImpl: typeof fetch = fetch): Promise<Map<string, number>> {
-    const t = ticker.toUpperCase();
-    const sym = INDEX_UNDERLYINGS[t] ? `_${t}` : t;
-    const out = new Map<string, number>();
-    try {
-        const res = await fetchImpl(`https://cdn.cboe.com/api/global/delayed_quotes/options/${encodeURIComponent(sym)}.json`, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
-        if (!res.ok) return out;
-        const j = (await res.json()) as { data?: { options?: { option?: string; open_interest?: number }[] } };
-        for (const o of j.data?.options ?? []) if (o.option && typeof o.open_interest === 'number') out.set(o.option, o.open_interest);
-    } catch {
-        // no Cboe OI: TradingView's newest-day values only
-    }
-    return out;
-}
-
 interface Client {
     controller: ReadableStreamDefaultController<Uint8Array>;
 }
@@ -119,14 +104,13 @@ export class HybridFeed {
     private readonly sessionOf = new Map<string, string>();
     private readonly qsSet = new Set<string>();
     private greeks = new Map<string, ScanRow>();
-    private cboeOi = new Map<string, number>();
-    private cboeAt = 0;
     private readonly dirty = new Set<string>();
     private readonly timers: ReturnType<typeof setInterval>[] = [];
     private reconnectDelay = RECONNECT_MIN_MS;
     private pausedUntil = 0;
     private rateHits = 0;
     private stopped = false;
+    private retryTimer: ReturnType<typeof setTimeout> | null = null;
     ready = false;
     idleTimer: ReturnType<typeof setTimeout> | null = null;
     private readonly enc = new TextEncoder();
@@ -153,11 +137,29 @@ export class HybridFeed {
         } catch (err) {
             this.setStatus(this.status.state === 'starting' ? 'error' : this.status.state, (err as Error).message);
             this.say(`not streaming: ${(err as Error).message}`);
+            this.retryLater();
         }
+    }
+
+    /** Try a failed start again; an expired session only once a new login replaced it. */
+    private retryLater(): void {
+        if (this.stopped) return;
+        const { state } = this.status;
+        const login = state === 'no-session' || state === 'expired';
+        const delay = state === 'rate-limited' ? Math.max(1000, this.pausedUntil - Date.now()) : login ? HYBRID_LOGIN_RETRY_MS : HYBRID_ERROR_RETRY_MS;
+        this.retryTimer = setTimeout(() => {
+            if (this.stopped || this.ready) return;
+            if (login && (loadTvSession()?.sessionid ?? null) === (this.session?.sessionid ?? null)) return this.retryLater();
+            this.sock?.close();
+            this.sock = null;
+            this.setStatus('starting', 'starting');
+            void this.start();
+        }, delay);
     }
 
     stop(): void {
         this.stopped = true;
+        if (this.retryTimer) clearTimeout(this.retryTimer);
         this.timers.forEach((t) => clearInterval(t));
         this.sock?.close();
         this.sock = null;
@@ -228,7 +230,7 @@ export class HybridFeed {
         this.sessions.push({ qs, count: 0 });
     }
 
-    /** Open the socket, find the underlying, subscribe the window (gradually), read Cboe OI and the scanner. */
+    /** Open the socket, find the underlying, subscribe the window (gradually), read the scanner. */
     private async connect(): Promise<void> {
         const sock = new TvSocket({
             session: this.session,
@@ -264,15 +266,11 @@ export class HybridFeed {
         if (!price) throw new Error(`no price for ${this.underlying}`);
         this.wanted = hybridWanted(this.families, price, new Date());
         if (!this.wanted.length) throw new Error(`no options of ${this.ticker} within ${HYBRID_DAYS} days`);
-        if (Date.now() - this.cboeAt > HYBRID_OI_MS) {
-            this.cboeOi = await fetchCboeOi(this.ticker);
-            this.cboeAt = Date.now();
-        }
         await this.refreshGreeks();
         await this.addSymbols(sock, this.wanted.map((w) => w.symbol));
         this.reconnectDelay = RECONNECT_MIN_MS;
         this.ready = true;
-        this.say(`streaming ${this.wanted.length} options of ${this.underlying} in ${this.sessions.length} quote session(s), Cboe OI for ${this.cboeOi.size}`);
+        this.say(`streaming ${this.wanted.length} options of ${this.underlying} in ${this.sessions.length} quote session(s)`);
         this.setStatus('live', `streaming ${this.ticker} (${this.wanted.length} options, 15 min delayed)`);
         this.sendSnapshot();
     }
@@ -312,16 +310,12 @@ export class HybridFeed {
         }
     }
 
-    /** Every minute: renew the token when due, Cboe OI every few hours, the window every few minutes. */
+    /** Every minute: renew the token when due, the window every few minutes. */
     private lastWindow = Date.now();
     private async housekeeping(): Promise<void> {
         if (this.stopped || !this.sock || this.sock.closed) return;
         if (Date.now() >= this.renewAt - 1000) {
             try { await this.authenticate(); } catch { /* status says why, the socket keeps running */ }
-        }
-        if (Date.now() - this.cboeAt > HYBRID_OI_MS) {
-            this.cboeOi = await fetchCboeOi(this.ticker);
-            this.cboeAt = Date.now();
         }
         if (Date.now() - this.lastWindow >= HYBRID_WINDOW_MS && this.underlying) {
             this.lastWindow = Date.now();
@@ -342,25 +336,11 @@ export class HybridFeed {
         }
     }
 
-    /** Cboe's OI, else TradingView's with its day (chain.ts openInterestOf; the app marks an old day pale). */
-    private oiOf(w: WantedOption): { value: number; day: string | null } | null {
-        const tv = this.values.get(w.symbol)?.oi as { time?: unknown; value?: unknown } | undefined;
-        return openInterestOf(tv, this.cboeOi.get(occSymbol(w.root, w.exp, w.side, w.strike)));
-    }
-
     /** The chain in the file schema (never written to a file: OPRA data stays in memory). */
     snapshot(): Payload | null {
         if (!this.ready || !this.underlying) return null;
-        const values = new Map<string, QuoteValues>();
-        for (const w of this.wanted) {
-            const v = this.values.get(w.symbol);
-            if (!v) continue;
-            const oi = this.oiOf(w);
-            // a Cboe value has no TradingView day (current); a TradingView one keeps its own day (buildPayload -> oiDate)
-            values.set(w.symbol, { ...v, oi: oi == null ? undefined : oi.day == null ? { value: oi.value } : v.oi });
-        }
         return buildPayload({
-            root: this.ticker, wanted: this.wanted, values, failed: this.failed, completed: new Set(), greeks: this.greeks,
+            root: this.ticker, wanted: this.wanted, values: this.values, failed: this.failed, completed: new Set(), greeks: this.greeks,
             futures: futuresPrice(this.values.get(this.underlying) ?? {}), now: new Date(),
         }).payload;
     }
@@ -373,7 +353,7 @@ export class HybridFeed {
             if (!w || this.failed.has(sym)) continue;
             const v = this.values.get(sym) ?? {};
             const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
-            const oi = this.oiOf(w);
+            const oi = openInterestOf(v.oi as { time?: unknown; value?: unknown } | undefined);
             out.push([sym.slice(sym.indexOf(':') + 1), n(v.bid), n(v.ask), n(v.lp), n(v.volume), oi?.value ?? null, oi?.day ?? null]);
         }
         return out;
@@ -431,6 +411,11 @@ export class HybridEngine {
 
     statusJson(): Record<string, unknown> {
         return { hybrid: true, maxFeeds: HYBRID_MAX_FEEDS, feeds: Array.from(this.feeds.values()).map((f) => ({ symbol: f.ticker, underlying: f.underlying, state: f.status.state, message: f.status.message, options: f.wanted.length, clients: f.clients.size })) };
+    }
+
+    /** The TradingView name the stream of a ticker found (AMEX:SPY), null without a stream. */
+    underlyingOf(ticker: string): string | null {
+        return this.feeds.get(ticker)?.underlying ?? null;
     }
 
     /** GET /api/tv/live?symbol=SPY */

@@ -1,7 +1,7 @@
 /// <reference lib="esnext" />
 import { useEffect, useRef, useState } from 'react';
 import { cutBarsAfter } from './backtest/bars';
-import { DEFAULT_CHART_INTERVAL, loadOhlc } from './providers/chart';
+import { DEFAULT_CHART_INTERVAL, loadOhlc, type LiveCandles } from './providers/chart';
 import type { OhlcBar } from './types';
 
 // ============================================================================
@@ -28,9 +28,9 @@ type FetchState =
     | { key: string; status: 'ok'; bars: OhlcBar[] }
     | { key: string; status: 'error'; error: unknown };
 
-/** The request key: symbol, load range, proxy base ('' = cache only) and backtest day. */
-export const ohlcKey = (symbol: string, loadRange: string, proxyBase: string, asOfDate: string | null): string =>
-    `${symbol}|${loadRange}|${proxyBase}|${asOfDate ?? ''}`;
+/** The request key: symbol, load range, live source with its proxy base ('' = cache only) and backtest day. */
+export const ohlcKey = (symbol: string, loadRange: string, proxyBase: string, asOfDate: string | null, live: LiveCandles = 'yahoo'): string =>
+    `${symbol}|${loadRange}|${proxyBase ? `${live} ${proxyBase}` : ''}|${asOfDate ?? ''}`;
 
 /** Two keys differ at most in the load range (the same symbol, source and day): the old candles may stand in. */
 export function sameSeries(a: string, b: string): boolean {
@@ -55,15 +55,15 @@ export function ohlcStateFor(fetched: FetchState, key: string, lastOk: { key: st
  * the only source; a backtest day (`asOfDate`) prefers the cache and cuts the candles after that day. `refreshKey` bumps
  * fetch them again in place, the shown candles stay until the new ones arrive.
  */
-export function useOhlc(symbol: string, loadRange: string, proxyBase: string, asOfDate: string | null, refreshKey: number): OhlcState {
-    const key = ohlcKey(symbol, loadRange, proxyBase, asOfDate);
+export function useOhlc(symbol: string, loadRange: string, proxyBase: string, asOfDate: string | null, refreshKey: number, live: LiveCandles = 'yahoo'): OhlcState {
+    const key = ohlcKey(symbol, loadRange, proxyBase, asOfDate, live);
     const [fetched, setFetched] = useState<FetchState>({ key: '', status: 'loading' });
     const lastOk = useRef<{ key: string; bars: OhlcBar[] } | null>(null);
     useEffect(() => {
         if (!symbol) return undefined;
         const ac = new AbortController();
         setFetched({ key, status: 'loading' });
-        loadOhlc(symbol, { proxyBase, signal: ac.signal }, { range: loadRange, interval: DEFAULT_CHART_INTERVAL }, asOfDate !== null)
+        loadOhlc(symbol, { proxyBase, signal: ac.signal }, { range: loadRange, interval: DEFAULT_CHART_INTERVAL }, asOfDate !== null, live)
             .then((bars) => { if (!ac.signal.aborted) setFetched({ key, status: 'ok', bars: asOfDate ? cutBarsAfter(bars, asOfDate) : bars }); })
             .catch((e: unknown) => { if (!ac.signal.aborted) setFetched({ key, status: 'error', error: e }); });
         return () => ac.abort();
@@ -74,7 +74,7 @@ export function useOhlc(symbol: string, loadRange: string, proxyBase: string, as
         if (!symbol || !refreshKey) return undefined;
         const ac = new AbortController();
         const k = key;
-        loadOhlc(symbol, { proxyBase, signal: ac.signal }, { range: loadRange, interval: DEFAULT_CHART_INTERVAL }, asOfDate !== null)
+        loadOhlc(symbol, { proxyBase, signal: ac.signal }, { range: loadRange, interval: DEFAULT_CHART_INTERVAL }, asOfDate !== null, live)
             .then((fresh) => { if (!ac.signal.aborted) setFetched((s) => (s.key === k ? { key: k, status: 'ok', bars: asOfDate ? cutBarsAfter(fresh, asOfDate) : fresh } : s)); })
             .catch(() => { /* keep the candles shown */ });
         return () => ac.abort();

@@ -833,7 +833,7 @@ import { ctxFor, isFuturesTicker, providerById, suggestTickers } from './provide
 import { isLoopbackHost, sourceChain, sourceLabel, type SourceProviderId, useProxyDiscovery } from './proxy-discovery';
 import { futuresFile, loadDefaultTickers } from './providers/cache';
 import { loadExpiration, loadMeta, withoutExpired } from './providers/loader';
-import { applyLiveChain, nyTime, subscribedProgress, useTvLive } from './futures-live';
+import { applyCacheFile, applyHybridChain, applyLiveChain, nyTime, subscribedProgress, useTvLive } from './futures-live';
 import { CACHE_REFRESH_MS, isNewerCacheFile } from './cache-refresh';
 import { clearAll, clearCacheData, clearSettingsStore, freshDefaultSettings, hasPersistedSettings, loadSettings, saveSettingsPatch, SETTINGS_KEY } from './settings-store';
 import { accentOf, modeFromStorageEvent, useThemeController } from './theme';
@@ -929,9 +929,10 @@ const App: React.FC = () => {
     // the "always cache" override needs no probe either
     const probeEnabled = proxyAllowed && settings.source !== 'static';
     const proxy = useProxyDiscovery(settings.proxyBase, probeEnabled);
-    // providers to try for a ticker, first to last (Auto + proxy up: CBOE, YAHOO, NASDAQ, CACHE; no proxy: CACHE)
+    // providers to try for a ticker, first to last (Auto + proxy up: CACHE, then TRADINGVIEW; no proxy: CACHE)
     const chain = useMemo(() => sourceChain(settings.source, proxy.up, proxyAllowed), [settings.source, proxy.up, proxyAllowed]);
     const chainKey = chain.join('>');
+    const liveReachable = chain.some((id) => id !== 'static');
     // Auto waits for the first probe before it loads anything, so a reload does not load the cache and then live
     const sourceReady = !probeEnabled || settings.source !== 'auto' || proxy.up !== null;
     // the provider that served the loaded ticker (null: none loaded); reset when the chain changes
@@ -1133,8 +1134,8 @@ const App: React.FC = () => {
         // Clear any previous chain so the UI reflects the new symbol cleanly.
         setExpData({});
         setChainSymbol('');
-        // the providers to try: the backtest's own, or the source chain (per ticker CBOE -> YAHOO -> NASDAQ -> CACHE when
-        // the proxy is up); the first one that knows the ticker serves it, the error shown is the first provider's. A futures
+        // the providers to try: the backtest's own, or the source chain (CACHE, then TRADINGVIEW when the proxy is up); the
+        // first one that knows the ticker serves it, the error shown is the first provider's or TradingView's. A futures
         // ticker (/ES, ES1!) is read only from its api/futures file through CACHE, whatever the source (owner 2026-10-25)
         const tries = asOf ? [provider] : isFuturesTicker(sym) ? [providerById('static')] : chain.map(providerById);
         let firstError: unknown = null;
@@ -1145,6 +1146,7 @@ const App: React.FC = () => {
             let served = tries[0];
             for (const p of tries) {
                 const ctx = ctxFor(settings, p, ac.signal);
+                if (p.id === 'tv') setNotice(tr('notice.tvLoading', { symbol: sym }));
                 if (credsOverride?.token != null) ctx.token = credsOverride.token;
                 if (credsOverride?.secret != null) ctx.secret = credsOverride.secret;
                 try {
@@ -1155,11 +1157,12 @@ const App: React.FC = () => {
                     break;
                 } catch (e: unknown) {
                     if (isAbortError(e) || ac.signal.aborted) throw e;
-                    if (firstError === null) { firstError = e; errorProvider = p; }
+                    if (firstError === null || p.id === 'tv') { firstError = e; errorProvider = p; }
                     dbg('getDates: provider failed, trying the next one', { provider: p.id, error: String(e) });
                 }
             }
             if (ac.signal.aborted) return null;
+            setNotice('');
             if (!m && empty) { m = empty.meta; served = empty.provider; }
             if (!m) throw firstError;
             if (!asOf) setServedBy(served.id as SourceProviderId);
@@ -1179,6 +1182,7 @@ const App: React.FC = () => {
             if (metaAbort.current !== ac) return null; // superseded by a newer ticker or a source change: say nothing
             if (isAbortError(e)) { setNotice(tr('notice.cancelled')); return null; }
             setMeta(null);
+            setNotice('');
             setError(friendlyError(e, errorProvider, lang));
             setErrorNonce((n) => n + 1);
             dbg('getDates error', e);
@@ -1195,10 +1199,10 @@ const App: React.FC = () => {
     // expirations load from it in place: tabs, selection and scroll stay, levels follow. Not in a backtest or "Always cache".
     const liveAllowed = !asOf && !!meta && proxyAllowed && proxy.up === true && settings.source !== 'static';
     const liveFuturesSymbol = liveAllowed && meta && servedBy === 'static' && isFuturesTicker(meta.symbol) ? meta.symbol : null;
-    // TradingView hybrid (scripts/tv/hybrid.ts): a stock or index ticker served live by a bulk provider (CBOE, NASDAQ) in
-    // Auto follows the proxy's TradingView stream once it delivers (OPRA 15 min delayed, scanner greeks, Cboe OI); until
-    // then, or when TradingView cannot (no session, rate limit), the provider's chain stays and so does its label
-    const liveHybridSymbol = liveAllowed && meta && settings.source === 'auto' && (servedBy === 'cboe' || servedBy === 'nasdaq') && !isFuturesTicker(meta.symbol) ? meta.symbol : null;
+    // TradingView hybrid (scripts/tv/hybrid.ts): in Auto a stock or index ticker follows the proxy's TradingView stream once it
+    // delivers (OPRA 15 min delayed). It goes over the published file, which keeps the dates and strikes outside its window;
+    // until then, or when TradingView cannot (no session, rate limit), the file stays and the label says why
+    const liveHybridSymbol = liveAllowed && meta && settings.source === 'auto' && (servedBy === 'static' || servedBy === 'tv') && !isFuturesTicker(meta.symbol) ? meta.symbol : null;
     const liveSymbol = liveFuturesSymbol ?? liveHybridSymbol;
     const liveKind = liveFuturesSymbol ? 'futures' as const : 'hybrid' as const;
     const liveProviderId = liveFuturesSymbol ? 'static' : servedBy ?? 'static';
@@ -1214,7 +1218,9 @@ const App: React.FC = () => {
         performance.mark('futures-live-start');
         void (async () => {
             try {
-                const m = await applyLiveChain(chain, settings.vixFuturesPricing, liveProviderId);
+                const m = liveKind === 'hybrid'
+                    ? await applyHybridChain(chain, settings.vixFuturesPricing, liveProviderId)
+                    : await applyLiveChain(chain, settings.vixFuturesPricing, liveProviderId);
                 if (metaAbort.current || loadedSymbolRef.current !== m.symbol || !m.expirations.length) return;
                 const picked = pickExpirations(selectedExpsRef.current, m.expirations);
                 if (picked.join(',') !== selectedExpsRef.current.join(',')) {
@@ -1236,12 +1242,12 @@ const App: React.FC = () => {
     }, liveKind, liveFuturesSymbol ? selectedExps : undefined);
 
     // ---- Auto refresh from the published cache (src/cache-refresh.ts): while a ticker served by CACHE is open (not a backtest,
-    // not a live futures stream), the page asks for its file again every CACHE_REFRESH_MS and when the tab becomes visible.
+    // not a live futures stream; under a stock's TradingView stream too, for what the stream does not cover), the page asks for its file again every CACHE_REFRESH_MS and when the tab becomes visible.
     // An unchanged file changes nothing on screen. A newer one goes the way of a live update: into the CACHE provider's
     // memory, then the meta, so the selected expirations reload in place (tabs, selection, zoom and scroll stay).
-    const cacheRefreshSymbol = !asOf && meta && servedBy === 'static' && !liveSymbol ? meta.symbol : null;
+    const cacheRefreshSymbol = !asOf && meta && servedBy === 'static' && !liveFuturesSymbol ? meta.symbol : null;
     const shownUpdatedRef = useRef<string | null>(null);
-    shownUpdatedRef.current = meta?.updated ?? null;
+    shownUpdatedRef.current = meta?.fileUpdated ?? meta?.updated ?? null;
     useEffect(() => {
         if (!cacheRefreshSymbol) return undefined;
         const symbol = cacheRefreshSymbol;
@@ -1255,7 +1261,8 @@ const App: React.FC = () => {
                 const fresh = await p.fetchAll!(symbol, ctxFor(settings, p, ac.signal));
                 if (ac.signal.aborted || metaAbort.current || loadedSymbolRef.current !== symbol) return;
                 if (!isNewerCacheFile(shownUpdatedRef.current, fresh.updated)) return;
-                const m = await applyLiveChain(fresh, settings.vixFuturesPricing, 'static');
+                liveApplying.current = true;
+                const m = await applyCacheFile(fresh, settings.vixFuturesPricing).finally(() => { liveApplying.current = false; });
                 if (ac.signal.aborted || metaAbort.current || loadedSymbolRef.current !== m.symbol || !m.expirations.length) return;
                 const picked = pickExpirations(selectedExpsRef.current, m.expirations);
                 if (picked.join(',') !== selectedExpsRef.current.join(',')) {
@@ -1414,10 +1421,10 @@ const App: React.FC = () => {
         if (backupAbort.current) backupAbort.current.abort();
         else setShowBackup(false);
     }, []);
-    const live = liveLabel({ liveReachable: chain[0] !== 'static', latestDate: bt.latestDate });
+    const live = liveLabel({ liveReachable, latestDate: bt.latestDate });
     // a futures ticker shows its file's own time (the Desk's "as of"), not the trading day the file belongs to
     const futuresAt = meta && isFuturesTicker(meta.symbol) ? dataAge(meta.updated, meta.dataDate)?.at ?? null : null;
-    const tvLiveLabel = liveSymbol ? { streaming: tvLive.streaming, at: nyTime(tvLive.updated), status: tvLive.status, hybrid: liveKind === 'hybrid', progress: liveFuturesSymbol ? subscribedProgress(tvLive.status, futuresFile(liveFuturesSymbol)?.root ?? null) : null } : null;
+    const tvLiveLabel = liveSymbol ? { streaming: tvLive.streaming, at: nyTime(tvLive.updated), status: tvLive.status, hybrid: liveKind === 'hybrid', fileAt: liveHybridSymbol && servedBy === 'static' ? dataAge(meta?.fileUpdated ?? meta?.updated, meta?.dataDate)?.at ?? null : null, progress: liveFuturesSymbol ? subscribedProgress(tvLive.status, futuresFile(liveFuturesSymbol)?.root ?? null) : null } : null;
     const source = sourceLabel({ chain, probing: probeEnabled && proxy.up === null, servedBy: meta ? servedBy : null, dataDate: meta?.dataDate ?? null, futuresAt, tvLive: tvLiveLabel, archive: asOf?.label ?? null });
     const liveText = live.kind === 'today' ? tr('bt.asOfToday') : live.date ? tr('bt.asOfLatest', { date: live.date }) : tr('bt.asOfUnknown');
 
@@ -1757,7 +1764,7 @@ const App: React.FC = () => {
     // useGexLevels reads the OPEX days from them for every tab. Live source: the proxy first, the cache after it; a backtest
     // cuts them at its day and reads them as of its archived moment.
     const asOfDate = asOf ? asOfDayOf(asOf.id) : null;
-    const ohlc = useOhlc(meta?.symbol ?? '', loadRangeFor(chartRange), chain[0] !== 'static' ? settings.proxyBase : '', asOfDate, chartRefresh);
+    const ohlc = useOhlc(meta?.symbol ?? '', loadRangeFor(chartRange), liveReachable ? settings.proxyBase : '', asOfDate, chartRefresh, chain.includes('tv') ? 'tradingview' : 'yahoo');
     const gex = useGexLevels(spot, spotIsEstimated, gexQuotesByExp, selectedExps, meta?.symbol ?? '', settings.vixFuturesPricing, ohlc.bars, asOf ? valuationTimeOf(asOf.id) : null);
     // Strikes of the chain the levels come from, for the Chart tab: a custom level is put on the nearest strike
     const chartStrikes = useMemo(() => Array.from(new Set(gex.quotes.map((q) => q.strike))).sort((a, b) => a - b), [gex.quotes]);
@@ -1867,7 +1874,7 @@ const App: React.FC = () => {
                 proxy={proxy}
                 proxyAllowed={proxyAllowed}
                 localPage={localPage}
-                live={chain[0] !== 'static'}
+                live={liveReachable}
                 // an open "As of" day says ARCHIVE <day> here (live is off on purpose); a click on it goes back, like the banner
                 source={source}
                 onLeaveArchive={() => { void btc.select(null); }}
