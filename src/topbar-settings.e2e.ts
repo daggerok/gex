@@ -63,7 +63,6 @@ async function main(): Promise<void> {
         // 1. local page: Auto in both places, the probing it controls, and every top bar item in the menu
         {
             proxy.setUp(true);
-            proxy.setCboe(true);
             const page = await pageWith(browser, { proxyBase: proxy.base, lastTicker: 'SPY', proxyAutoPoll: false });
             await page.goto(site.url);
             await waitText(page, '[data-source-label]', /^CACHE \d{4}-\d{2}-\d{2}$/, 'local, proxy up, Auto off: the cache');
@@ -72,7 +71,7 @@ async function main(): Promise<void> {
             assert.equal(await page.locator('[data-topbar-auto]').getAttribute('data-topbar-auto'), 'off', 'Auto is off as saved');
             await topAuto(page).click();
             await waitAttr(page, '[data-topbar-auto]', 'data-topbar-auto', 'on', 'the top bar switch turns Auto on');
-            await waitText(page, '[data-source-label]', /^LIVE CBOE$/, 'local, Auto on: live');
+            await waitText(page, '[data-source-label]', /^TV 15m delayed 10:05:07$/, 'local, Auto on: live');
             await openMenu(page);
             assert.equal(await menuAuto(page).getAttribute('aria-checked'), 'true', 'the menu shows Auto on');
             await closeMenu(page);
@@ -148,7 +147,6 @@ async function main(): Promise<void> {
         // 2. published site: nothing reaches this machine while Auto and the opt-in are off; Auto ON is the opt-in
         {
             proxy.setUp(true);
-            proxy.setCboe(true);
             const pages = await chromium.launch({ args: ['--mute-audio', '--host-resolver-rules=MAP gex.test 127.0.0.1'] });
             try {
                 const page = await pageWith(pages, { proxyBase: proxy.base, lastTicker: 'SPY' });
@@ -163,7 +161,7 @@ async function main(): Promise<void> {
                 assert.equal(local.length, 0, `no localhost request with Auto off: ${local.join(', ')}`);
                 await topAuto(page).click();
                 assert.ok(await eventually(async () => local.includes('/health')), 'the first /health request comes after Auto on');
-                await waitText(page, '[data-source-label]', /^LIVE CBOE$/, 'published, after Auto on');
+                await waitText(page, '[data-source-label]', /^TV 15m delayed 10:05:07$/, 'published, after Auto on');
                 await openMenu(page);
                 assert.equal(await menuAuto(page).getAttribute('aria-checked'), 'true', 'the menu shows Auto on');
                 await menuAuto(page).click();

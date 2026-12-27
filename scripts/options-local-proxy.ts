@@ -47,8 +47,9 @@
  *       GET {base}/api/futures/ES.json      the file
  *       GET {base}/api/futures/cme-oi       CME's preliminary open interest per option product and side (free FTP file)
  *     and the TradingView hybrid for stock and index options (scripts/tv/hybrid.ts, on demand, never written to a file):
- *       GET {base}/api/tv/live?symbol=SPY   the same events for a stock or index chain (OPRA 15 min delayed, Cboe OI)
+ *       GET {base}/api/tv/live?symbol=SPY   the same events for a stock or index chain (OPRA 15 min delayed)
  *       GET {base}/api/tv/status            the running hybrid feeds
+ *       GET {base}/api/tv/chart?symbol=SPY&range=1y   daily candles from TradingView (futures: ES=F), scripts/tv/chart.ts
  *   - Ticker suggestions for providers that expose a searchable universe call:
  *       GET {base}/api/search?provider=yahoo&q=apple
  *       GET {base}/api/search?provider=nasdaq&q=tesla
@@ -64,6 +65,7 @@
 import { proxyPort } from "./check-ports";
 import { ALLOWED_LOCAL_HOSTS, asksPrivateNetwork, corsFor, isAllowedHost, isForeignPageRequest } from "./proxy-cors";
 import { engineDecision, futuresFileResponse, TvLiveEngine } from "./tv/live";
+import { TvCharts } from "./tv/chart";
 import { HybridEngine } from "./tv/hybrid";
 import { CmeOiService } from "./tv/cme-oi";
 
@@ -395,11 +397,13 @@ const tvDecision = engineDecision(process.env);
 // started only once the server listens (below): a taken port must not leave a websocket behind
 const tvEngine = tvDecision.start ? new TvLiveEngine() : null;
 const hybrid = tvDecision.start ? new HybridEngine() : null;
+const tvCharts = tvDecision.start ? new TvCharts({ known: (t) => hybrid?.underlyingOf(t) ?? null }) : null;
 // CME's free daily open interest per option product (scripts/tv/cme-oi.ts), the cross-check of the futures chains
 const cmeOi = tvDecision.start ? new CmeOiService() : null;
 const shutdown = () => {
     tvEngine?.stop();
     hybrid?.stop();
+    tvCharts?.stop();
     process.exit(0);
 };
 process.on("SIGINT", shutdown);
@@ -466,12 +470,21 @@ async function route(req: Request): Promise<Response> {
         if (!hybrid) return json({ error: "TradingView live mode off (GEX_TV=0)" }, 404);
         return hybrid.response(url.searchParams.get("symbol") || "");
     }
+    if (url.pathname === "/api/tv/chart") {
+        if (!tvCharts) return json({ error: "TradingView live mode off (GEX_TV=0)" }, 404);
+        const symbol = url.searchParams.get("symbol") || "";
+        try {
+            return json(await tvCharts.file(symbol, url.searchParams.get("range") || "1y"));
+        } catch (e) {
+            return json({ error: (e as Error).message }, 503);
+        }
+    }
     if (url.pathname === "/api/search") {
         try { return await handleSearch(url); }
         catch (e) { return json({ error: String(e) }, 502); }
     }
     if (url.pathname === "/" || url.pathname === "/health") {
-        return json({ ok: true, service: "gex-proxy", endpoints: ["/api/options?symbol=AAPL", "/api/cboe?symbol=AAPL", "/api/chart?symbol=SPY&range=6mo&interval=1d", "/api/nasdaq?symbol=AAPL", "/api/search?provider=yahoo&q=apple", "/api/search?provider=nasdaq&q=tesla", "/api/search?provider=cboe&q=spx", "/api/futures/status", "/api/futures/live?root=ES", "/api/futures/focus?root=ES&exps=2026-10-27", "/api/futures/ES.json", "/api/tv/live?symbol=SPY", "/api/tv/status", "/api/futures/cme-oi"], tradingviewLive: tvDecision.start });
+        return json({ ok: true, service: "gex-proxy", endpoints: ["/api/options?symbol=AAPL", "/api/cboe?symbol=AAPL", "/api/chart?symbol=SPY&range=6mo&interval=1d", "/api/nasdaq?symbol=AAPL", "/api/search?provider=yahoo&q=apple", "/api/search?provider=nasdaq&q=tesla", "/api/search?provider=cboe&q=spx", "/api/futures/status", "/api/futures/live?root=ES", "/api/futures/focus?root=ES&exps=2026-10-27", "/api/futures/ES.json", "/api/tv/live?symbol=SPY", "/api/tv/status", "/api/tv/chart?symbol=SPY&range=1y", "/api/futures/cme-oi"], tradingviewLive: tvDecision.start });
     }
     return json({ error: "not found" }, 404);
 }

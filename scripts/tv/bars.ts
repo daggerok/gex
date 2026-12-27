@@ -38,13 +38,13 @@ function newYorkOffset(now: Date): number {
 }
 
 /**
- * The chart file of the last year. `symbol` is the name of the file. A day before the last one keeps the volume `previous`
+ * The chart file of the last year (`years`). `symbol` is the name of the file. A day before the last one keeps the volume `previous`
  * has; the last day, the last day of `previous` (either may have been stored while it was trading) and a new date take
  * TradingView's, unless the bars come from the partial exchange: then a stored volume stays and a new date has none.
  */
-export function chartFileFromBars(symbol: string, answer: BarsAnswer, previous: ChartFile | null, now: Date): ChartFile {
+export function chartFileFromBars(symbol: string, answer: BarsAnswer, previous: ChartFile | null, now: Date, years: number = 1): ChartFile {
     const today = todayDate(now);
-    const from = dateIso({ ...today, year: today.year - 1 });
+    const from = dateIso({ ...today, year: today.year - years });
     const volumes = new Map<string, number | null>();
     previous?.timestamp?.forEach((t, i) => volumes.set(tradeDate(t, false), previous.volume?.[i] ?? null));
     const out: ChartFile = { symbol, updated: isoWithOffset(now), gmtoffset: newYorkOffset(now), timestamp: [], open: [], high: [], low: [], close: [], volume: [] };

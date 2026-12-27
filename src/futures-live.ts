@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { normalizeProxyBase } from './proxy-discovery';
 import { chainFromCacheFile, futuresFile } from './providers/cache';
-import { getBulk, putBulk, withoutExpired } from './providers/loader';
+import { getBulk, putBulk, shownChain, withoutExpired } from './providers/loader';
+import { hybridLiveUrl } from './providers/tradingview';
+import { mergeLiveOverFile } from './live-merge';
 import type { ChainMeta, ChainResult, OptionQuote } from './types';
 import { cmeOiLag, oiByProduct, type CmeLag } from './oi-dates';
 import { type LiveGreeksCache, liveFuturesGreeks, liveFuturesSpot, liveGreeksCrossCheck } from './vix-pricing';
@@ -76,14 +78,9 @@ export function futuresLiveUrl(base: string, root: string): string {
     return `${normalizeProxyBase(base)}/api/futures/live?root=${encodeURIComponent(root)}`;
 }
 
-/** The TradingView hybrid stream of a stock or index ticker on the proxy (scripts/tv/hybrid.ts). */
-export function hybridLiveUrl(base: string, symbol: string): string {
-    return `${normalizeProxyBase(base)}/api/tv/live?symbol=${encodeURIComponent(symbol)}`;
-}
-
 /**
  * What streams: `futures` (/ES...: CME realtime, greeks from the mids) or `hybrid` (a stock or index: OPRA 15 minutes
- * delayed, TradingView's scanner greeks, Cboe open interest; the proxy never writes it to a file).
+ * delayed, TradingView's scanner greeks and open interest; the proxy never writes it to a file).
  */
 export type TvLiveKind = 'futures' | 'hybrid';
 
@@ -230,6 +227,12 @@ export function useTvLive(base: string, symbol: string | null, onChain: (chain: 
             const d = read(ev as MessageEvent) as { root?: string; rows?: LiveGreekRow[] } | null;
             if (d?.root === root && Array.isArray(d.rows)) state.applyGreeks(d.rows);
         });
+        // a refused stream (a bad ticker, too many tickers) closes for good: say so instead of a silent cache label
+        if (kind === 'hybrid') {
+            es.onerror = () => {
+                if (es.readyState === EventSource.CLOSED) setLive((l) => ({ ...l, status: { state: 'error', message: `the local proxy does not stream ${root}`, until: null, since: Date.now() } }));
+            };
+        }
         // futures: CME's daily totals once per subscription (the proxy downloads the file when it is missing)
         let cme: { day: string | null; products: Record<string, number> } | null = null;
         if (kind === 'futures') {
@@ -285,8 +288,7 @@ export function nyTime(iso: string | null): string {
 }
 
 /**
- * Put a live chain into the memory of the provider that serves the ticker (CACHE for futures, CBOE or NASDAQ for the
- * hybrid) (not the persistent cache: it changes every second) and return its
+ * Put a live chain into the memory of the provider that serves the ticker (CACHE, or TRADINGVIEW without a published file) (not the persistent cache: it changes every second) and return its
  * meta without the expirations that are over; the app sets it as the new meta, so the selected expirations load from it.
  */
 export async function applyLiveChain(chain: ChainResult, vixFuturesPricing: boolean, providerId: string = 'static'): Promise<ChainMeta> {
@@ -294,6 +296,19 @@ export async function applyLiveChain(chain: ChainResult, vixFuturesPricing: bool
     const cached = (await getBulk(providerId, chain.symbol, vixFuturesPricing)) ?? chain;
     return withoutExpired({
         symbol: cached.symbol, underlyingPrice: cached.underlyingPrice, expirations: cached.expirations, greeks: cached.greeks,
-        updated: cached.updated ?? null, dataDate: cached.dataDate ?? null,
+        updated: cached.updated ?? null, dataDate: cached.dataDate ?? null, fileUpdated: cached.fileUpdated ?? null,
     });
+}
+
+/** A stock or index update of the stream: over the published file when the ticker was opened from one (live-merge.ts). */
+export async function applyHybridChain(live: ChainResult, vixFuturesPricing: boolean, providerId: string): Promise<ChainMeta> {
+    const shown = providerId === 'static' ? await shownChain(providerId, live.symbol, vixFuturesPricing) : null;
+    const file = shown?.parts?.file ?? shown;
+    return applyLiveChain(file ? mergeLiveOverFile(file, live) : live, vixFuturesPricing, providerId);
+}
+
+/** A newer published file of the open ticker; a stream that runs over the old one goes over the new one. */
+export async function applyCacheFile(file: ChainResult, vixFuturesPricing: boolean): Promise<ChainMeta> {
+    const live = (await shownChain('static', file.symbol, vixFuturesPricing))?.parts?.live;
+    return applyLiveChain(live ? mergeLiveOverFile(file, live) : file, vixFuturesPricing, 'static');
 }

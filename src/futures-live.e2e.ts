@@ -107,8 +107,9 @@ async function main(): Promise<void> {
         await waitLabel(/^TV LOGIN$/, 'the engine lost the session');
         await page.close();
 
-        // TradingView hybrid: a stock loaded live through CBOE follows /api/tv/live once it delivers (15 min delayed label);
-        // a status without data keeps LIVE CBOE
+        // a stock opens from its file and follows /api/tv/live once it delivers (15 min delayed label): the stream covers the
+        // first expiration on screen only, the others stay from the file
+        proxy.setTv('manual');
         const spy = JSON.parse(readFileSync(join(ROOT, 'src', 'e2e-fixtures', 'options', 'SPY.json'), 'utf8')) as typeof file;
         const page2 = await (await browser.newContext({ viewport: { width: 1400, height: 800 } })).newPage();
         await page2.addInitScript(([key, value]) => { if (localStorage.getItem(key) === null) localStorage.setItem(key, value); }, [SETTINGS_KEY, JSON.stringify({ proxyBase: proxy.base, lastTicker: 'SPY' })] as const);
@@ -116,22 +117,51 @@ async function main(): Promise<void> {
         const label2 = () => page2.locator('[data-source-label]').textContent();
         const wait2 = (re: RegExp, what: string) => page2.waitForFunction((src) => new RegExp(src).test(document.querySelector('[data-source-label]')?.textContent ?? ''), re.source, { timeout: 10000 })
             .catch(async () => assert.fail(`${what}: the label is "${await label2()}", expected ${re}`));
-        await wait2(/^LIVE CBOE$/, 'SPY through the proxy');
+        await wait2(/^CACHE \d{4}-\d{2}-\d{2}$/, 'SPY from its file at once');
         for (let i = 0; i < 50 && proxy.liveClients() === 0; i++) await page2.waitForTimeout(100);
         assert.equal(proxy.liveClients(), 1, 'the app subscribed to the TradingView hybrid stream');
         assert.ok(proxy.hits.some((h) => h.path === '/api/tv/live'), 'the hybrid stream is /api/tv/live');
         proxy.sendLive('status', { state: 'starting', message: 'starting', until: null, since: Date.now() });
-        await page2.waitForTimeout(1500);
-        assert.equal(await label2(), 'LIVE CBOE', 'no data from TradingView yet: the provider keeps its label');
+        await wait2(/^TV starting…$/, 'no data from TradingView yet');
         await page2.waitForFunction(() => document.querySelectorAll('.od-atm').length > 0, null, { timeout: 10000 });
         const atm2 = await page2.locator('.od-atm').first().textContent();
         proxy.sendLive('status', { state: 'live', message: 'streaming SPY', until: null, since: Date.now() });
-        proxy.sendLive('snapshot', { root: 'SPY', payload: spy });
-        const first2 = spy.expirations[0];
+        // the first expiration on screen, not the first of the file: the fixture's early ones expire as it ages
+        const first2 = await page2.locator('.od-atm').first().evaluate((el) => el.closest('[data-exp]')?.getAttribute('data-exp') ?? '');
+        assert.ok(spy.expirations.includes(first2), `the Desk section of the ATM row names its expiration: "${first2}"`);
+        const chips = () => page2.locator('[data-exp-chip]').count();
+        const chipsBefore = await chips();
+        assert.ok(chipsBefore > 1, 'the file has several expirations');
+        proxy.sendLive('snapshot', { root: 'SPY', payload: { ...spy, expirations: [first2], quotes: spy.quotes.filter((q) => q.expiration === first2) } });
         proxy.sendLive('delta', { root: 'SPY', updated: '2026-10-26T14:05:07.000Z', rows: spy.quotes.filter((q) => q.expiration === first2 && q.bid != null && q.ask != null).map((q) => [q.symbol, q.bid! * 2, q.ask! * 2, q.last, q.volume, q.openInterest]) });
         await wait2(/^TV 15m delayed 10:05:07$/, 'SPY from the TradingView hybrid');
         await page2.waitForFunction((before) => document.querySelector('.od-atm')?.textContent !== before, atm2, { timeout: 8000 })
             .catch(() => assert.fail('the Desk ATM row of SPY did not change after the hybrid delta'));
+        assert.equal(await chips(), chipsBefore, 'the expirations outside the stream stay');
+        assert.ok(!proxy.hits.some((h) => ['/api/cboe', '/api/options', '/api/nasdaq'].includes(h.path)), 'no other provider was asked');
+        await page2.close();
+
+        // a ticker without a published file loads from TradingView alone
+        proxy.setTv('live');
+        const page3 = await (await browser.newContext({ viewport: { width: 1400, height: 800 } })).newPage();
+        await page3.addInitScript(([key, value]) => { if (localStorage.getItem(key) === null) localStorage.setItem(key, value); }, [SETTINGS_KEY, JSON.stringify({ proxyBase: proxy.base, lastTicker: 'TEST' })] as const);
+        await page3.goto(site.url);
+        await page3.waitForFunction(() => /^TV 15m delayed 10:05:07$/.test(document.querySelector('[data-source-label]')?.textContent ?? '') && document.querySelectorAll('.od-atm').length > 0, null, { timeout: 10000 })
+            .catch(async () => assert.fail(`a ticker without a file: the label is "${await page3.locator('[data-source-label]').textContent()}"`));
+        // OPRA data is not stored: no saved chain of the provider
+        const saved = await page3.evaluate(async () => {
+            const names = (await indexedDB.databases()).map((d) => d.name!);
+            const keys: string[] = Object.keys(localStorage);
+            for (const name of names) {
+                const db = await new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open(name); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+                for (const store of Array.from(db.objectStoreNames)) {
+                    keys.push(...await new Promise<string[]>((ok, no) => { const r = db.transaction(store).objectStore(store).getAllKeys(); r.onsuccess = () => ok(r.result.map(String)); r.onerror = () => no(r.error); }));
+                }
+                db.close();
+            }
+            return keys;
+        });
+        assert.deepEqual(saved.filter((k) => k.startsWith('tv:')), [], 'the TradingView chain is not stored in the browser');
         console.log(`futures live e2e: ok (live update, event to committed chain: ${ms.join(', ')} ms; hybrid SPY ok)`);
     } finally {
         await browser.close();

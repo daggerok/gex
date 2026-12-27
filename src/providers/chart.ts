@@ -142,7 +142,11 @@ export async function fetchCachedOhlc(symbol: string, ctx: Pick<ProviderContext,
     // a futures ticker (/ES) is cached under its Yahoo symbol (api/charts/ES=F.json)
     const future = futuresRoot(symbol);
     const raw = future ? `${future}=F` : symbol.toUpperCase().trim().replace(/^[.^]/, '');
-    const file = await fetchStaticJson(cachedChartPath(raw), ctx.signal, `charts/${raw}`);
+    return barsOfChartFile(await fetchStaticJson(cachedChartPath(raw), ctx.signal, `charts/${raw}`), raw);
+}
+
+/** The candles of a chart file (`raw`: its symbol). */
+function barsOfChartFile(file: any, raw: string): OhlcBar[] {
     const body = {
         chart: {
             result: [{
@@ -157,6 +161,31 @@ export async function fetchCachedOhlc(symbol: string, ctx: Pick<ProviderContext,
 }
 
 /**
+ * Daily candles from the proxy's TradingView session (scripts/tv/chart.ts), in the shape of a chart file. TradingView gives no
+ * full volume to a session without a plan: those days take the volume of the published file.
+ */
+export async function fetchTvOhlc(symbol: string, ctx: Pick<ProviderContext, 'proxyBase' | 'signal'>, req: ChartRequest = {}): Promise<OhlcBar[]> {
+    const base = (ctx.proxyBase || '').replace(/\/$/, '');
+    if (!base) throw new UiError('error.proxy.baseMissing');
+    const future = futuresRoot(symbol);
+    const raw = future ? `${future}=F` : symbol.toUpperCase().trim().replace(/^[.^]/, '');
+    const url = `${base}/api/tv/chart?symbol=${encodeURIComponent(raw)}&range=${encodeURIComponent(req.range ?? DEFAULT_CHART_RANGE)}`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: ctx.signal });
+    const body: any = await res.json().catch(() => null);
+    if (!res.ok || !Array.isArray(body?.timestamp)) {
+        throw new UiError('error.chart.proxy', { symbol, detail: typeof body?.error === 'string' ? body.error : `HTTP ${res.status}` });
+    }
+    const bars = barsOfChartFile(body, raw);
+    if (!bars.some((b) => b.volume == null)) return bars;
+    const published = await fetchCachedOhlc(symbol, ctx).catch(() => [] as OhlcBar[]);
+    const volumes = new Map(published.map((b) => [b.time, b.volume]));
+    return bars.map((b) => (b.volume == null ? { ...b, volume: volumes.get(b.time) ?? null } : b));
+}
+
+/** Where live candles come from: TradingView in Auto, Yahoo when the advanced settings fix a provider. */
+export type LiveCandles = 'tradingview' | 'yahoo';
+
+/**
  * Daily candles for the Chart tab, following the data source (src/proxy-discovery.ts): the caller passes the proxy base
  * only when the source is live, so with the cache no request goes to the proxy. Live: the proxy first, the cache as the
  * fallback. `preferCache` (a backtest day) puts the static file first and the proxy, when given, after it.
@@ -168,6 +197,7 @@ export async function loadOhlc(
     ctx: Pick<ProviderContext, 'proxyBase' | 'signal'>,
     req: ChartRequest,
     preferCache: boolean,
+    live: LiveCandles = 'yahoo',
 ): Promise<OhlcBar[]> {
     const hasProxy = Boolean((ctx.proxyBase || '').trim());
     const sources: Array<'cache' | 'live'> = preferCache || !hasProxy ? ['cache', 'live'] : ['live', 'cache'];
@@ -175,7 +205,7 @@ export async function loadOhlc(
     for (const source of sources) {
         if (source === 'live' && !hasProxy) continue;
         try {
-            return source === 'cache' ? await fetchCachedOhlc(symbol, ctx) : await fetchOhlc(symbol, ctx, req);
+            return source === 'cache' ? await fetchCachedOhlc(symbol, ctx) : await (live === 'tradingview' ? fetchTvOhlc : fetchOhlc)(symbol, ctx, req);
         } catch (e) {
             if (ctx.signal?.aborted || (e as { name?: string })?.name === 'AbortError') throw e;
             firstError ??= e;

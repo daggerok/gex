@@ -1,7 +1,7 @@
 /// <reference lib="esnext" />
 import { enrichChainResult, enrichQuotesWithModelGreeks, hasFirstOrderGreeks, hasHigherOrderGreeks, isExpired, settlesOnlyInMorning, isFuturesPricedSymbol, PLACEHOLDER_IV_REASON } from '../greeks';
 import { bulkCache, bulkKey, bulkRawKey, cacheGet, cacheSet, pricingKeySuffix } from '../settings-store';
-import { isAsOfProviderId } from './asof';
+import { isMemoryOnly } from './memory-only';
 import type { ChainMeta, ChainResult, DataProvider, OptionQuote, ProviderContext } from '../types';
 import { dbg, num } from '../utils';
 
@@ -42,8 +42,10 @@ export function chainLooksEnriched(result: ChainResult): boolean {
  */
 export async function getBulk(providerId: string, symbol: string, vixFuturesPricing: boolean = false): Promise<ChainResult | null> {
     const k = bulkKey(providerId, symbol, vixFuturesPricing);
-    // An archived snapshot ("As of") lives in memory only: it must never fill or evict the shared query cache
-    const persist = !isAsOfProviderId(providerId);
+    // An archived snapshot ("As of") lives in memory only: it must never fill or evict the shared query cache. The same for
+    // TradingView's option data, also when it is merged over the published file (`parts`)
+    const shown = bulkCache.get(k) ?? bulkCache.get(bulkRawKey(providerId, symbol));
+    const persist = !isMemoryOnly(providerId) && !shown?.parts;
     const mem = bulkCache.get(k);
     if (mem) {
         if (chainLooksEnriched(mem)) return mem;
@@ -82,7 +84,11 @@ export async function putBulk(providerId: string, result: ChainResult, vixFuture
         bulkCache.delete(bulkKey(providerId, enriched.symbol, !vixFuturesPricing));
     }
     bulkCache.set(k, enriched);
-    if (persist && !isAsOfProviderId(providerId)) await cacheSet(k, enriched);
+    if (persist && !isMemoryOnly(providerId)) await cacheSet(k, enriched);
+}
+/** The chain in memory as the provider gave it: the raw one of VIX/VXN (its greeks depend on the pricing), else the enriched one. */
+export async function shownChain(providerId: string, symbol: string, vixFuturesPricing: boolean): Promise<ChainResult | null> {
+    return bulkCache.get(bulkRawKey(providerId, symbol)) ?? getBulk(providerId, symbol, vixFuturesPricing);
 }
 /** A lazy expiration in the persistent cache, tagged with the meta fetch it belongs to (GEX-H6). */
 export interface LazyEntry {

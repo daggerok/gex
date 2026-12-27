@@ -3,7 +3,7 @@ import * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tip } from './Tip';
 import { useI18n, type Language } from '../i18n';
-import { AUTO_LIVE_ORDER, PROXY_POLL_MS, type ProxyDiscovery, SOURCE_OVERRIDES, type SourceLabel, sanitizeSourceOverride, useLocalNetworkDenied } from '../proxy-discovery';
+import { FIXED_PROVIDERS, PROXY_POLL_MS, type ProxyDiscovery, SOURCE_OVERRIDES, type SourceLabel, sanitizeSourceOverride, useLocalNetworkDenied } from '../proxy-discovery';
 import { normalizeColorTheme } from '../settings-store';
 import { accentOf, nextThemeMode, themeIcon, themeTitleKey, useSystemDark } from '../theme';
 import type { DataProvider, Settings, ThemeMode, TickerSuggestion } from '../types';
@@ -281,9 +281,9 @@ export const TopBar: React.FC<{
     const sourceTip = !source ? '' : source.kind === 'archive' ? t('source.tip.archive', { date: source.date }) : source.kind === 'checking'
         ? t('source.tip.checking', { base })
         : source.kind === 'live'
-            ? (source.delayedMin ? t('source.tip.hybridTv', { at: source.at ?? '', base, min: String(source.delayedMin) }) : source.provider === 'TV' ? t('source.tip.liveTv', { at: source.at ?? '', base }) + (source.progress ? ` ${t('source.tip.liveTvSubscribing', { progress: source.progress })}` : '') : source.provider ? t('source.tip.live', { provider: source.provider, base }) : t('source.tip.liveNext', { base }))
+            ? (source.delayedMin ? t('source.tip.hybridTv', { at: source.at ?? '', base, min: String(source.delayedMin) }) + (source.file ? ` ${t('source.tip.hybridFile', { file: source.file })}` : '') : source.provider === 'TV' ? t('source.tip.liveTv', { at: source.at ?? '', base }) + (source.progress ? ` ${t('source.tip.liveTvSubscribing', { progress: source.progress })}` : '') : source.provider ? t('source.tip.live', { provider: source.provider, base }) : t('source.tip.liveNext', { base }))
             : source.kind === 'tv'
-                ? t(source.state === 'starting' ? 'source.tip.tvStarting' : source.state === 'rate-limited' ? 'source.tip.tvPaused' : source.state === 'reconnecting' ? 'source.tip.tvReconnecting' : source.state === 'expired' || source.state === 'no-session' ? 'source.tip.tvLogin' : 'source.tip.tvError', { message: source.message, date: source.date ?? '', until: source.until ? new Date(source.until).toLocaleTimeString() : '' })
+                ? t(source.state === 'starting' ? 'source.tip.tvStarting' : source.state === 'rate-limited' ? 'source.tip.tvPaused' : source.state === 'reconnecting' ? 'source.tip.tvReconnecting' : source.state === 'expired' || source.state === 'no-session' ? 'source.tip.tvLogin' : 'source.tip.tvError', { message: source.message, date: source.date ?? '-', until: source.until ? new Date(source.until).toLocaleTimeString() : '' })
             : [source.date ? t('source.tip.cache', { date: source.date }) : t('source.tip.cacheNext'), cacheWhy].filter(Boolean).join('. ');
     const sourceCls = sourceStale || source?.kind === 'tv' || source?.kind === 'archive'
         ? 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
@@ -591,7 +591,7 @@ export const TopBar: React.FC<{
                                                     }`}
                                                 >
                                                     {SOURCE_OVERRIDES.map((o) => (
-                                                        <option key={o} value={o} disabled={!proxyAllowed && (AUTO_LIVE_ORDER as readonly string[]).includes(o)}>{overrideLabel(o)}</option>
+                                                        <option key={o} value={o} disabled={!proxyAllowed && (FIXED_PROVIDERS as readonly string[]).includes(o)}>{overrideLabel(o)}</option>
                                                     ))}
                                                 </select>
                                             </div>
